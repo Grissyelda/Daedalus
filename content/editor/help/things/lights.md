@@ -14,3 +14,11 @@ In the [Inspector](panels/inspector), the **Light** card has:
 ## Fill light
 
 Where none of your lights reach, the level isn't pitch black: a dim **fill light** shows its shape. Click **Level settings** at the top of the Inspector (with nothing selected) and use the **Lighting** card's **Fill light** slider. Keep it low so your lights stand out; 0 is pitch dark, 1 lights everything evenly and hides your lights. The game uses the same setting.
+
+## Looks
+
+The **Lighting** card also has **Look** buttons that set the fill light for a mood: **Bright**, **Normal**, **Moody** and **Pitch dark**. Pick one, then fine-tune with the slider.
+
+## Bake lighting
+
+Real light bounces: a lamp lights the wall, and the wall lights the floor a little. **Bake lighting** (on the same card) works that bounced light out once, plus reflections for shiny surfaces, and saves it with the level. It plays the level for a moment while it works, then stops. In the game, a baked level uses the bounced light instead of the fill light. Bake again after moving lights or walls.

@@ -211,6 +211,7 @@ static void FitSelectedFaces();
 static void SwitchProject( const char* name );
 static void MakePortal();
 static void ForgetThumbnails();
+static void BakeLighting();
 static void LoadPortals( const char* mapName );
 static void PlayGame( const char* project, const char* level );
 static void CenterPlanOnCamera();
@@ -3215,6 +3216,18 @@ static void DrawPrimitiveInspector( idMapPrimitive* prim )
 	UI::EndCard();
 }
 
+// play the level just long enough to bake its bounced light (light grid) and reflections (probes)
+static void BakeLighting()
+{
+	if( !document.IsOpen() )
+	{
+		return;
+	}
+	whenPlayingCommand = "bakeLightGrids; bakeEnvironmentProbes; editorStop; editorBakeDone";
+	Status( "Baking the lighting: the level plays for a moment while it works..." );
+	cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "editorPlay\n" );
+}
+
 // worldspawn: how bright the level is where no light reaches
 static void DrawLevelLightingCard( idMapEntity* ent )
 {
@@ -3229,6 +3242,52 @@ static void DrawLevelLightingCard( idMapEntity* ent )
 		}
 		UndoBracket( "Fill light" );
 		UI::Tip( "0 is pitch dark away from lights; 1 lights everything evenly" );
+
+		// looks: a starting point for the whole level's mood
+		struct look_t
+		{
+			const char*	name;
+			float		fill;
+			const char*	tip;
+		};
+		static const look_t looks[] =
+		{
+			{ "Bright",		0.30f,	"Everything easy to see; lights add highlights" },
+			{ "Normal",		0.12f,	"Shapes show in the dark; lights set the mood" },
+			{ "Moody",		0.05f,	"Dark corners; light pools where you place lights" },
+			{ "Pitch dark",	0.00f,	"Only your lights (and a flashlight) show anything" },
+		};
+		UI::FieldLabel( "Look" );
+		for( int i = 0; i < ( int )( sizeof( looks ) / sizeof( looks[0] ) ); i++ )
+		{
+			if( i > 0 )
+			{
+				ImGui::SameLine();
+			}
+			const bool active = idMath::Fabs( fill - looks[i].fill ) < 0.005f;
+			if( active )
+			{
+				ImGui::PushStyleColor( ImGuiCol_Button, UI::Accent( 0.35f ) );
+			}
+			if( ImGui::SmallButton( looks[i].name ) )
+			{
+				document.BeginChange( "Light look" );
+				ent->epairs.Set( "fill_light", va( "%.2f", looks[i].fill ) );
+				document.EndChange();
+			}
+			if( active )
+			{
+				ImGui::PopStyleColor();
+			}
+			UI::Tip( looks[i].tip );
+		}
+
+		ImGui::Spacing();
+		if( ImGui::Button( ICON_SPARKLES "  Bake lighting", ImVec2( -FLT_MIN, 0 ) ) )
+		{
+			BakeLighting();
+		}
+		UI::Tip( "Light bounces off walls and floors into the corners, and shiny surfaces reflect the room. Baking works it out once and saves it with the level: it plays the level for a moment, bakes, and stops. Bake again after moving lights or walls." );
 	}
 	UI::EndCard();
 }
@@ -4152,8 +4211,21 @@ static void EditorMakePortal_f( const idCmdArgs& args )
 	MakePortal();
 }
 
+static void EditorBakeDone_f( const idCmdArgs& args )
+{
+	Status( "Lighting baked and saved with the level. Play to see light bounce into the corners." );
+	common->Printf( "Editor: lighting baked\n" );
+}
+
+static void EditorBake_f( const idCmdArgs& args )
+{
+	BakeLighting();
+}
+
 static void RegisterGameCommands()
 {
+	cmdSystem->AddCommand( "editorBakeDone", EditorBakeDone_f, CMD_FL_TOOL, "(after a bake) says the lighting was baked" );
+	cmdSystem->AddCommand( "editorBake", EditorBake_f, CMD_FL_TOOL, "bakes the open level's lighting: plays it, bakes the light grid and reflection probes, stops" );
 	cmdSystem->AddCommand( "editorAreas", EditorAreas_f, CMD_FL_TOOL, "shows the last build's areas and portals, and prints how many" );
 	cmdSystem->AddCommand( "editorMakePortal", EditorMakePortal_f, CMD_FL_TOOL, "turns the selected brushes into a portal" );
 	cmdSystem->AddCommand( "editorDepth", EditorDepth_f, CMD_FL_TOOL, "shows or sets how much the editor shows: Create, Understand or Control" );
