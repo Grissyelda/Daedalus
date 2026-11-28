@@ -26,6 +26,7 @@ or (at your option) any later version.
 #define STBI_NO_STDIO
 #include "../../../libs/stb/stb_image.h"
 #include "../../../libs/stb/stb_image_write.h"
+#include "../../../libs/openfbx/ofbx.h"
 
 namespace DaedalusEditor
 {
@@ -147,7 +148,7 @@ bool IsModelFile( const char* path )
 {
 	idStr ext;
 	idStr( path ).ExtractFileExtension( ext );
-	return ext.Icmp( "glb" ) == 0 || ext.Icmp( "gltf" ) == 0 || ext.Icmp( "obj" ) == 0;
+	return ext.Icmp( "glb" ) == 0 || ext.Icmp( "gltf" ) == 0 || ext.Icmp( "obj" ) == 0 || ext.Icmp( "fbx" ) == 0;
 }
 
 static void Activity( const char* text )
@@ -1549,6 +1550,338 @@ static bool ConvertObj( const char* osPath, const model_t& m, float scale, idStr
 
 /*
 -------------------------------------------------------------------------------
+	FBX
+
+	An .fbx (from Blender, Maya, 3ds Max or an asset store) is read with
+	OpenFBX and written as the same triangle OBJ an .obj becomes. The file says
+	its own size (UnitScaleFactor, in centimetres) and which way is up, so it
+	comes out the right size with "made in" left at meters. Each mesh is placed
+	where the file puts it. Pictures come from inside the file or from next to it.
+-------------------------------------------------------------------------------
+*/
+
+// a 4x4 FBX matrix (column major, translation in the last four)
+static ofbx::DMatrix FbxMul( const ofbx::DMatrix& a, const ofbx::DMatrix& b )
+{
+	ofbx::DMatrix c;
+	for( int col = 0; col < 4; col++ )
+	{
+		for( int row = 0; row < 4; row++ )
+		{
+			double sum = 0.0;
+			for( int k = 0; k < 4; k++ )
+			{
+				sum += a.m[k * 4 + row] * b.m[col * 4 + k];
+			}
+			c.m[col * 4 + row] = sum;
+		}
+	}
+	return c;
+}
+
+static idVec3 FbxPoint( const ofbx::DMatrix& m, double x, double y, double z )
+{
+	return idVec3( ( float )( m.m[0] * x + m.m[4] * y + m.m[8] * z + m.m[12] ),
+				   ( float )( m.m[1] * x + m.m[5] * y + m.m[9] * z + m.m[13] ),
+				   ( float )( m.m[2] * x + m.m[6] * y + m.m[10] * z + m.m[14] ) );
+}
+
+static idVec3 FbxDirection( const ofbx::DMatrix& m, double x, double y, double z )
+{
+	return idVec3( ( float )( m.m[0] * x + m.m[4] * y + m.m[8] * z ),
+				   ( float )( m.m[1] * x + m.m[5] * y + m.m[9] * z ),
+				   ( float )( m.m[2] * x + m.m[6] * y + m.m[10] * z ) );
+}
+
+static idStr FbxString( const ofbx::DataView& view )
+{
+	idStr s;
+	for( const ofbx::u8* c = view.begin; c != NULL && c < view.end && *c != 0; c++ )
+	{
+		s += ( char ) * c;
+	}
+	return s;
+}
+
+// a picture's bytes from inside the file, or from a file next to it
+static void FbxPicture( const ofbx::Texture* tex, const idStr& folder, imageSource_t& dest, idStrList& warnings )
+{
+	if( tex == NULL )
+	{
+		return;
+	}
+	idStr file = FbxString( tex->getRelativeFileName() );
+	if( file.IsEmpty() )
+	{
+		file = FbxString( tex->getFileName() );
+	}
+	file.BackSlashesToSlashes();
+	dest.file = file;
+
+	const ofbx::DataView embedded = tex->getEmbeddedData();
+	if( embedded.begin != NULL && embedded.end > embedded.begin + 8 )
+	{
+		// the content may start with its length
+		const ofbx::u8* start = embedded.begin;
+		int x, y, comp;
+		if( !stbi_info_from_memory( start, ( int )( embedded.end - start ), &x, &y, &comp ) && stbi_info_from_memory( start + 4, ( int )( embedded.end - start - 4 ), &x, &y, &comp ) )
+		{
+			start += 4;
+		}
+		dest.bytes.SetNum( ( int )( embedded.end - start ) );
+		memcpy( dest.bytes.Ptr(), start, dest.bytes.Num() );
+		return;
+	}
+
+	idStr bare = file;
+	bare.StripPath();
+	idStrList tries;
+	tries.Append( ResolveRelative( folder, file ) );
+	tries.Append( FbxString( tex->getFileName() ) );
+	tries.Append( ResolveRelative( folder, bare ) );
+	tries.Append( ResolveRelative( folder, va( "textures/%s", bare.c_str() ) ) );
+	for( int i = 0; i < tries.Num(); i++ )
+	{
+		if( !tries[i].IsEmpty() && ReadOSFile( tries[i], dest.bytes ) && dest.bytes.Num() > 0 )
+		{
+			return;
+		}
+	}
+	dest.bytes.Clear();
+	warnings.Append( va( "The picture \"%s\" isn't in the file or next to it.", bare.c_str() ) );
+}
+
+static bool ConvertFbx( const char* osPath, const model_t& m, float scale, idStr& out, idList<material_t>& mats, int& meshes, bool& skinned, idStrList& warnings, idStr& error )
+{
+	idList<byte> bytes;
+	if( !ReadOSFile( osPath, bytes ) || bytes.Num() == 0 )
+	{
+		error = "The file couldn't be read.";
+		return false;
+	}
+	const ofbx::u16 flags = ( ofbx::u16 )ofbx::LoadFlags::IGNORE_ANIMATIONS | ( ofbx::u16 )ofbx::LoadFlags::IGNORE_CAMERAS |
+							( ofbx::u16 )ofbx::LoadFlags::IGNORE_LIGHTS | ( ofbx::u16 )ofbx::LoadFlags::IGNORE_BLEND_SHAPES;
+	ofbx::IScene* scene = ofbx::load( bytes.Ptr(), bytes.Num(), flags );
+	if( scene == NULL )
+	{
+		const char* why = ofbx::getError();
+		error = va( "It isn't an FBX file OpenFBX can read%s%s.", why != NULL && why[0] ? ": " : "", why != NULL ? why : "" );
+		return false;
+	}
+	const idStr folder = OSFolderOf( osPath );
+	idStr prefix = m.model;
+	prefix.StripFileExtension();
+
+	// the file's units (centimetres per unit) to meters, then to game units
+	const ofbx::GlobalSettings* settings = scene->getGlobalSettings();
+	const float unitToMeters = ( settings != NULL && settings->UnitScaleFactor > 0.0f ? settings->UnitScaleFactor : 1.0f ) / 100.0f;
+	const bool zUp = settings != NULL && settings->UpAxis == ofbx::CoordinateAxis::POSITIVE_Z;
+	const idMat3 turn = idAngles( 0.0f, m.turn, 0.0f ).ToMat3();
+	auto toGame = [&]( const idVec3 & v )
+	{
+		idVec3 g = zUp ? v : idVec3( v.x, -v.z, v.y );
+		return g * turn;
+	};
+
+	idList<idVec3> verts, normals;
+	idList<idVec2> texCoords;
+	struct fbxFace_t
+	{
+		int material;
+		int v[3], vt[3], vn[3];
+	};
+	idList<fbxFace_t> faces;
+	idStrList usedMaterials;
+	idList<const ofbx::Material*> usedMaterialPtrs;
+	idList<int> tri, tmp;
+	skinned = false;
+	meshes = 0;
+
+	for( int mi = 0; mi < scene->getMeshCount(); mi++ )
+	{
+		const ofbx::Mesh* mesh = scene->getMesh( mi );
+		if( mesh == NULL )
+		{
+			continue;
+		}
+		const ofbx::GeometryData& geom = mesh->getGeometryData();
+		const ofbx::Vec3Attributes positions = geom.getPositions();
+		if( positions.values == NULL || positions.count == 0 )
+		{
+			continue;
+		}
+		const ofbx::Vec3Attributes norms = geom.getNormals();
+		const ofbx::Vec2Attributes uvs = geom.getUVs();
+		skinned |= mesh->getSkin() != NULL;
+		meshes++;
+
+		const ofbx::DMatrix world = FbxMul( mesh->getGlobalTransform(), mesh->getGeometricMatrix() );
+		const idVec3 ax = FbxDirection( world, 1, 0, 0 ), ay = FbxDirection( world, 0, 1, 0 ), az = FbxDirection( world, 0, 0, 1 );
+		const bool mirrored = ax.Cross( ay ) * az < 0.0f;
+
+		for( int pi = 0; pi < geom.getPartitionCount(); pi++ )
+		{
+			const ofbx::GeometryPartition part = geom.getPartition( pi );
+			const ofbx::Material* fmat = pi < mesh->getMaterialCount() ? mesh->getMaterial( pi ) : NULL;
+			int matIndex = usedMaterialPtrs.FindIndex( fmat );
+			if( matIndex < 0 )
+			{
+				idStr name = fmat != NULL ? idStr( fmat->name ) : idStr( "default" );
+				if( name.IsEmpty() || usedMaterials.FindIndex( name ) >= 0 )
+				{
+					name = va( "%s_%d", name.IsEmpty() ? "material" : name.c_str(), usedMaterials.Num() );
+				}
+				matIndex = usedMaterials.Append( name );
+				usedMaterialPtrs.Append( fmat );
+			}
+
+			for( int poly = 0; poly < part.polygon_count; poly++ )
+			{
+				const ofbx::GeometryPartition::Polygon& p = part.polygons[poly];
+				if( p.vertex_count < 3 )
+				{
+					continue;
+				}
+				// the polygon's corners, once each
+				const int firstV = verts.Num();
+				const int firstVt = texCoords.Num();
+				const int firstVn = normals.Num();
+				for( int c = p.from_vertex; c < p.from_vertex + p.vertex_count; c++ )
+				{
+					const ofbx::Vec3 v = positions.get( c );
+					verts.Append( toGame( FbxPoint( world, v.x, v.y, v.z ) ) * ( unitToMeters * scale ) );
+					if( uvs.values != NULL )
+					{
+						const ofbx::Vec2 t = uvs.get( c );
+						texCoords.Append( idVec2( ( float )t.x, ( float )t.y ) );
+					}
+					if( norms.values != NULL )
+					{
+						const ofbx::Vec3 n = norms.get( c );
+						idVec3 gn = toGame( FbxDirection( world, n.x, n.y, n.z ) );
+						if( gn.Normalize() == 0.0f )
+						{
+							gn.Set( 0, 0, 1 );
+						}
+						normals.Append( gn );
+					}
+				}
+				tri.SetNum( ( p.vertex_count - 2 ) * 3 );
+				tmp.SetNum( p.vertex_count );
+				const int numIndexes = ( int )ofbx::triangulate( geom, p, tri.Ptr(), tmp.Ptr() );
+				for( int t = 0; t + 2 < numIndexes; t += 3 )
+				{
+					fbxFace_t& f = faces.Alloc();
+					f.material = matIndex;
+					for( int k = 0; k < 3; k++ )
+					{
+						const int corner = tri[t + ( mirrored && k > 0 ? 3 - k : k )] - p.from_vertex;
+						f.v[k] = firstV + corner;
+						f.vt[k] = uvs.values != NULL ? firstVt + corner : -1;
+						f.vn[k] = norms.values != NULL ? firstVn + corner : -1;
+					}
+					if( f.vn[0] < 0 )
+					{
+						const idVec3& a = verts[f.v[0]];
+						idVec3 n = ( verts[f.v[1]] - a ).Cross( verts[f.v[2]] - a );
+						if( n.Normalize() == 0.0f )
+						{
+							n.Set( 0, 0, 1 );
+						}
+						f.vn[0] = f.vn[1] = f.vn[2] = normals.Append( n );
+					}
+				}
+			}
+		}
+	}
+
+	// materials
+	for( int i = 0; i < usedMaterials.Num(); i++ )
+	{
+		material_t& mat = mats.Alloc();
+		mat.name = usedMaterials[i];
+		mat.metal = 0.0f;
+		mat.rough = 0.8f;
+		const ofbx::Material* fmat = usedMaterialPtrs[i];
+		if( fmat == NULL )
+		{
+			continue;
+		}
+		const ofbx::Color d = fmat->getDiffuseColor();
+		mat.baseColor.Set( d.r, d.g, d.b, idMath::ClampFloat( 0.0f, 1.0f, ( float )fmat->getOpacity() ) );
+		if( mat.baseColor.w <= 0.0f )
+		{
+			mat.baseColor.w = 1.0f;		// many exporters leave it at 0
+		}
+		const double shine = fmat->getShininessExponent();
+		if( shine > 0.0 )
+		{
+			// a Blinn-Phong exponent as a roughness
+			mat.rough = idMath::ClampFloat( 0.05f, 1.0f, idMath::Sqrt( 2.0f / ( ( float )shine + 2.0f ) ) );
+		}
+		const ofbx::Color e = fmat->getEmissiveColor();
+		const float ef = ( float )fmat->getEmissiveFactor();
+		mat.emissive.Set( e.r * ef, e.g * ef, e.b * ef );
+		FbxPicture( fmat->getTexture( ofbx::Texture::DIFFUSE ), folder, mat.base, warnings );
+		FbxPicture( fmat->getTexture( ofbx::Texture::NORMAL ), folder, mat.normal, warnings );
+		FbxPicture( fmat->getTexture( ofbx::Texture::EMISSIVE ), folder, mat.emissiveMap, warnings );
+		if( mat.base.Valid() )
+		{
+			mat.baseColor.x = mat.baseColor.y = mat.baseColor.z = 1.0f;	// the picture is the colour
+		}
+		if( mat.baseColor.w < 0.99f )
+		{
+			mat.alphaBlend = true;
+		}
+	}
+	scene->destroy();
+
+	if( faces.Num() == 0 )
+	{
+		error = "The file has no meshes in it.";
+		return false;
+	}
+	if( skinned )
+	{
+		warnings.Append( "It has a skeleton. It's placed standing still for now; animated characters come with the gameplay tools." );
+	}
+
+	const int spareTexCoord = texCoords.Append( idVec2( 0, 0 ) );
+	out = va( "# %s, brought in by the Daedalus editor from FBX: standing Z up, in game units, as triangles\n", m.name.c_str() );
+	for( int i = 0; i < verts.Num(); i++ )
+	{
+		out += va( "v %.6f %.6f %.6f\n", verts[i].x, verts[i].y, verts[i].z );
+	}
+	for( int i = 0; i < texCoords.Num(); i++ )
+	{
+		out += va( "vt %.6f %.6f\n", texCoords[i].x, texCoords[i].y );
+	}
+	for( int i = 0; i < normals.Num(); i++ )
+	{
+		out += va( "vn %.6f %.6f %.6f\n", normals[i].x, normals[i].y, normals[i].z );
+	}
+	for( int mat = 0; mat < usedMaterials.Num(); mat++ )
+	{
+		out += va( "o part_%d\nusemtl %s/%s\n", mat, prefix.c_str(), MaterialPart( usedMaterials[mat] ).c_str() );
+		for( int i = 0; i < faces.Num(); i++ )
+		{
+			if( faces[i].material != mat )
+			{
+				continue;
+			}
+			out += "f";
+			for( int k = 0; k < 3; k++ )
+			{
+				out += va( " %d/%d/%d", faces[i].v[k] + 1, ( faces[i].vt[k] >= 0 ? faces[i].vt[k] : spareTexCoord ) + 1, faces[i].vn[k] + 1 );
+			}
+			out += "\n";
+		}
+	}
+	return true;
+}
+
+/*
+-------------------------------------------------------------------------------
 	the settings file
 -------------------------------------------------------------------------------
 */
@@ -1574,7 +1907,7 @@ static bool WriteSettings( const model_t& m, const idStrList& cache )
 	text += va( "textures %d\n", m.textures );
 	text += va( "meshes %d\n", m.meshes );
 	text += va( "skinned %d\n", m.skinned ? 1 : 0 );
-	if( m.sourceType != "obj" )
+	if( m.sourceType != "obj" && m.sourceType != "fbx" )
 	{
 		// read by the engine when it loads the model (see Model_gltf.cpp)
 		text += va( "options - scale %g - rotate %g\n", scale, m.turn );	// the option reader wants "-" and the name apart
@@ -1662,7 +1995,7 @@ static bool ReadSettings( const char* name, model_t& m, idStrList* cache )
 		}
 	}
 	fileSystem->FreeFile( text );
-	m.model = va( "%s/%s/%s.%s", IMPORTED_DIR, name, name, m.sourceType == "obj" ? "obj" : "glb" );
+	m.model = va( "%s/%s/%s.%s", IMPORTED_DIR, name, name, ( m.sourceType == "obj" || m.sourceType == "fbx" ) ? "obj" : "glb" );
 	StatOSFile( SourceOSPath( m ), m.sourceTime, m.sourceLength );
 	return true;
 }
@@ -1742,7 +2075,22 @@ static bool DoImport( model_t& m, idStr& message, bool isNew )
 	const bool settingsChanged = !hadSettings || previous.madeIn != m.madeIn || previous.customScale != m.customScale || previous.turn != m.turn;
 
 	idList<byte> modelBytes;
-	if( m.sourceType == "obj" )
+	if( m.sourceType == "fbx" )
+	{
+		idStr obj;
+		int meshes = 0;
+		bool skinned = false;
+		if( !ConvertFbx( osPath, m, MadeInScale( m.madeIn, m.customScale ), obj, mats, meshes, skinned, warnings, error ) )
+		{
+			message = va( "Couldn't bring in %s: %s", m.name.c_str(), error.c_str() );
+			return false;
+		}
+		m.meshes = meshes;
+		m.skinned = skinned;
+		modelBytes.SetNum( obj.Length() );
+		memcpy( modelBytes.Ptr(), obj.c_str(), obj.Length() );
+	}
+	else if( m.sourceType == "obj" )
 	{
 		idStr obj;
 		int meshes = 0;
@@ -1838,7 +2186,7 @@ bool ImportFile( const char* sourcePath, idStr& name, idStr& message )
 	Refresh();
 	if( !IsModelFile( sourcePath ) )
 	{
-		message = "Only .glb, .gltf and .obj models can be brought in.";
+		message = "Only .glb, .gltf, .fbx and .obj models can be brought in.";
 		return false;
 	}
 	idStr osPath = sourcePath;
@@ -1865,8 +2213,8 @@ bool ImportFile( const char* sourcePath, idStr& name, idStr& message )
 	model_t m;
 	m.name = UniqueName( base );
 	m.source = stored;
-	m.sourceType = ext == "obj" ? "obj" : ( ext == "gltf" ? "gltf" : "glb" );
-	m.model = va( "%s/%s/%s.%s", IMPORTED_DIR, m.name.c_str(), m.name.c_str(), m.sourceType == "obj" ? "obj" : "glb" );
+	m.sourceType = ( ext == "obj" || ext == "fbx" || ext == "gltf" ) ? ext : idStr( "glb" );
+	m.model = va( "%s/%s/%s.%s", IMPORTED_DIR, m.name.c_str(), m.name.c_str(), ( m.sourceType == "obj" || m.sourceType == "fbx" ) ? "obj" : "glb" );
 	if( !DoImport( m, message, true ) )
 	{
 		return false;
@@ -2124,7 +2472,7 @@ void ShowFolder( const char* osPath )
 bool BrowseForModel( idStr& osPath )
 {
 	char path[MAX_OSPATH * 4];
-	if( !Sys_OpenFileDialog( "Bring in a model", "Models (.glb .gltf .obj)|*.glb;*.gltf;*.obj", path, sizeof( path ) ) )
+	if( !Sys_OpenFileDialog( "Bring in a model", "Models (.glb .gltf .fbx .obj)|*.glb;*.gltf;*.fbx;*.obj", path, sizeof( path ) ) )
 	{
 		return false;
 	}

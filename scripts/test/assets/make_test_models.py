@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes small test models for the editor tests: the same 2 x 1 x 0.5 m box
 (Blender axes, meters) as a .glb, as a .gltf with its .bin and pictures
-beside it, and as an .obj with an .mtl. usage: make_test_models.py <folder> [length]"""
+beside it, as an .obj with an .mtl, and as an ASCII .fbx in centimeters. usage: make_test_models.py <folder> [length]"""
 import json, struct, base64, zlib, os, sys
 out = sys.argv[1]
 os.makedirs(os.path.join(out, "sub"), exist_ok=True)
@@ -64,4 +64,101 @@ with open(os.path.join(out,'crate_obj.obj'),'w') as f:
         f.write("f "+" ".join("%d/%d"%(c+1,k+1) for k,c in enumerate(fc))+"\n")
 open(os.path.join(out,'crate_obj.mtl'),'w').write("newmtl Crate Wood.001\nNs 250.0\nKd 0.8 0.5 0.3\nmap_Kd my col.png\n")
 open(os.path.join(out,'my col.png'),'wb').write(col)
+
+# FBX the way an exporter writes it in centimeters, Y up (ASCII FBX 7.4), the box placed
+# by its node 100 cm along +X then moved back by its geometry so it lands at the origin
+cm = [tuple(v*100.0 for v in b2g(c)) for c in corners]
+pvi = []
+for fc in faces:
+    pvi += [fc[0], fc[1], fc[2], -fc[3]-1]
+def arr(vals): return ",".join(("%g" % v) for v in vals)
+fbx = """; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+	FBXHeaderVersion: 1003
+	FBXVersion: 7400
+}
+GlobalSettings:  {
+	Version: 1000
+	Properties70:  {
+		P: "UpAxis", "int", "Integer", "",1
+		P: "UpAxisSign", "int", "Integer", "",1
+		P: "FrontAxis", "int", "Integer", "",2
+		P: "FrontAxisSign", "int", "Integer", "",1
+		P: "CoordAxis", "int", "Integer", "",0
+		P: "CoordAxisSign", "int", "Integer", "",1
+		P: "UnitScaleFactor", "double", "Number", "",1
+	}
+}
+Objects:  {
+	Geometry: 100, "Geometry::Box", "Mesh" {
+		Vertices: *%d {
+			a: %s
+		}
+		PolygonVertexIndex: *%d {
+			a: %s
+		}
+		GeometryVersion: 124
+		LayerElementUV: 0 {
+			Version: 101
+			Name: "UVMap"
+			MappingInformationType: "ByPolygonVertex"
+			ReferenceInformationType: "IndexToDirect"
+			UV: *8 {
+				a: 0,0,1,0,1,1,0,1
+			}
+			UVIndex: *24 {
+				a: %s
+			}
+		}
+		LayerElementMaterial: 0 {
+			Version: 101
+			Name: ""
+			MappingInformationType: "AllSame"
+			ReferenceInformationType: "IndexToDirect"
+			Materials: *1 {
+				a: 0
+			}
+		}
+		Layer: 0 {
+			Version: 100
+			LayerElement:  {
+				Type: "LayerElementUV"
+				TypedIndex: 0
+			}
+			LayerElement:  {
+				Type: "LayerElementMaterial"
+				TypedIndex: 0
+			}
+		}
+	}
+	Model: 200, "Model::Box", "Mesh" {
+		Version: 232
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",100,0,0
+			P: "GeometricTranslation", "Vector3D", "Vector", "",-100,0,0
+		}
+	}
+	Material: 300, "Material::Crate Wood.001", "" {
+		Version: 102
+		ShadingModel: "phong"
+		Properties70:  {
+			P: "DiffuseColor", "Color", "", "A",0.8,0.5,0.3
+		}
+	}
+	Texture: 400, "Texture::col", "" {
+		Type: "TextureVideoClip"
+		Version: 202
+		TextureName: "Texture::col"
+		FileName: "my col.png"
+		RelativeFilename: "my col.png"
+	}
+}
+Connections:  {
+	C: "OO",100,200
+	C: "OO",200,0
+	C: "OO",300,200
+	C: "OP",400,300, "DiffuseColor"
+}
+""" % (len(cm)*3, arr([v for c in cm for v in c]), len(pvi), arr(pvi), arr([0,1,2,3]*6))
+open(os.path.join(out,'crate_fbx.fbx'),'w').write(fbx)
 print("ok")

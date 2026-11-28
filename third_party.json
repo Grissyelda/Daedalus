@@ -121,6 +121,16 @@
       "use": "Built in: playing .ogg sounds"
     },
     {
+      "name": "OpenFBX (with the libdeflate it bundles)",
+      "paths": [
+        "neo/libs/openfbx"
+      ],
+      "license": "MIT",
+      "source": "https://github.com/nem0/OpenFBX",
+      "use": "Built in: bringing in .fbx models",
+      "notes": "src/ only, commit d67c649; its LICENSE is beside it, libdeflate's license is at the top of libdeflate.c."
+    },
+    {
       "name": "OpenAL Soft (prebuilt for Windows)",
       "paths": [
         "neo/libs/openal-soft"

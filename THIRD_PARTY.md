@@ -20,6 +20,7 @@ This file is generated from `third_party.json` by `scripts/hygiene/third_party.p
 | [Mikkelsen tangent space (MikkTSpace)](https://github.com/mmikk/MikkTSpace) | zlib | Built in: normal-map tangents for models | `neo/libs/mikktspace` |
 | [Intel Masked Software Occlusion Culling](https://github.com/GameTechDev/MaskedOcclusionCulling) | Apache-2.0 | Built in: skipping hidden objects when drawing | `neo/libs/moc` |
 | [Ogg Vorbis](https://xiph.org) | BSD-3-Clause | Built in: playing .ogg sounds | `neo/libs/oggvorbis` |
+| [OpenFBX (with the libdeflate it bundles)](https://github.com/nem0/OpenFBX) | MIT | Built in: bringing in .fbx models. src/ only, commit d67c649; its LICENSE is beside it, libdeflate's license is at the top of libdeflate.c | `neo/libs/openfbx` |
 | [OpenAL Soft (prebuilt for Windows)](https://openal-soft.org) | LGPL-2.0 | Optional, off by default on Windows (OPENAL): Windows uses XAudio2; Linux links the system's OpenAL | `neo/libs/openal-soft` |
 | [Optick](https://github.com/bombomby/optick) | MIT | Built in, switched off (USE_OPTICK=0): profiler hooks | `neo/libs/optick` |
 | [RapidJSON](https://github.com/Tencent/rapidjson) | MIT (parts BSD and JSON License) | Built in: reading and writing JSON (glTF, model import) | `neo/libs/rapidjson` |

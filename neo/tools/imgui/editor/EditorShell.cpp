@@ -1769,7 +1769,7 @@ static void RegisterCommands()
 	cmdSystem->AddCommand( "editorShowMe", EditorShowMe_f, CMD_FL_SYSTEM, "makes a control glow, as a lesson's Show me does: editorShowMe [tab/]control" );
 	cmdSystem->AddCommand( "editorHelp", EditorHelp_f, CMD_FL_SYSTEM, "opens the Help panel, on a page if given: editorHelp [page]" );
 	cmdSystem->AddCommand( "editorDuplicate", EditorDuplicate_f, CMD_FL_SYSTEM, "duplicates the selection: editorDuplicate <dx> <dy> <dz>" );
-	cmdSystem->AddCommand( "editorImport", EditorImport_f, CMD_FL_SYSTEM, "brings a model file in (.glb, .gltf, .obj): editorImport <file> [place]" );
+	cmdSystem->AddCommand( "editorImport", EditorImport_f, CMD_FL_SYSTEM, "brings a model file in (.glb, .gltf, .fbx, .obj): editorImport <file> [place]" );
 	cmdSystem->AddCommand( "editorImportSize", EditorImportSize_f, CMD_FL_SYSTEM, "what a model was made in: editorImportSize <model> <meters|centimeters|units|scale>" );
 	cmdSystem->AddCommand( "editorImportTurn", EditorImportTurn_f, CMD_FL_SYSTEM, "turns a model itself: editorImportTurn <model> <degrees>" );
 	cmdSystem->AddCommand( "editorReimport", EditorReimport_f, CMD_FL_SYSTEM, "brings a model in again from its file: editorReimport <model>" );
@@ -6706,7 +6706,7 @@ static void ModelsUpdate()
 		}
 		if( !Import::IsModelFile( dropped ) )
 		{
-			Status( "Drop .glb, .gltf or .obj models, or .png, .jpg or .tga pictures to make materials." );
+			Status( "Drop .glb, .gltf, .fbx or .obj models, or .png, .jpg or .tga pictures to make materials." );
 			continue;
 		}
 		// dropped on the view: place it where it landed (the mouse position arrives with the next events)
@@ -6733,7 +6733,7 @@ static void DrawImportDialog()
 	{
 		return;
 	}
-	UI::Hint( "Bring in a .glb or .gltf (glTF 2) or an .obj file: from Blender, an asset store or anywhere else. Its pictures and materials come with it." );
+	UI::Hint( "Bring in a .glb or .gltf (glTF 2), an .fbx or an .obj file: from Blender, an asset store or anywhere else. Its pictures and materials come with it." );
 	ImGui::Spacing();
 	UI::FieldLabel( "File" );
 	ImGui::SetNextItemWidth( -FLT_MIN - 90.0f * UI::Scale() );
@@ -6805,7 +6805,7 @@ static int CountModelTiles()
 
 static void DrawModelTiles()
 {
-	if( UI::ToolTile( "importmodel", ICON_OPEN, "Bring in", false, "Bring in a model (.glb, .gltf or .obj) from Blender or anywhere else.\nYou can also drag a model file onto the editor, or save it into the project's import folder.", true, dockTile ) )
+	if( UI::ToolTile( "importmodel", ICON_OPEN, "Bring in", false, "Bring in a model (.glb, .gltf, .fbx or .obj) from Blender or anywhere else.\nYou can also drag a model file onto the editor, or save it into the project's import folder.", true, dockTile ) )
 	{
 		modelImportRequest = true;
 	}
@@ -7008,7 +7008,7 @@ static void DrawContentModels()
 	}
 	if( models.Num() == 0 )
 	{
-		Hint( "No models brought in yet. Drag a .glb, .gltf or .obj file onto the editor to start." );
+		Hint( "No models brought in yet. Drag a .glb, .gltf, .fbx or .obj file onto the editor to start." );
 	}
 	ImGui::EndChild();
 }
