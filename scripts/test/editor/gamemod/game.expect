@@ -2,5 +2,7 @@
 Reading the game's data from
 Loaded pk4
 stand_in.map
+# the game's definitions win over Daedalus's own of the same name
+from the game
 !signal caught
 !Sys_Error

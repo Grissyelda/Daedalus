@@ -7,4 +7,6 @@ import sys, zipfile
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.write(sys.argv[2], "maps/game/stand_in.map")
     z.writestr("materials/stand_in.mtr", "textures/stand_in/wall\n{\n\tdiffusemap\t_white\n}\n")
+    # the game's own func_door must win over Daedalus's base one
+    z.writestr("def/stand_in.def", 'entityDef func_door\n{\n\t"spawnclass"\t"idDoor"\n\t"stand_in_key"\t"from the game"\n}\n')
 PY

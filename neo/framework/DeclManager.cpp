@@ -1192,10 +1192,40 @@ void idDeclManagerLocal::RegisterDeclFolder( const char* folder, const char* ext
 	// scan for decl files
 	fileList = fileSystem->ListFiles( declFolder->folder, declFolder->extension, true );
 
-	// load and parse decl files
-	for( i = 0; i < fileList->GetNumFiles(); i++ )
+	// Daedalus: in a project over a game you own, the game's own definitions
+	// win over Daedalus's base ones of the same name (its func_door, light,
+	// caulk...). The first definition of a name is the one kept, so files
+	// from the base content folder are parsed after the game's.
+	idStrList order;
 	{
-		fileName = declFolder->folder + "/" + fileList->GetFile( i );
+		idStrList baseFiles;
+		const bool overGame = cvarSystem->GetCVarString( "fs_gameData" )[0] != '\0';
+		for( i = 0; i < fileList->GetNumFiles(); i++ )
+		{
+			idStr name = declFolder->folder + "/" + fileList->GetFile( i );
+			bool fromBase = false;
+			if( overGame )
+			{
+				idFile* f = fileSystem->OpenFileRead( name, false );
+				if( f != NULL )
+				{
+					idStr full = f->GetFullPath();
+					full.BackSlashesToSlashes();
+					fromBase = full.Icmp( va( "%s/%s", BASE_GAMEDIR, name.c_str() ) ) == 0 ||
+							   ( full.Length() > name.Length() + ( int )strlen( BASE_GAMEDIR ) + 1 &&
+								 full.Right( name.Length() + strlen( BASE_GAMEDIR ) + 2 ).Icmp( va( "/%s/%s", BASE_GAMEDIR, name.c_str() ) ) == 0 );
+					fileSystem->CloseFile( f );
+				}
+			}
+			( fromBase ? baseFiles : order ).Append( name );
+		}
+		order.Append( baseFiles );
+	}
+
+	// load and parse decl files
+	for( i = 0; i < order.Num(); i++ )
+	{
+		fileName = order[i];
 
 		// check whether this file has already been loaded
 		for( j = 0; j < loadedFiles.Num(); j++ )
