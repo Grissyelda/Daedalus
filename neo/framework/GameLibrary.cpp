@@ -18,6 +18,7 @@ or (at your option) any later version.
 #pragma hdrstop
 
 #include "GameLibrary.h"
+#include "Zip.h"
 
 idCVar games_steamPath( "games_steamPath", "", CVAR_SYSTEM | CVAR_ARCHIVE, "a Steam folder to look for games in, besides the ones found on their own" );
 idCVar games_searchStores( "games_searchStores", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL, "look for games in Steam and GOG installs" );
@@ -602,6 +603,253 @@ bool GameLibrary::MakeModProject( const installedGame_t& game, idStr& project, i
 /*
 ===============================================================================
 
+	Sharing a mod (G7)
+
+	The mod folder is packed into shared/<project>.zip next to Daedalus, holding
+	a <project> folder of your own files. Left out: what Daedalus makes for
+	itself (generated, build, savegames, screenshots, the import folder, logs,
+	settings), files that say where things are on this computer (project.daedalus,
+	.import), and any file that is an exact copy of one inside the game's packs.
+
+===============================================================================
+*/
+
+static bool ShareLeftOut( const idStr& rel, idStr& why )
+{
+	static const char* folders[] = { "generated/", "build/", "savegames/", "screenshots/", "import/", "shared/", "demos/", "maps/autosave/" };
+	for( int i = 0; i < sizeof( folders ) / sizeof( folders[0] ); i++ )
+	{
+		if( rel.Icmpn( folders[i], ( int )strlen( folders[i] ) ) == 0 )
+		{
+			why = "made by Daedalus for itself";
+			return true;
+		}
+	}
+	idStr ext;
+	rel.ExtractFileExtension( ext );
+	idStr name = rel;
+	name.StripPath();
+	if( name.Icmp( "project.daedalus" ) == 0 || ext.Icmp( "import" ) == 0 )
+	{
+		why = "says where things are on this computer";
+		return true;
+	}
+	if( ext.Icmp( "log" ) == 0 || ext.Icmp( "tmp" ) == 0 || ext.Icmp( "bak" ) == 0 || ( ext.Icmp( "cfg" ) == 0 && name.Icmp( "autoexec.cfg" ) != 0 ) || name.Icmp( "qconsole.log" ) == 0 )
+	{
+		why = "a log or settings file";
+		return true;
+	}
+	return false;
+}
+
+static void ShareListFolder( const idStr& root, const idStr& rel, idStrList& out )
+{
+	idStr folder = root;
+	if( rel.Length() > 0 )
+	{
+		folder.AppendPath( rel );
+	}
+	idStrList folders, files;
+	if( !Sys_ListFolder( folder, folders, files ) )
+	{
+		return;
+	}
+	for( int i = 0; i < files.Num(); i++ )
+	{
+		out.Append( rel.Length() > 0 ? idStr( va( "%s/%s", rel.c_str(), files[i].c_str() ) ) : files[i] );
+	}
+	for( int i = 0; i < folders.Num(); i++ )
+	{
+		if( folders[i][0] != '.' )
+		{
+			ShareListFolder( root, rel.Length() > 0 ? idStr( va( "%s/%s", rel.c_str(), folders[i].c_str() ) ) : folders[i], out );
+		}
+	}
+}
+
+static bool ReadWholeOSFile( const char* osPath, idList<byte>& bytes )
+{
+	idFile* f = fileSystem->OpenExplicitFileRead( osPath );
+	if( f == NULL )
+	{
+		return false;
+	}
+	bytes.SetNum( f->Length() );
+	const bool ok = bytes.Num() == 0 || f->Read( bytes.Ptr(), bytes.Num() ) == bytes.Num();
+	fileSystem->CloseFile( f );
+	return ok;
+}
+
+// is this exactly the file of the same name inside the game's packs?
+static bool SameAsGameFile( const idStr& rel, const idList<byte>& bytes )
+{
+	idFile* gameFile = fileSystem->OpenPackedFileRead( rel );
+	if( gameFile == NULL )
+	{
+		return false;
+	}
+	bool same = gameFile->Length() == bytes.Num();
+	if( same && bytes.Num() > 0 )
+	{
+		idList<byte> theirs;
+		theirs.SetNum( bytes.Num() );
+		same = gameFile->Read( theirs.Ptr(), theirs.Num() ) == theirs.Num() && memcmp( theirs.Ptr(), bytes.Ptr(), bytes.Num() ) == 0;
+	}
+	fileSystem->CloseFile( gameFile );
+	return same;
+}
+
+bool GameLibrary::ShareMod( idStr& zipPath, idStr& report )
+{
+	const char* project = cvarSystem->GetCVarString( "fs_game" );
+	const gameKind_t kind = ProjectGame( project );
+	if( kind == GAME_KIND_COUNT )
+	{
+		report = "This isn't a mod project: open a game from Your games first.";
+		return false;
+	}
+	idStr root = cvarSystem->GetCVarString( "fs_basepath" );
+	root.AppendPath( project );
+
+	idStrList files;
+	ShareListFolder( root, "", files );
+	files.SortWithTemplate( idSort_PathStr() );
+
+	// levels of your own: a built level (.proc, .cm, .aas...) whose .map isn't here is the game's level
+	idStrList ownMaps;
+	for( int i = 0; i < files.Num(); i++ )
+	{
+		idStr ext;
+		files[i].ExtractFileExtension( ext );
+		idList<byte> mapBytes;
+		idStr why;
+		if( ext.Icmp( "map" ) == 0 && !ShareLeftOut( files[i], why ) && ReadWholeOSFile( va( "%s/%s", root.c_str(), files[i].c_str() ), mapBytes ) && !SameAsGameFile( files[i], mapBytes ) )
+		{
+			idStr base = files[i];
+			base.StripFileExtension();
+			ownMaps.Append( base );
+		}
+	}
+
+	idList<idFile_Memory*> keep;
+	int ownBytes = 0, leftOut = 0, gameCopies = 0, gameLevels = 0;
+	idStrList notes;
+	for( int i = 0; i < files.Num(); i++ )
+	{
+		const idStr& rel = files[i];
+		idStr why;
+		if( ShareLeftOut( rel, why ) )
+		{
+			leftOut++;
+			continue;
+		}
+		{
+			idStr ext, base = rel;
+			rel.ExtractFileExtension( ext );
+			base.StripFileExtension();
+			const bool built = ext.Icmp( "proc" ) == 0 || ext.Icmp( "cm" ) == 0 || ext.Icmp( "lin" ) == 0 || ext.Icmpn( "aas", 3 ) == 0;
+			if( built && rel.Icmpn( "maps/", 5 ) == 0 && ownMaps.FindIndex( base ) < 0 )
+			{
+				gameLevels++;
+				continue;
+			}
+		}
+		idList<byte> bytes;
+		idStr osPath = root;
+		osPath.AppendPath( rel );
+		if( !ReadWholeOSFile( osPath, bytes ) )
+		{
+			notes.Append( va( "Couldn't read %s, so it was left out.", rel.c_str() ) );
+			continue;
+		}
+		// an exact copy of the game's own file isn't yours to share
+		if( SameAsGameFile( rel, bytes ) )
+		{
+			gameCopies++;
+			continue;
+		}
+		idFile_Memory* mem = new( TAG_IDFILE ) idFile_Memory( va( "%s/%s", project, rel.c_str() ) );
+		mem->Write( bytes.Ptr(), bytes.Num() );
+		keep.Append( mem );
+		ownBytes += bytes.Num();
+	}
+	if( keep.Num() == 0 )
+	{
+		report = "There's nothing of your own in the mod folder yet: save a level first.";
+		return false;
+	}
+
+	// how to play it, for whoever gets it
+	idStr readme = va( "%s mod made with Daedalus\r\n\r\n", Name( kind ) );
+	readme += va( "It holds only the mod's own files. You need your own copy of %s.\r\n\r\n", Name( kind ) );
+	readme += va( "In Daedalus: put the %s folder next to Daedalus, then open %s from Your games.\r\n", project, Name( kind ) );
+	readme += va( "Elsewhere: put the %s folder in the game's folder and start a port that plays mods with +set fs_game %s%s.\r\n", project, project, kind == GAME_DOOM3_ROE ? " +set fs_game_base d3xp" : "" );
+	readme += "The levels' .map files are included, so a port with its own level compiler can build them again.\r\n";
+	idFile_Memory* readmeFile = new( TAG_IDFILE ) idFile_Memory( va( "%s/README_%s.txt", project, project ) );
+	readmeFile->Write( readme.c_str(), readme.Length() );
+	keep.Append( readmeFile );
+
+	zipPath = cvarSystem->GetCVarString( "fs_basepath" );
+	zipPath.AppendPath( "shared" );
+	zipPath.AppendPath( va( "%s.zip", project ) );
+	fileSystem->CreateOSPath( zipPath );
+	remove( zipPath.c_str() );
+
+	idZipBuilder zip;
+	zipFile zf = zip.CreateZipFile( zipPath );
+	bool ok = zf != NULL;
+	const int count = keep.Num();
+	for( int i = 0; i < keep.Num(); i++ )
+	{
+		if( ok )
+		{
+			ok = zip.AddFile( zf, keep[i], true );	// deletes the memory file
+		}
+		else
+		{
+			delete keep[i];
+		}
+	}
+	if( zf != NULL )
+	{
+		zip.CloseZipFile( zf );
+	}
+	if( !ok )
+	{
+		report = va( "Couldn't write %s.", zipPath.c_str() );
+		return false;
+	}
+	report = va( "Packed %d file%s of your own (%d KB) into %s.", count - 1, count - 1 == 1 ? "" : "s", ( ownBytes + 1023 ) / 1024, zipPath.c_str() );
+	if( gameCopies > 0 )
+	{
+		report += va( " %d exact cop%s of the game's own files stayed out.", gameCopies, gameCopies == 1 ? "y" : "ies" );
+	}
+	if( gameLevels > 0 )
+	{
+		report += va( " %d file%s built from the game's own levels stayed out.", gameLevels, gameLevels == 1 ? "" : "s" );
+	}
+	if( leftOut > 0 )
+	{
+		report += va( " %d file%s Daedalus keeps for itself stayed out.", leftOut, leftOut == 1 ? "" : "s" );
+	}
+	for( int i = 0; i < notes.Num(); i++ )
+	{
+		report += " ";
+		report += notes[i];
+	}
+	return true;
+}
+
+static void ShareMod_f( const idCmdArgs& args )
+{
+	idStr path, report;
+	GameLibrary::ShareMod( path, report );
+	common->Printf( "Share: %s\n", report.c_str() );
+}
+
+/*
+===============================================================================
+
 	Commands
 
 ===============================================================================
@@ -692,4 +940,5 @@ void GameLibrary::RegisterCommands()
 	cmdSystem->AddCommand( "listGames", ListGames_f, CMD_FL_SYSTEM, "lists the id Tech 4 games found on this computer" );
 	cmdSystem->AddCommand( "addGameFolder", AddGameFolder_f, CMD_FL_SYSTEM, "adds a folder to look for games in: a game's folder, or a folder of games" );
 	cmdSystem->AddCommand( "removeGameFolder", RemoveGameFolder_f, CMD_FL_SYSTEM, "stops looking for games in a folder" );
+	cmdSystem->AddCommand( "shareMod", ShareMod_f, CMD_FL_SYSTEM, "packs this mod project's own files into shared/<project>.zip, to give to someone who owns the game" );
 }

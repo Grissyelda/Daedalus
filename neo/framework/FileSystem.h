@@ -261,6 +261,9 @@ public:
 	// that one is BFG without Doom 1 & 2 and without multiplayer
 	virtual bool			IsDoom2019() const = 0;
 	// RB end
+
+	// Daedalus: the copy of a file inside the game's packs (.pk4, .resources) only, never a loose file
+	virtual idFile* 		OpenPackedFileRead( const char* relativePath ) = 0;
 };
 
 extern idFileSystem* 		fileSystem;

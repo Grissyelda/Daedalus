@@ -96,26 +96,82 @@ bool GameMenu::UsesGameGui()
 	return useGameGui && game_menuGui.GetBool();
 }
 
-// the save games the menu lists: savegames/<name>.save
+class idSort_SaveSlotsByDate : public idSort_Quick< idSaveGameDetails, idSort_SaveSlotsByDate >
+{
+public:
+	int Compare( const idSaveGameDetails& a, const idSaveGameDetails& b ) const
+	{
+		return a.date > b.date ? -1 : ( a.date < b.date ? 1 : 0 );
+	}
+};
+
+// the save games the menu lists: the engine's save slots (savegame/GAME-<slot>/game.details
+// in the save folder), newest first. Read here, as the engine's own enumeration does it.
 static void FillSaveGames()
 {
 	saveGames.Clear();
-	idFileList* files = fileSystem->ListFiles( "savegames", ".save", true );
-	if( files != NULL )
+	if( gameGui == NULL )
 	{
-		for( int i = 0; i < files->GetNumFiles(); i++ )
+		return;
+	}
+	saveGameDetailsList_t saves;
+	if( fileSystem->IsFolder( "savegame", "fs_savePath" ) == FOLDER_YES )
+	{
+		idFileList* files = fileSystem->ListFilesTree( "savegame", SAVEGAME_DETAILS_FILENAME );
+		for( int i = 0; i < files->GetNumFiles() && saves.Num() < saves.Max(); i++ )
 		{
-			idStr name = files->GetFile( i );
-			name.StripFileExtension();
-			saveGames.Append( name );
+			const idStr path = files->GetFile( i );
+			idFile* file = fileSystem->OpenFileRead( path );
+			if( file == NULL )
+			{
+				continue;
+			}
+			idSaveGameDetails* details = saves.Alloc();
+			if( !SavegameReadDetailsFromFile( file, *details ) )
+			{
+				details->damaged = true;
+			}
+			details->date = ( time_t )file->Timestamp();
+			delete file;
+			idStr folder = path;
+			folder.StripFilename();
+			folder.StripPath();
+			if( folder.Icmpn( "GAME-", 5 ) == 0 )
+			{
+				folder = folder.c_str() + 5;
+			}
+			details->slotName = folder;
 		}
 		fileSystem->FreeFileList( files );
 	}
-	for( int i = 0; i < saveGames.Num(); i++ )
+	saves.Sort( idSort_SaveSlotsByDate() );
+	for( int i = 0; i < saves.Num(); i++ )
 	{
-		gameGui->SetStateString( va( "loadgame_item_%i", i ), saveGames[i] );
+		const idSaveGameDetails& details = saves[i];
+		if( details.damaged )
+		{
+			continue;
+		}
+		idStr label = details.GetMapName();
+		if( label.IsEmpty() )
+		{
+			label = details.slotName.c_str();
+		}
+		if( details.slotName.Icmp( "quick" ) == 0 )
+		{
+			label = va( "Quick save: %s", label.c_str() );
+		}
+		else if( details.slotName.Icmp( "autosave" ) == 0 )
+		{
+			label = va( "Autosave: %s", label.c_str() );
+		}
+		label += "\t";
+		label += Sys_TimeStampToStr( ( ID_TIME_T )details.date );
+		gameGui->SetStateString( va( "loadgame_item_%i", saveGames.Num() ), label );
+		saveGames.Append( details.slotName.c_str() );
 	}
 	gameGui->DeleteStateVar( va( "loadgame_item_%i", saveGames.Num() ) );
+	common->DPrintf( "Game menu: %d saved game%s\n", saveGames.Num(), saveGames.Num() == 1 ? "" : "s" );
 	gameGui->SetStateString( "loadgame_sel_0", "-1" );
 	gameGui->SetStateString( "loadgame_shot", "guis/assets/blankLevelShot" );
 }
@@ -572,13 +628,28 @@ static void RunGameGuiCommands( const char* menuCommand )
 			if( name.Length() > 0 && InGame() )
 			{
 				name.ReplaceChar( ' ', '_' );
+				// the list is filled again when the menu next opens, once the save is written
 				cmdSystem->BufferCommandText( CMD_EXEC_APPEND, va( "savegame %s\n", name.c_str() ) );
-				FillSaveGames();
 			}
 			continue;
 		}
-		if( !idStr::Icmp( cmd, "deleteGame" ) || !idStr::Icmp( cmd, "updateSaveGameInfo" ) )
+		if( !idStr::Icmp( cmd, "deleteGame" ) )
 		{
+			const int choice = gameGui->State().GetInt( "loadgame_sel_0" );
+			if( choice >= 0 && choice < saveGames.Num() )
+			{
+				session->DeleteSaveGameSync( saveGames[choice] );
+				FillSaveGames();
+				gameGui->StateChanged( Sys_Milliseconds() );
+			}
+			continue;
+		}
+		if( !idStr::Icmp( cmd, "updateSaveGameInfo" ) )
+		{
+			// the 2004 menu shows a picture of the save; the engine's saves keep their details instead
+			const int choice = gameGui->State().GetInt( "loadgame_sel_0" );
+			gameGui->SetStateString( "loadgame_shot", "guis/assets/blankLevelShot" );
+			gameGui->SetStateString( "saveGameName", choice >= 0 && choice < saveGames.Num() ? saveGames[choice].c_str() : "" );
 			continue;
 		}
 		if( !idStr::Icmp( cmd, "resetdefaults" ) )

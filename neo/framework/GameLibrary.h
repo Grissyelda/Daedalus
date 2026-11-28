@@ -89,6 +89,10 @@ idStr			ModProjectName( const installedGame_t& game );
 const char*		FirstLevel( gameKind_t kind );
 bool			MakeModProject( const installedGame_t& game, idStr& project, idStr& error );
 
+// G7: packs the mod project's own files (never the game's, nothing that names this computer's
+// folders) into <engine folder>/shared/<project>.zip. report says what went in and what stayed out.
+bool			ShareMod( idStr& zipPath, idStr& report );
+
 void			RegisterCommands();
 }
 

@@ -10688,6 +10688,24 @@ void DrawMainMenuBar()
 		{
 			openSaveAsPopup = true;
 		}
+		if( GameLibrary::ProjectGame( cvarSystem->GetCVarString( "fs_game" ) ) != GAME_KIND_COUNT &&
+				ImGui::MenuItem( "      Share this mod..." ) )
+		{
+			if( document.IsDirty() )
+			{
+				document.Save();
+			}
+			idStr zipPath, report;
+			const bool shared = GameLibrary::ShareMod( zipPath, report );
+			Status( report );
+			common->Printf( "Editor: %s\n", report.c_str() );
+			if( shared )
+			{
+				idStr folder = zipPath;
+				folder.StripFilename();
+				Import::ShowFolder( folder );
+			}
+		}
 		ImGui::Separator();
 		if( ImGui::MenuItem( ICON_PROJECT "  New Project..." ) )
 		{

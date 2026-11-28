@@ -10,3 +10,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
     # the game's own func_door must win over Daedalus's base one
     z.writestr("def/stand_in.def", 'entityDef func_door\n{\n\t"spawnclass"\t"idDoor"\n\t"stand_in_key"\t"from the game"\n}\n')
 PY
+# the mod's own files: a level of its own, and an exact copy of the game's material that sharing must leave out
+mkdir -p "$WORK/mod_doom3/maps" "$WORK/mod_doom3/materials"
+cp "$REPO/content/maps/testmaps/test_room.map" "$WORK/mod_doom3/maps/mine.map"
+printf 'textures/stand_in/wall\n{\n\tdiffusemap\t_white\n}\n' > "$WORK/mod_doom3/materials/stand_in.mtr"

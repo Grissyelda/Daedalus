@@ -1,1 +1,1 @@
-+set fs_game mod_doom3 +dir maps/game map +printEntityDef func_door
++set fs_game mod_doom3 +dir maps/game map +printEntityDef func_door +shareMod

@@ -27,7 +27,22 @@ DOOM 3 BFG Edition, DOOM 3 and Resurrection of Evil have **Open in Daedalus**. I
 
 Whatever you save goes into that project's own folder, never into the game's install. That folder is your mod: it holds only your files, so you can share it without any of the game's. The top bar shows which game's mod is open.
 
-Playing the game from Daedalus comes next on the roadmap; Quake 4 and Prey open in a later step.
+**Play** starts the game itself, with its own main menu. Quake 4 and Prey open in a later step.
+
+## Changing the game's levels
+
+Open one of the game's levels from **Content**, change it, and save: it's saved into your mod folder under the same name, and from then on your version is the one the game plays. **Build** and **Play** work as they do for your own levels, and the monsters' navigation is built with it. Your mod uses the game's own definitions (its doors, lights and monsters), not Daedalus's plainer ones.
+
+## Sharing your mod
+
+**File > Share this mod...** packs your mod into `shared/<project>.zip` next to Daedalus and opens that folder. It holds a `mod_...` folder with your own files and a short read-me on how to play it. Left out:
+
+- any file that is an exact copy of one of the game's,
+- levels built from the game's own levels you haven't changed,
+- what Daedalus makes for itself (generated files, build logs, saves, screenshots, the import folder, settings),
+- files that say where things are on your computer (`project.daedalus`, model `.import` files).
+
+Whoever gets it needs their own copy of the game. `shareMod` does the same from the console.
 
 ## From the console
 

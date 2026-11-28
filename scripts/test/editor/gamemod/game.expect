@@ -6,3 +6,6 @@ stand_in.map
 from the game
 !signal caught
 !Sys_Error
+# sharing packs the mod's own level, not the game's material or the project file
+Share: Packed 1 file of your own
+1 exact copy of the game's own files stayed out
