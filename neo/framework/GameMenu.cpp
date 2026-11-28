@@ -43,6 +43,7 @@ static int			shellAvailable = -1;
 static bool				useGameGui = false;
 static idUserInterface*	gameGui = NULL;
 static idStrList		saveGames;
+static bool				comfortOpen = false;	// Daedalus's settings over DOOM 3's own menu (F2)
 static idStrList	levels;
 static int			bindingAction = -1;		// waiting for a key for this action
 
@@ -94,6 +95,11 @@ void GameMenu::Init()
 bool GameMenu::UsesGameGui()
 {
 	return useGameGui && game_menuGui.GetBool();
+}
+
+bool GameMenu::UsesImGui()
+{
+	return menuOpen && ( !UsesGameGui() || comfortOpen );
 }
 
 class idSort_SaveSlotsByDate : public idSort_Quick< idSaveGameDetails, idSort_SaveSlotsByDate >
@@ -249,6 +255,7 @@ void GameMenu::Close()
 		return;
 	}
 	menuOpen = false;
+	comfortOpen = false;
 	bindingAction = -1;
 	cvarSystem->SetCVarInteger( "com_pause", 0 );
 	if( gameGui != NULL )
@@ -426,10 +433,11 @@ static void CvarCheckbox( const char* label, const char* cvar )
 
 static void DrawSettings()
 {
-	if( ImGui::Button( "< Back" ) )
+	if( ImGui::Button( comfortOpen ? "< Back to the game's menu" : "< Back" ) )
 	{
 		page = PAGE_MAIN;
 		bindingAction = -1;
+		comfortOpen = false;
 	}
 	ImGui::Separator();
 	if( !ImGui::BeginTabBar( "##settings" ) )
@@ -487,6 +495,16 @@ static void DrawSettings()
 		CvarCheckbox( "Run toggles (press once)", "in_toggleRun" );
 		CvarCheckbox( "Gamepad", "in_useJoystick" );
 		CvarSliderFloat( "Gamepad dead zone", "joy_deadZone", 0.0f, 0.5f );
+		{
+			// one speed for both: up and down turn at the game's own share of the side-to-side speed
+			float yaw = cvarSystem->GetCVarFloat( "joy_yawSpeed" );
+			ImGui::SetNextItemWidth( -FLT_MIN );
+			if( ImGui::SliderFloat( "##joylook", &yaw, 60.0f, 600.0f, "Gamepad look speed: %.0f" ) )
+			{
+				cvarSystem->SetCVarFloat( "joy_yawSpeed", yaw );
+				cvarSystem->SetCVarFloat( "joy_pitchSpeed", yaw * 100.0f / 240.0f );
+			}
+		}
 		ImGui::Separator();
 		ImGui::TextUnformatted( "Keys" );
 		if( ImGui::BeginTable( "##keys", 2, ImGuiTableFlags_RowBg ) )
@@ -511,6 +529,22 @@ static void DrawSettings()
 		}
 		ImGui::EndTabItem();
 	}
+	if( ImGui::BeginTabItem( "Comfort" ) )
+	{
+		CvarSliderFloat( "View bob while moving", "g_viewBob", 0.0f, 1.0f );
+		CvarSliderFloat( "View kick when hit", "g_viewKick", 0.0f, 1.0f );
+		bool blur = cvarSystem->GetCVarInteger( "r_motionBlur" ) != 0;
+		if( ImGui::Checkbox( "Motion blur", &blur ) )
+		{
+			cvarSystem->SetCVarInteger( "r_motionBlur", blur ? 3 : 0 );
+		}
+		CvarCheckbox( "Show the weapon", "ui_showGun" );
+		CvarCheckbox( "Show the HUD", "g_showHud" );
+		CvarCheckbox( "Switch to a weapon you pick up", "ui_autoSwitch" );
+		CvarCheckbox( "Reload by itself", "ui_autoReload" );
+		ImGui::TextDisabled( "Lower bob and kick if moving views make you feel unwell." );
+		ImGui::EndTabItem();
+	}
 	if( ImGui::BeginTabItem( "Sound" ) )
 	{
 		CvarSliderFloat( "Volume (dB)", "s_volume_dB", -40.0f, 0.0f, "%.0f" );
@@ -527,9 +561,26 @@ void GameMenu::Draw()
 		autoOpened = true;
 		Open();
 	}
-	if( !menuOpen || UsesGameGui() )
+	if( !menuOpen )
 	{
 		return;
+	}
+	if( UsesGameGui() && !comfortOpen )
+	{
+		// DOOM 3's own menu is up (with its own cursor): say how to reach Daedalus's settings
+		ImGuiIO& hintIO = ImGui::GetIO();
+		hintIO.MouseDrawCursor = false;
+		const char* hint = "F2  More settings: comfort, field of view, gamepad";
+		const ImVec2 size = ImGui::CalcTextSize( hint );
+		const ImVec2 at( hintIO.DisplaySize.x - size.x - 16.0f, hintIO.DisplaySize.y - size.y - 12.0f );
+		ImDrawList* draw = ImGui::GetForegroundDrawList();
+		draw->AddRectFilled( ImVec2( at.x - 8, at.y - 4 ), ImVec2( at.x + size.x + 8, at.y + size.y + 4 ), IM_COL32( 0, 0, 0, 160 ), 4.0f );
+		draw->AddText( at, IM_COL32( 220, 220, 220, 255 ), hint );
+		return;
+	}
+	if( comfortOpen )
+	{
+		page = PAGE_SETTINGS;
 	}
 	ImGuiIO& io = ImGui::GetIO();
 	io.MouseDrawCursor = true;
@@ -739,6 +790,27 @@ bool GameMenu::GameGuiEvent( const sysEvent_t* event )
 	if( !menuOpen || !UsesGameGui() || gameGui == NULL )
 	{
 		return false;
+	}
+	// F2 opens Daedalus's own settings over the game's menu; Esc closes them again
+	if( event->evType == SE_KEY && event->evValue == K_F2 && event->evValue2 == 1 )
+	{
+		comfortOpen = !comfortOpen;
+		bindingAction = -1;
+		ImGuiIO& io = ImGui::GetIO();
+		if( comfortOpen )
+		{
+			io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+		}
+		return true;
+	}
+	if( comfortOpen )
+	{
+		if( event->evType == SE_KEY && event->evValue == K_ESCAPE && event->evValue2 == 1 )
+		{
+			comfortOpen = false;
+			return true;
+		}
+		return false;	// the settings (ImGui) take it
 	}
 	if( event->evType == SE_KEY && event->evValue == K_ESCAPE && event->evValue2 == 1 )
 	{

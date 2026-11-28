@@ -1838,7 +1838,7 @@ bool idCommonLocal::ProcessEvent( const sysEvent_t* event )
 	{
 		return true;
 	}
-	if( GameMenu::IsOpen() && !GameMenu::UsesGameGui() && !( event->evType == SE_KEY && event->evValue == K_ESCAPE ) && ImGuiHook::InjectSysEvent( event ) )
+	if( GameMenu::UsesImGui() && !( event->evType == SE_KEY && event->evValue == K_ESCAPE ) && ImGuiHook::InjectSysEvent( event ) )
 	{
 		return true;
 	}

@@ -185,6 +185,8 @@ extern idCVar	pm_walkbob;
 extern idCVar	pm_runbob;
 extern idCVar	pm_runpitch;
 extern idCVar	pm_runroll;
+extern idCVar	g_viewBob;
+extern idCVar	g_viewKick;
 extern idCVar	pm_bobup;
 extern idCVar	pm_bobpitch;
 extern idCVar	pm_bobroll;

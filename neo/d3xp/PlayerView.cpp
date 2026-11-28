@@ -304,6 +304,7 @@ void idPlayerView::DamageImpulse( idVec3 localKickDir, const idDict* damageDef )
 		{
 			kickAngles *= kickAmplitude;
 		}
+		kickAngles *= g_viewKick.GetFloat();	// Daedalus: the comfort setting
 	}
 
 	//

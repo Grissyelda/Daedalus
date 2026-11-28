@@ -7095,6 +7095,7 @@ void idPlayer::BobCycle( const idVec3& pushVelocity )
 		delta = -delta;
 	}
 	viewBobAngles.roll += delta;
+	viewBobAngles *= g_viewBob.GetFloat();	// Daedalus: the comfort setting
 
 	// calculate position for view bobbing
 	viewBob.Zero();
@@ -7129,7 +7130,7 @@ void idPlayer::BobCycle( const idVec3& pushVelocity )
 	}
 
 	// add bob height after any movement smoothing
-	bob = bobfracsin * xyspeed * pm_bobup.GetFloat();
+	bob = bobfracsin * xyspeed * pm_bobup.GetFloat() * g_viewBob.GetFloat();
 	if( bob > 6 )
 	{
 		bob = 6;
