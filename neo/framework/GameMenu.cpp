@@ -328,9 +328,15 @@ static void StartLevel( const char* level )
 static void RefreshLevels()
 {
 	levels.Clear();
-	idFileList* files = fileSystem->ListFilesTree( "maps", ".map", true );
-	if( files != NULL )
+	// a level is a .map, or a built level the game ships without one (.proc; the BFG Edition's per-level .resources)
+	static const char* kinds[] = { ".map", ".proc", ".resources" };
+	for( int k = 0; k < 3; k++ )
 	{
+		idFileList* files = fileSystem->ListFilesTree( "maps", kinds[k], true );
+		if( files == NULL )
+		{
+			continue;
+		}
 		for( int i = 0; i < files->GetNumFiles(); i++ )
 		{
 			idStr name = files->GetFile( i );
@@ -899,7 +905,90 @@ static void GameMenu_f( const idCmdArgs& args )
 	common->Printf( "Game menu: %s (wanted: %s)\n", GameMenu::IsOpen() ? "open" : "closed", GameMenu::Wanted() ? "yes" : "no" );
 }
 
+/*
+===============================================================================
+
+	Checking that every level loads (checkLevels)
+
+	Loads each of the game's levels in turn, lets it run for a moment, and
+	writes what happened to levelcheck.txt in the save folder, line by line,
+	so a level that stops the check is the last one listed as "loading".
+
+===============================================================================
+*/
+
+static idStrList	checkLevels;
+static int			checkIndex = -1;
+static int			checkLoaded = 0;
+
+static void CheckLog( const char* text )
+{
+	idFile* f = fileSystem->OpenFileAppend( "levelcheck.txt", false, "fs_savepath" );
+	if( f != NULL )
+	{
+		f->Printf( "%s\n", text );
+		fileSystem->CloseFile( f );
+	}
+	common->Printf( "Level check: %s\n", text );
+}
+
+static void LevelCheckNext_f( const idCmdArgs& args )
+{
+	if( checkIndex < 0 )
+	{
+		return;
+	}
+	if( checkIndex < checkLevels.Num() )
+	{
+		const bool loaded = InGame();
+		checkLoaded += loaded ? 1 : 0;
+		CheckLog( va( "%s: %s", checkLevels[checkIndex].c_str(), loaded ? "loaded and ran" : "DIDN'T LOAD" ) );
+	}
+	checkIndex++;
+	if( checkIndex >= checkLevels.Num() )
+	{
+		CheckLog( va( "done: %d of %d level%s loaded", checkLoaded, checkLevels.Num(), checkLevels.Num() == 1 ? "" : "s" ) );
+		checkIndex = -1;
+		cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "disconnect\n" );
+		return;
+	}
+	CheckLog( va( "%s: loading...", checkLevels[checkIndex].c_str() ) );
+	const int frames = Max( 10, atoi( args.Argc() > 1 ? args.Argv( 1 ) : "120" ) );
+	cmdSystem->BufferCommandText( CMD_EXEC_APPEND, va( "map %s\nwait %d\nlevelCheckNext %d\n", checkLevels[checkIndex].c_str(), frames, frames ) );
+}
+
+static void CheckLevels_f( const idCmdArgs& args )
+{
+	GameMenu::Close();
+	RefreshLevels();
+	checkLevels = levels;
+	if( args.Argc() > 1 )
+	{
+		// only the levels whose names contain this
+		for( int i = checkLevels.Num() - 1; i >= 0; i-- )
+		{
+			if( checkLevels[i].Find( args.Argv( 1 ), false ) < 0 )
+			{
+				checkLevels.RemoveIndex( i );
+			}
+		}
+	}
+	fileSystem->RemoveFile( "levelcheck.txt" );
+	CheckLog( va( "checking %d level%s of %s", checkLevels.Num(), checkLevels.Num() == 1 ? "" : "s", Title() ) );
+	checkIndex = -1;
+	checkLoaded = 0;
+	if( checkLevels.Num() == 0 )
+	{
+		return;
+	}
+	checkIndex = 0;
+	CheckLog( va( "%s: loading...", checkLevels[0].c_str() ) );
+	cmdSystem->BufferCommandText( CMD_EXEC_APPEND, va( "map %s\nwait 120\nlevelCheckNext 120\n", checkLevels[0].c_str() ) );
+}
+
 void GameMenu::RegisterCommands()
 {
+	cmdSystem->AddCommand( "checkLevels", CheckLevels_f, CMD_FL_SYSTEM, "loads every level of the game in turn and writes levelcheck.txt in the save folder: checkLevels [part of a name]" );
+	cmdSystem->AddCommand( "levelCheckNext", LevelCheckNext_f, CMD_FL_SYSTEM, "used by checkLevels" );
 	cmdSystem->AddCommand( "gameMenu", GameMenu_f, CMD_FL_SYSTEM, "opens or closes the game menu: open, close, settings, levels" );
 }

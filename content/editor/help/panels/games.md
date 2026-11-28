@@ -47,3 +47,5 @@ Whoever gets it needs their own copy of the game. `shareMod` does the same from 
 ## From the console
 
 `listGames` lists what was found, `addGameFolder <folder>` and `removeGameFolder <folder>` add and remove folders, and `games_steamPath` adds a Steam folder Daedalus didn't find by itself.
+
+While playing a game, `checkLevels` loads each of its levels in turn and writes `levelcheck.txt` in the save folder: each level says *loaded and ran* or *DIDN'T LOAD*, and a level that stops the check is the last one marked *loading*. `checkLevels mars` checks only the levels with "mars" in their names.
