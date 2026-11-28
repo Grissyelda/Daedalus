@@ -29,6 +29,7 @@ If you have questions concerning this license or the applicable additional terms
 */
 
 #include "precompiled.h"
+#include "GameMenu.h"
 #pragma hdrstop
 
 #include "../tools/imgui/editor/EditorShell.h"
@@ -409,6 +410,9 @@ void idCommonLocal::Draw()
 
 	{
 		SCOPED_PROFILE_EVENT( "Post-Draw" );
+
+		// Daedalus: DOOM 3's own main menu, when it's up
+		GameMenu::DrawGameGui();
 
 		// draw Imgui before the console
 		ImGuiHook::Render();

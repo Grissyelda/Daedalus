@@ -1834,7 +1834,11 @@ bool idCommonLocal::ProcessEvent( const sysEvent_t* event )
 	}
 	// Daedalus: while the game menu is up it gets the mouse and keys first (the game's own
 	// menu handling would otherwise take them before ImGui sees them); Esc still closes it below
-	if( GameMenu::IsOpen() && !( event->evType == SE_KEY && event->evValue == K_ESCAPE ) && ImGuiHook::InjectSysEvent( event ) )
+	if( GameMenu::GameGuiEvent( event ) )
+	{
+		return true;
+	}
+	if( GameMenu::IsOpen() && !GameMenu::UsesGameGui() && !( event->evType == SE_KEY && event->evValue == K_ESCAPE ) && ImGuiHook::InjectSysEvent( event ) )
 	{
 		return true;
 	}

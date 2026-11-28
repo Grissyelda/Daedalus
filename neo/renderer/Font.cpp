@@ -28,6 +28,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "precompiled.h"
 #pragma hdrstop
 #include "Font.h"
+#include "RenderCommon.h"
 
 // Daedalus: engine default font, generated from DejaVu Sans by scripts/content/make_font.py
 const char* DEFAULT_FONT = "daedalussans";
@@ -189,6 +190,136 @@ bool LoadOldGlyphData( const char* filename, oldGlyphInfo_t glyphInfo[GLYPHS_PER
 	return true;
 }
 
+
+/*
+==============================
+ConvertOldFont
+
+Daedalus: DOOM 3 (2004) keeps its fonts as fonts/<language>/<name>/fontImage_48.dat with the
+glyphs spread over several 256x256 pictures. The BFG font code wants newfonts/<name>/48.dat
+and one picture. This makes those from the old files, once, into the save folder (never into
+a project: they're made from the game's data).
+==============================
+*/
+static bool ConvertOldFont( const char* name )
+{
+	idStr oldName = va( "fonts/english/%s/fontImage_48.dat", name );
+	oldGlyphInfo_t old[GLYPHS_PER_FONT];
+	if( !LoadOldGlyphData( oldName, old ) )
+	{
+		return false;
+	}
+
+	// which pictures the glyphs use: "fonts/fontImage_<page>_48.tga"
+	int pages = 0;
+	int glyphPage[GLYPHS_PER_FONT];
+	for( int i = 0; i < GLYPHS_PER_FONT; i++ )
+	{
+		glyphPage[i] = 0;
+		const char* under = strstr( old[i].materialName, "Image_" );
+		if( under == NULL )
+		{
+			under = strstr( old[i].materialName, "image_" );
+		}
+		if( under != NULL )
+		{
+			glyphPage[i] = atoi( under + 6 );
+		}
+		pages = Max( pages, glyphPage[i] + 1 );
+	}
+	pages = idMath::ClampInt( 1, 16, pages );
+
+	// one tall picture: the pages stacked
+	const int pageSize = 256;
+	idList<byte> atlas;
+	atlas.SetNum( pageSize * pageSize * pages * 4 );
+	memset( atlas.Ptr(), 0, atlas.Num() );
+	for( int p = 0; p < pages; p++ )
+	{
+		byte* pic = NULL;
+		int w = 0, h = 0;
+		R_LoadImage( va( "fonts/english/%s/fontimage_%d_48", name, p ), &pic, &w, &h, NULL, false, NULL );
+		if( pic == NULL )
+		{
+			continue;
+		}
+		for( int y = 0; y < Min( h, pageSize ); y++ )
+		{
+			memcpy( atlas.Ptr() + ( ( p * pageSize + y ) * pageSize ) * 4, pic + y * w * 4, Min( w, pageSize ) * 4 );
+		}
+		R_StaticFree( pic );
+	}
+
+	struct newGlyph_t
+	{
+		byte	width;
+		byte	height;
+		signed char	top;
+		signed char	left;
+		byte	xSkip;
+		uint16	s;
+		uint16	t;
+	};
+	idList<newGlyph_t> glyphs;
+	idList<uint32> chars;
+	short ascender = 0, descender = 0;
+	for( int i = 0; i < GLYPHS_PER_FONT; i++ )
+	{
+		if( old[i].imageWidth <= 0 && old[i].xSkip <= 0 )
+		{
+			continue;
+		}
+		newGlyph_t g;
+		g.width = ( byte )idMath::ClampInt( 0, 255, old[i].imageWidth );
+		g.height = ( byte )idMath::ClampInt( 0, 255, old[i].imageHeight );
+		g.top = ( signed char )idMath::ClampInt( -128, 127, old[i].top );
+		g.left = 0;
+		g.xSkip = ( byte )idMath::ClampInt( 0, 255, old[i].xSkip );
+		g.s = ( uint16 )idMath::Ftoi( old[i].s * pageSize + 0.5f );
+		g.t = ( uint16 )( idMath::Ftoi( old[i].t * pageSize + 0.5f ) + idMath::ClampInt( 0, pages - 1, glyphPage[i] ) * pageSize );
+		glyphs.Append( g );
+		chars.Append( ( uint32 )i );
+		ascender = Max( ascender, ( short )old[i].top );
+		descender = Min( descender, ( short )( old[i].top - old[i].imageHeight ) );
+	}
+	if( glyphs.Num() == 0 )
+	{
+		return false;
+	}
+
+	// newfonts/<name>/48.dat, as idFont::LoadFont reads it
+	idFile* f = fileSystem->OpenFileWrite( va( "newfonts/%s/48.dat", name ), "fs_savepath" );
+	if( f == NULL )
+	{
+		return false;
+	}
+	const int FONT_INFO_VERSION = 42;
+	const int FONT_INFO_MAGIC = ( FONT_INFO_VERSION | ( 'i' << 24 ) | ( 'd' << 16 ) | ( 'f' << 8 ) );
+	f->WriteBig( ( uint32 )FONT_INFO_MAGIC );
+	f->WriteBig( ( short )48 );
+	f->WriteBig( ascender );
+	f->WriteBig( descender );
+	f->WriteBig( ( short )glyphs.Num() );
+	for( int i = 0; i < glyphs.Num(); i++ )
+	{
+		newGlyph_t g = glyphs[i];
+		idSwap::Little( g.s );
+		idSwap::Little( g.t );
+		f->Write( &g, sizeof( g ) );
+	}
+	for( int i = 0; i < chars.Num(); i++ )
+	{
+		uint32 c = chars[i];
+		idSwap::Little( c );
+		f->Write( &c, sizeof( c ) );
+	}
+	fileSystem->CloseFile( f );
+
+	R_WriteTGA( va( "newfonts/%s/48.tga", name ), atlas.Ptr(), pageSize, pageSize * pages, false, "fs_savepath" );
+	idLib::Printf( "Made font %s from DOOM 3's fonts/english/%s (%d glyphs, %d pages)\n", name, name, glyphs.Num(), pages );
+	return true;
+}
+
 /*
 ==============================
 idFont::LoadFont
@@ -198,6 +329,10 @@ bool idFont::LoadFont()
 {
 	idStr fontName = va( "newfonts/%s/48.dat", GetName() );
 	idFile* fd = fileSystem->OpenFileRead( fontName );
+	if( fd == NULL && ConvertOldFont( GetName() ) )
+	{
+		fd = fileSystem->OpenFileRead( fontName );
+	}
 	if( fd == NULL )
 	{
 		return false;

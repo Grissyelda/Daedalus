@@ -43,6 +43,9 @@ void	Close();
 void	Toggle();
 void	Draw();					// once a frame, inside the ImGui frame
 bool	CaptureEvent( const sysEvent_t* event );	// a key being bound takes the next key press
+bool	UsesGameGui();			// DOOM 3's own guis/mainmenu.gui runs instead of the ImGui menu
+bool	GameGuiEvent( const sysEvent_t* event );	// events for the game's own menu while it's open
+void	DrawGameGui();			// in the frame's draw, while the game's own menu is open
 void	RegisterCommands();
 }
 

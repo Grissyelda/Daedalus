@@ -20,8 +20,10 @@ or (at your option) any later version.
 #include "GameMenu.h"
 #include "GameLibrary.h"
 #include "../libs/imgui/imgui.h"
+#include "../ui/UserInterface.h"
 
 idCVar game_menu( "game_menu", "1", CVAR_SYSTEM | CVAR_BOOL | CVAR_NOCHEAT, "use Daedalus' own game menu when the game has none of its own" );
+idCVar game_menuGui( "game_menuGui", "1", CVAR_SYSTEM | CVAR_BOOL | CVAR_NOCHEAT | CVAR_ARCHIVE, "run DOOM 3's own main menu (guis/mainmenu.gui) when the game has it" );
 
 enum page_t
 {
@@ -34,6 +36,13 @@ static bool			menuOpen = false;
 static bool			autoOpened = false;		// opened because the game started without a level
 static page_t		page = PAGE_MAIN;
 static int			shellAvailable = -1;
+
+// DOOM 3 (2004) has its menus in guis/mainmenu.gui; when it's there, that runs instead of the
+// ImGui menu. The commands it sends are handled below, after idSessionLocal::HandleMainMenuCommands
+// in the DOOM 3 GPL source.
+static bool				useGameGui = false;
+static idUserInterface*	gameGui = NULL;
+static idStrList		saveGames;
 static idStrList	levels;
 static int			bindingAction = -1;		// waiting for a key for this action
 
@@ -79,7 +88,65 @@ static bool InGame()
 void GameMenu::Init()
 {
 	shellAvailable = ( fileSystem->ReadFile( "generated/swf/shell.bswf", NULL, NULL ) > 0 || fileSystem->ReadFile( "swf/shell.swf", NULL, NULL ) > 0 ) ? 1 : 0;
+	useGameGui = shellAvailable == 0 && fileSystem->ReadFile( "guis/mainmenu.gui", NULL, NULL ) > 0;
 }
+
+bool GameMenu::UsesGameGui()
+{
+	return useGameGui && game_menuGui.GetBool();
+}
+
+// the save games the menu lists: savegames/<name>.save
+static void FillSaveGames()
+{
+	saveGames.Clear();
+	idFileList* files = fileSystem->ListFiles( "savegames", ".save", true );
+	if( files != NULL )
+	{
+		for( int i = 0; i < files->GetNumFiles(); i++ )
+		{
+			idStr name = files->GetFile( i );
+			name.StripFileExtension();
+			saveGames.Append( name );
+		}
+		fileSystem->FreeFileList( files );
+	}
+	for( int i = 0; i < saveGames.Num(); i++ )
+	{
+		gameGui->SetStateString( va( "loadgame_item_%i", i ), saveGames[i] );
+	}
+	gameGui->DeleteStateVar( va( "loadgame_item_%i", saveGames.Num() ) );
+	gameGui->SetStateString( "loadgame_sel_0", "-1" );
+	gameGui->SetStateString( "loadgame_shot", "guis/assets/blankLevelShot" );
+}
+
+static void OpenGameGui( bool intro )
+{
+	if( gameGui == NULL )
+	{
+		gameGui = uiManager->FindGui( "guis/mainmenu.gui", true, false, true );
+		if( gameGui == NULL )
+		{
+			useGameGui = false;
+			return;
+		}
+	}
+	const bool inGame = game != NULL && game->IsInGame();
+	gameGui->SetStateString( "inGame", inGame ? "1" : "0" );
+	gameGui->SetStateString( "nightmare", "1" );
+	gameGui->SetStateInt( "com_machineSpec", cvarSystem->GetCVarInteger( "com_machineSpec" ) );
+	gameGui->SetStateString( "browser_levelshot", "guis/assets/splash/pdtempa" );
+	gameGui->SetStateString( "game_list", idLocalization::GetString( "#str_07212" ) );
+	gameGui->SetKeyBindingNames();
+	FillSaveGames();
+	sysEvent_t none;
+	memset( &none, 0, sizeof( none ) );
+	none.evType = SE_NONE;
+	gameGui->HandleEvent( &none, Sys_Milliseconds() );
+	gameGui->Activate( true, Sys_Milliseconds() );
+	gameGui->HandleNamedEvent( intro ? "playIntro" : "noIntro" );
+}
+
 
 bool GameMenu::Wanted()
 {
@@ -109,6 +176,14 @@ void GameMenu::Open()
 	{
 		cvarSystem->SetCVarInteger( "com_pause", 1 );
 	}
+	if( UsesGameGui() )
+	{
+		OpenGameGui( !autoOpened );
+		if( common->MenuSW() != NULL )
+		{
+			soundSystem->SetPlayingSoundWorld( common->MenuSW() );
+		}
+	}
 }
 
 void GameMenu::Close()
@@ -120,6 +195,14 @@ void GameMenu::Close()
 	menuOpen = false;
 	bindingAction = -1;
 	cvarSystem->SetCVarInteger( "com_pause", 0 );
+	if( gameGui != NULL )
+	{
+		gameGui->Activate( false, Sys_Milliseconds() );
+		if( common->SW() != NULL )
+		{
+			soundSystem->SetPlayingSoundWorld( common->SW() );
+		}
+	}
 	ImGui::GetIO().ConfigFlags &= ~( ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad );
 }
 
@@ -388,7 +471,7 @@ void GameMenu::Draw()
 		autoOpened = true;
 		Open();
 	}
-	if( !menuOpen )
+	if( !menuOpen || UsesGameGui() )
 	{
 		return;
 	}
@@ -429,6 +512,206 @@ void GameMenu::Draw()
 	}
 	ImGui::End();
 	ImGui::PopStyleVar( 4 );
+}
+
+
+/*
+===============================================================================
+
+	DOOM 3's own menu (guis/mainmenu.gui)
+
+===============================================================================
+*/
+
+static void RunGameGuiCommands( const char* menuCommand )
+{
+	idCmdArgs args;
+	args.TokenizeString( menuCommand, false );
+	for( int icmd = 0; icmd < args.Argc(); )
+	{
+		const char* cmd = args.Argv( icmd++ );
+		if( !idStr::Icmp( cmd, "startGame" ) )
+		{
+			cvarSystem->SetCVarInteger( "g_skill", gameGui->State().GetInt( "skill" ) );
+			const char* level = icmd < args.Argc() ? args.Argv( icmd++ ) : "game/mars_city1";
+			GameMenu::Close();
+			cmdSystem->BufferCommandText( CMD_EXEC_APPEND, va( "map %s\n", level ) );
+			return;
+		}
+		if( !idStr::Icmp( cmd, "quit" ) )
+		{
+			cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "quit\n" );
+			return;
+		}
+		if( !idStr::Icmp( cmd, "close" ) )
+		{
+			// with no game behind it, the menu can't be closed
+			if( InGame() )
+			{
+				GameMenu::Close();
+			}
+			continue;
+		}
+		if( !idStr::Icmp( cmd, "loadGame" ) )
+		{
+			const int choice = gameGui->State().GetInt( "loadgame_sel_0" );
+			if( choice >= 0 && choice < saveGames.Num() )
+			{
+				GameMenu::Close();
+				cmdSystem->BufferCommandText( CMD_EXEC_APPEND, va( "loadgame %s\n", saveGames[choice].c_str() ) );
+			}
+			continue;
+		}
+		if( !idStr::Icmp( cmd, "saveGame" ) )
+		{
+			idStr name = gameGui->State().GetString( "saveGameName" );
+			if( icmd < args.Argc() )
+			{
+				icmd++;		// overwrite flag
+			}
+			if( name.Length() > 0 && InGame() )
+			{
+				name.ReplaceChar( ' ', '_' );
+				cmdSystem->BufferCommandText( CMD_EXEC_APPEND, va( "savegame %s\n", name.c_str() ) );
+				FillSaveGames();
+			}
+			continue;
+		}
+		if( !idStr::Icmp( cmd, "deleteGame" ) || !idStr::Icmp( cmd, "updateSaveGameInfo" ) )
+		{
+			continue;
+		}
+		if( !idStr::Icmp( cmd, "resetdefaults" ) )
+		{
+			cmdSystem->BufferCommandText( CMD_EXEC_NOW, "exec default.cfg\n" );
+			gameGui->SetKeyBindingNames();
+			continue;
+		}
+		if( !idStr::Icmp( cmd, "bind" ) )
+		{
+			if( args.Argc() - icmd >= 2 )
+			{
+				const int key = atoi( args.Argv( icmd++ ) );
+				idStr bind = args.Argv( icmd++ );
+				if( idKeyInput::NumBinds( bind ) >= 2 && !idKeyInput::KeyIsBoundTo( key, bind ) )
+				{
+					idKeyInput::UnbindBinding( bind );
+				}
+				idKeyInput::SetBinding( key, bind );
+				gameGui->SetKeyBindingNames();
+			}
+			continue;
+		}
+		if( !idStr::Icmp( cmd, "clearBind" ) )
+		{
+			if( icmd < args.Argc() )
+			{
+				idKeyInput::UnbindBinding( args.Argv( icmd++ ) );
+				gameGui->SetKeyBindingNames();
+			}
+			continue;
+		}
+		if( !idStr::Icmp( cmd, "play" ) )
+		{
+			if( icmd < args.Argc() )
+			{
+				idStr sound = args.Argv( icmd++ );
+				int channel = 1;
+				if( sound.Length() == 1 && icmd < args.Argc() )
+				{
+					channel = atoi( sound );
+					sound = args.Argv( icmd++ );
+				}
+				if( common->MenuSW() != NULL )
+				{
+					common->MenuSW()->PlayShaderDirectly( sound, channel );
+				}
+			}
+			continue;
+		}
+		if( !idStr::Icmp( cmd, "music" ) )
+		{
+			if( icmd < args.Argc() )
+			{
+				const char* sound = args.Argv( icmd++ );
+				if( common->MenuSW() != NULL )
+				{
+					common->MenuSW()->PlayShaderDirectly( sound, 2 );
+				}
+			}
+			continue;
+		}
+		if( !idStr::Icmp( cmd, "video" ) )
+		{
+			idStr what = icmd < args.Argc() ? args.Argv( icmd++ ) : "";
+			if( !what.Icmp( "restart" ) )
+			{
+				gameGui->HandleNamedEvent( "cvar write render" );
+				cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "vid_restart\n" );
+			}
+			continue;
+		}
+		if( !idStr::Icmp( cmd, "sound" ) )
+		{
+			if( icmd < args.Argc() )
+			{
+				icmd++;
+			}
+			continue;
+		}
+		// the rest (multiplayer, CD keys, updates, PunkBuster, mods) isn't part of Daedalus
+	}
+}
+
+bool GameMenu::GameGuiEvent( const sysEvent_t* event )
+{
+	if( !menuOpen || !UsesGameGui() || gameGui == NULL )
+	{
+		return false;
+	}
+	if( event->evType == SE_KEY && event->evValue == K_ESCAPE && event->evValue2 == 1 )
+	{
+		// Esc goes back to the game; with no game, the menu handles it (its own "back")
+		if( InGame() )
+		{
+			Close();
+			return true;
+		}
+	}
+	if( event->evType == SE_MOUSE_ABSOLUTE )
+	{
+		// a released mouse moves the menu's own cursor (the menu is 640 x 480)
+		const float w = Max( 1, renderSystem->GetWidth() );
+		const float h = Max( 1, renderSystem->GetHeight() );
+		gameGui->SetCursor( event->evValue * 640.0f / w, event->evValue2 * 480.0f / h );
+	}
+	const char* cmd = gameGui->HandleEvent( event, Sys_Milliseconds() );
+	if( cmd != NULL && cmd[0] )
+	{
+		RunGameGuiCommands( cmd );
+	}
+	return true;
+}
+
+void GameMenu::DrawGameGui()
+{
+	if( !menuOpen || !UsesGameGui() || gameGui == NULL )
+	{
+		return;
+	}
+	// time passes for the menu's animations, and timed commands come out
+	sysEvent_t none;
+	memset( &none, 0, sizeof( none ) );
+	none.evType = SE_NONE;
+	const char* cmd = gameGui->HandleEvent( &none, Sys_Milliseconds() );
+	if( cmd != NULL && cmd[0] )
+	{
+		RunGameGuiCommands( cmd );
+	}
+	if( menuOpen && gameGui != NULL )
+	{
+		gameGui->Redraw( Sys_Milliseconds() );
+	}
 }
 
 /*

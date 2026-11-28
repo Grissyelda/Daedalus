@@ -503,8 +503,9 @@ static void R_AddSingleLight( viewLight_t* vLight )
 
 			// The table is updated at interaction::AllocAndLink() and interaction::UnlinkAndFree()
 
-			// TODO(Stephen): interactionTableRow is null if renderDef is used in a gui.sub
-			const idInteraction* inter = interactionTableRow[ edef->index ];
+			// Daedalus: worlds made for a gui (DOOM 3's menus show 3D models) have no interaction
+			// table; reading it crashed the engine as soon as such a menu had a light
+			const idInteraction* inter = ( light->world->interactionTable != NULL ) ? interactionTableRow[ edef->index ] : NULL;
 
 			const renderEntity_t& eParms = edef->parms;
 			const idRenderModel* eModel = eParms.hModel;
