@@ -145,8 +145,7 @@ void Com_FlushThreadPrints()
 	}
 	if( dropped > 0 )
 	{
-		common->Printf( "(%d prints from other threads were dropped)
-", dropped );
+		common->Printf( "(%d prints from other threads were dropped)\n", dropped );
 	}
 }
 
