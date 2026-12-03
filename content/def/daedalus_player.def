@@ -1,6 +1,9 @@
 /*
 	Daedalus default player
 
+	Its file isn't called player.def so that a game's own def/player.def (DOOM 3's
+	player_doommarine) isn't hidden by it in a project over that game.
+
 	A first-person player with no body model and no weapons: enough to walk
 	around a level. Projects replace or extend it with their own player def
 	(set "def_player" on the level's worldspawn to use a different one).

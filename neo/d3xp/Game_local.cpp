@@ -2203,7 +2203,9 @@ void idGameLocal::SpawnPlayer( int clientNum )
 	else
 	{
 		// precache the player
-		args.Set( "classname", gameLocal.world->spawnArgs.GetString( "def_player", "player" ) );	// Daedalus: default player def
+		// Daedalus: the level's def_player, else the game's own marine (DOOM 3, RoE, BFG), else Daedalus's default player
+		const char* defaultPlayer = declManager->FindType( DECL_ENTITYDEF, "player_doommarine", false ) != NULL ? "player_doommarine" : "player";
+		args.Set( "classname", gameLocal.world->spawnArgs.GetString( "def_player", defaultPlayer ) );
 	}
 
 	// It's important that we increment numClients before calling SpawnEntityDef, because some
