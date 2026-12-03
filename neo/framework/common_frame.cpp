@@ -540,11 +540,16 @@ extern idCVar com_activeApp;
 idCommonLocal::Frame
 =================
 */
+void Com_FlushThreadPrints();	// Common_printf.cpp
+
 void idCommonLocal::Frame()
 {
 	try
 	{
 		SCOPED_PROFILE_EVENT( "Common::Frame" );
+
+		// Daedalus: what other threads printed reaches the console and the log
+		Com_FlushThreadPrints();
 
 		// This is the only place this is incremented
 		idLib::frameNumber++;

@@ -107,6 +107,49 @@ idCommonLocal::VPrintf
 A raw string should NEVER be passed as fmt, because of "%f" type crashes.
 ==================
 */
+/*
+==================
+Prints from other threads
+
+Daedalus: the console and the log file belong to the main thread, so a print from
+another thread (the editor draws on the game thread at times) used to go only to
+the debugger and was lost. It's queued instead and printed by the main thread.
+==================
+*/
+static idSysMutex	threadPrintLock;
+static idStrList	threadPrints;
+static int			threadPrintsDropped;
+
+void Com_FlushThreadPrints()
+{
+	if( !idLib::IsMainThread() )
+	{
+		return;
+	}
+	idStrList pending;
+	int dropped;
+	{
+		idScopedCriticalSection lock( threadPrintLock );
+		if( threadPrints.Num() == 0 && threadPrintsDropped == 0 )
+		{
+			return;
+		}
+		pending = threadPrints;
+		threadPrints.Clear();
+		dropped = threadPrintsDropped;
+		threadPrintsDropped = 0;
+	}
+	for( int i = 0; i < pending.Num(); i++ )
+	{
+		common->Printf( "%s", pending[i].c_str() );
+	}
+	if( dropped > 0 )
+	{
+		common->Printf( "(%d prints from other threads were dropped)
+", dropped );
+	}
+}
+
 void idCommonLocal::VPrintf( const char* fmt, va_list args )
 {
 	static bool	logFileFailed = false;
@@ -187,8 +230,20 @@ void idCommonLocal::VPrintf( const char* fmt, va_list args )
 		printf( "%s", msg );
 #endif
 		// RB end
+		idScopedCriticalSection lock( threadPrintLock );
+		if( threadPrints.Num() < 1000 )
+		{
+			threadPrints.Append( msg );
+		}
+		else
+		{
+			threadPrintsDropped++;
+		}
 		return;
 	}
+
+	// what other threads printed comes first
+	Com_FlushThreadPrints();
 
 	// echo to console buffer
 	console->Print( msg );
