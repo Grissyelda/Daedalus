@@ -2421,7 +2421,11 @@ void idMaterial::ParseDeform( idLexer& src )
 			SetMaterialFlag( MF_DEFAULTED );
 			return;
 		}
+#if !defined( DMAP )
 		deformDecl = declManager->FindType( DECL_PARTICLE, token.c_str(), true );
+#endif
+		// Daedalus: the level build (rbdmap) has no particle decls and only needs the surface;
+		// asking for one there was a fatal error (DOOM 3's hell1 and its flame materials)
 		return;
 	}
 	if( !token.Icmp( "particle2" ) )
@@ -2433,7 +2437,11 @@ void idMaterial::ParseDeform( idLexer& src )
 			SetMaterialFlag( MF_DEFAULTED );
 			return;
 		}
+#if !defined( DMAP )
 		deformDecl = declManager->FindType( DECL_PARTICLE, token.c_str(), true );
+#endif
+		// Daedalus: the level build (rbdmap) has no particle decls and only needs the surface;
+		// asking for one there was a fatal error (DOOM 3's hell1 and its flame materials)
 		return;
 	}
 	src.Warning( "Bad deform type '%s'", token.c_str() );
