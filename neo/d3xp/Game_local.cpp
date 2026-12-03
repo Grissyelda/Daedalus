@@ -1953,7 +1953,8 @@ void idGameLocal::CacheDictionaryMedia( const idDict* dict )
 		{
 			if( !idStr::Icmp( kv->GetKey(), "gui_noninteractive" )
 					|| !idStr::Icmpn( kv->GetKey(), "gui_parm", 8 )
-					|| !idStr::Icmp( kv->GetKey(), "gui_inventory" ) )
+					|| !idStr::Icmp( kv->GetKey(), "gui_inventory" )
+					|| !idStr::Icmpn( kv->GetKey(), "guitarget", 9 ) )	// Daedalus: DOOM 3's link to the entity that shows the gui
 			{
 				// unfortunate flag names, they aren't actually a gui
 			}
