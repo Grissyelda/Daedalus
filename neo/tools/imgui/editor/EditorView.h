@@ -148,7 +148,13 @@ private:
 		idRenderModel* 	ghostModel = NULL;		// the level's brushes outside the piece being edited
 		qhandle_t		ghostDef = -1;
 		idJointMat* 	joints = NULL;			// the pose an animated model is shown in
+		bool			isLight = false;		// a light, kept so it can leave and rejoin the view
+		renderLight_t	light;
+		float			lightReach = 0.0f;
 	};
+
+	// lights whose reach is further than editor_lightDistance from the camera are left out
+	void			CullLights( const idVec3& eye );
 
 	void			FreeAll();
 	void			FreeGrid();

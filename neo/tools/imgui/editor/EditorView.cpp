@@ -45,6 +45,7 @@ static const idVec4 COLOR_FACE( 0.2f, 0.9f, 1.0f, 1.0f );
 static const idVec4 COLOR_DOOR( 0.72f, 0.55f, 1.0f, 1.0f );	// violet, apart from the selection
 static const char* TOOL_MATERIAL = "editor/toolsurface";
 
+idCVar editor_lightDistance( "editor_lightDistance", "2048", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NOCHEAT, "the editor view leaves out lights whose reach is further than this from the camera (0 shows every light); a big level has hundreds, and with no areas in the view each one lights and shadows everything it reaches", 0.0f, 100000.0f );
 idCVar editor_lookSensitivity( "editor_lookSensitivity", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NOCHEAT, "how fast the editor camera turns with the mouse", 0.1f, 10.0f );
 
 /*
@@ -524,6 +525,9 @@ void View::Sync( const Document& doc )
 			memset( &rl, 0, sizeof( rl ) );
 			gameEdit->ParseSpawnArgsToRenderLight( &args, &rl );
 			b.lightDef = world->AddLightDef( &rl );
+			b.isLight = true;
+			b.light = rl;
+			b.lightReach = rl.pointLight ? rl.lightRadius.Length() : ( rl.target.Length() + rl.right.Length() + rl.up.Length() + rl.end.Length() );
 		}
 		else if( args.GetString( "model" )[0] != '\0' && args.GetString( "model" )[0] != '*' )
 		{
@@ -1215,7 +1219,31 @@ void View::Draw( const Document& doc )
 
 	renderView_t rv;
 	BuildRenderView( rv );
+	CullLights( rv.vieworg );
 	world->RenderScene( &rv );
+}
+
+void View::CullLights( const idVec3& eye )
+{
+	const float limit = editor_lightDistance.GetFloat();
+	for( int i = 0; i < built.Num(); i++ )
+	{
+		Built& b = built[i];
+		if( !b.isLight )
+		{
+			continue;
+		}
+		const bool inReach = limit <= 0.0f || ( b.light.origin - eye ).Length() - b.lightReach <= limit;
+		if( inReach && b.lightDef < 0 )
+		{
+			b.lightDef = world->AddLightDef( &b.light );
+		}
+		else if( !inReach && b.lightDef >= 0 )
+		{
+			world->FreeLightDef( b.lightDef );
+			b.lightDef = -1;
+		}
+	}
 }
 
 } // namespace DaedalusEditor
