@@ -79,7 +79,13 @@ idCVar r_materialPath( "r_materialPath", "pbr", CVAR_RENDERER | CVAR_ARCHIVE, "m
 	idCVar r_graphicsAPI( "r_graphicsAPI", "vulkan", CVAR_RENDERER | CVAR_ROM | CVAR_STATIC | CVAR_NEW, "Specifies the graphics api to use (vulkan)" );
 #endif
 
-idCVar r_useValidationLayers( "r_useValidationLayers", "1", CVAR_INTEGER | CVAR_INIT | CVAR_NEW, "1 is just the NVRHI and 2 will turn on additional DX12, VK validation layers" );
+// Daedalus: off outside debug builds; NVRHI's validation wraps every draw call and costs frame time
+#if defined( _DEBUG )
+	#define VALIDATION_LAYERS_DEFAULT "1"
+#else
+	#define VALIDATION_LAYERS_DEFAULT "0"
+#endif
+idCVar r_useValidationLayers( "r_useValidationLayers", VALIDATION_LAYERS_DEFAULT, CVAR_INTEGER | CVAR_INIT | CVAR_NEW, "1 is just the NVRHI and 2 will turn on additional DX12, VK validation layers" );
 
 // RB: disabled 16x MSAA
 #if ID_MSAA
