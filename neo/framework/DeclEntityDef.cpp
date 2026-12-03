@@ -141,8 +141,13 @@ bool idDeclEntityDef::Parse( const char* text, const int textLength, bool allowB
 
 	// precache all referenced media
 	// do this as long as we arent in modview
+	// Daedalus: not when the editor reads a def only to list it. Its panels read every def,
+	// and over a game's data that loaded most of the game (a minute "Not responding" on
+	// opening DOOM 3). A def read while a level loads still brings its media; one the editor
+	// listed first loads its media when something of that type spawns.
 #if !defined( DMAP )
-	if( !( com_editors & ( EDITOR_AAS | EDITOR_EXPORTDEFS ) ) )
+	const bool editorListing = cvarSystem->GetCVarBool( "editor" ) && !declManager->InsideLevelLoad();
+	if( !( com_editors & ( EDITOR_AAS | EDITOR_EXPORTDEFS ) ) && !editorListing )
 	{
 		game->CacheDictionaryMedia( &dict );
 	}

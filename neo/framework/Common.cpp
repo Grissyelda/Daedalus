@@ -1171,6 +1171,48 @@ bool idCommonLocal::IsInitialized() const
 
 /*
 =================
+AutoexecFromGameData
+
+Daedalus: whether the autoexec.cfg the file system finds is in one of the game data folders
+(fs_gameData, ';' between them) of a project over a game.
+=================
+*/
+static bool AutoexecFromGameData()
+{
+	idStr folders = cvarSystem->GetCVarString( "fs_gameData" );
+	if( folders.Length() == 0 )
+	{
+		return false;
+	}
+	idFile* f = fileSystem->OpenFileRead( "autoexec.cfg" );
+	if( f == NULL )
+	{
+		return false;
+	}
+	idStr path = f->GetFullPath();
+	fileSystem->CloseFile( f );
+	path.BackSlashesToSlashes();
+	folders.BackSlashesToSlashes();
+	int start = 0;
+	while( start < folders.Length() )
+	{
+		int end = folders.Find( ';', start );
+		if( end < 0 )
+		{
+			end = folders.Length();
+		}
+		idStr folder = folders.Mid( start, end - start );
+		if( folder.Length() > 0 && idStr::Icmpn( path, folder, folder.Length() ) == 0 )
+		{
+			return true;
+		}
+		start = end + 1;
+	}
+	return false;
+}
+
+/*
+=================
 idCommonLocal::Init
 =================
 */
@@ -1283,7 +1325,17 @@ void idCommonLocal::Init( int argc, const char* const* argv, const char* cmdline
 		}
 #endif
 
-		cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "exec autoexec.cfg\n" );
+		// Daedalus: a project over a game also finds the autoexec.cfg in the game's install, the
+		// player's tweaks for the old engine (DOOM 3's sets r_fullscreen 1), which put the editor
+		// full screen at the old game's size. One in the project or save folder still runs.
+		if( AutoexecFromGameData() )
+		{
+			Printf( "Not running the game's own autoexec.cfg; it's for the original engine\n" );
+		}
+		else
+		{
+			cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "exec autoexec.cfg\n" );
+		}
 
 		// run cfg execution
 		cmdSystem->ExecuteCommandBuffer();

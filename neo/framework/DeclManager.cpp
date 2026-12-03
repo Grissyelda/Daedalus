@@ -198,6 +198,10 @@ public:
 	virtual void				Reload( bool force );
 	virtual void				BeginLevelLoad();
 	virtual void				EndLevelLoad();
+	virtual bool				InsideLevelLoad() const
+	{
+		return insideLevelLoad;
+	}
 	virtual void				RegisterDeclType( const char* typeName, declType_t type, idDecl * ( *allocator )() );
 	virtual void				RegisterDeclFolder( const char* folder, const char* extension, declType_t defaultType );
 	virtual int					GetChecksum() const;
