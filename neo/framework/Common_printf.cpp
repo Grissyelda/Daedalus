@@ -612,7 +612,9 @@ void idCommonLocal::FatalError( const char* fmt, ... )
 		Sys_Quit();
 	}
 	// if we got a recursive error, make it fatal
-	if( com_errorEntered )
+	// Daedalus: only a fatal error inside a fatal error; an Error() thrown on a thread with
+	// nothing to catch it comes here with ERP_DROP set, and quitting then said nothing
+	if( com_errorEntered == ERP_FATAL )
 	{
 		// if we are recursively erroring while exiting
 		// from a fatal error, just kill the entire

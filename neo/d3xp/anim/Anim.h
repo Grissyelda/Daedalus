@@ -239,7 +239,7 @@ public:
 	void					DecreaseRefs() const;
 	int						NumRefs() const;
 
-	void					CheckModelHierarchy( const idRenderModel* model ) const;
+	bool					CheckModelHierarchy( const idRenderModel* model ) const;
 	void					GetInterpolatedFrame( frameBlend_t& frame, idJointQuat* joints, const int* index, int numIndexes ) const;
 	void					GetSingleFrame( int framenum, idJointQuat* joints, const int* index, int numIndexes ) const;
 	int						Length() const;

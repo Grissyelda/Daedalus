@@ -3226,7 +3226,12 @@ bool idDeclModelDef::ParseAnim( idLexer& src, int numDefaultAnims, const idStr& 
 		}
 
 #if !defined( DMAP )
-		md5anim->CheckModelHierarchy( modelHandle );
+		if( !md5anim->CheckModelHierarchy( modelHandle ) )
+		{
+			src.Warning( "Anim '%s' doesn't fit model '%s'", md5anim->Name(), modelHandle->Name() );
+			MakeDefault();
+			return false;
+		}
 #endif
 
 		if( numAnims > 0 )

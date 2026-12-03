@@ -1133,12 +1133,15 @@ idMD5Anim::CheckModelHierarchy
 ====================
 */
 #if !defined( DMAP )
-void idMD5Anim::CheckModelHierarchy( const idRenderModel* model ) const
+// Daedalus: says whether the anim fits the model instead of stopping the game. A game's own
+// data has model defs nothing uses that pair a model with an anim made for another (DOOM 3's
+// cinematics); the editor reads every def, and the error ended Daedalus on the game thread.
+bool idMD5Anim::CheckModelHierarchy( const idRenderModel* model ) const
 {
 	// RB
 	if( com_editors & EDITOR_EXPORTDEFS )
 	{
-		return;
+		return true;
 	}
 
 	if( jointInfo.Num() != model->NumJoints() )
@@ -1150,7 +1153,13 @@ void idMD5Anim::CheckModelHierarchy( const idRenderModel* model ) const
 		else
 		{
 			//gameLocal.Warning( "Model '%s' has different # of joints than anim '%s'", model->Name(), name.c_str() );
-			return;
+			return true;
+		}
+
+		// the checks below would read past the model's joints
+		if( jointInfo.Num() > model->NumJoints() )
+		{
+			return false;
 		}
 	}
 
@@ -1160,7 +1169,8 @@ void idMD5Anim::CheckModelHierarchy( const idRenderModel* model ) const
 		int jointNum = jointInfo[ i ].nameIndex;
 		if( modelJoints[ i ].name != animationLib.JointName( jointNum ) )
 		{
-			gameLocal.Error( "Model '%s''s joint names don't match anim '%s''s", model->Name(), name.c_str() );
+			gameLocal.Warning( "Model '%s''s joint names don't match anim '%s''s", model->Name(), name.c_str() );
+			return false;
 		}
 
 		int parent = -1;
@@ -1171,9 +1181,11 @@ void idMD5Anim::CheckModelHierarchy( const idRenderModel* model ) const
 
 		if( i > 0 && parent != jointInfo[ i ].parentNum )
 		{
-			gameLocal.Error( "Model '%s' has different joint hierarchy than anim '%s'", model->Name(), name.c_str() );
+			gameLocal.Warning( "Model '%s' has different joint hierarchy than anim '%s'", model->Name(), name.c_str() );
+			return false;
 		}
 	}
+	return true;
 }
 #endif
 

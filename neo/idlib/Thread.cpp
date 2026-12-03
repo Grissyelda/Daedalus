@@ -254,10 +254,11 @@ int idSysThread::ThreadProc( idSysThread* thread )
 	}
 	catch( idException& ex )
 	{
-		idLib::Warning( "Fatal error in thread %s: %s", thread->GetName(), ex.GetError() );
-
 		// We don't handle threads terminating unexpectedly very well, so just terminate the whole process
-		exit( 0 );
+		// Daedalus: exit() ran the global destructors on this thread, and the game thread's own
+		// destructor waits for it to finish, so it waited on itself for good ("Not responding"
+		// with nothing said). FatalError says what happened, keeps a report and closes.
+		idLib::FatalError( "Fatal error in thread %s: %s", thread->GetName(), ex.GetError() );
 	}
 
 	thread->isRunning = false;
