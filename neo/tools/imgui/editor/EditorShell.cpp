@@ -1392,6 +1392,7 @@ static void OpenMap( const char* mapName )
 	}
 	if( document.Load( mapName ) )
 	{
+		Problems::ForgetFiles();	// look for the level's pictures and models afresh
 		view.leakPath.Clear();
 		const idMapFile* map = document.Map();
 		for( int i = 0; i < map->GetNumEntities(); i++ )

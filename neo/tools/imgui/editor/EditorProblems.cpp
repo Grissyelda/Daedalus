@@ -120,6 +120,41 @@ idStr Summary( const idList<problem_t>& list )
 	return text;
 }
 
+/*
+	Is a file there? Problems asks this for every picture and model of a level, and
+	checks again every half second, so the answers are kept: a file found stays found
+	(until ForgetFiles, when a level opens), a missing one is looked for again after
+	two seconds, so one that arrives is noticed. GetFileLength looks a packed file up
+	in its pk4's index; opening it (ReadFile) unpacked the whole file, which over
+	DOOM 3's data held the editor up for 20 seconds and more each time.
+*/
+static idHashTable<int>	fileChecks;			// > 0 there; < 0 missing, -(time checked)
+static const int		MISSING_RECHECK_MS = 2000;
+
+static bool FileThere( const char* path )
+{
+	idStr key = path;
+	key.ToLower();
+	const int now = Max( 1, Sys_Milliseconds() );
+	int* seen = NULL;
+	if( fileChecks.Get( key, &seen ) )
+	{
+		if( *seen > 0 || now + *seen < MISSING_RECHECK_MS )
+		{
+			return *seen > 0;
+		}
+	}
+	const bool there = fileSystem->GetFileLength( path ) > 0;
+	int value = there ? 1 : -now;
+	fileChecks.Set( key, value );
+	return there;
+}
+
+void ForgetFiles()
+{
+	fileChecks.Clear();
+}
+
 bool ImageFileExists( const char* name )
 {
 	idStr base = name;
@@ -128,7 +163,7 @@ bool ImageFileExists( const char* name )
 	static const char* exts[] = { ".png", ".tga", ".jpg", ".jpeg", ".dds", ".exr", ".hdr", ".bmp" };
 	for( int i = 0; i < sizeof( exts ) / sizeof( exts[0] ); i++ )
 	{
-		if( fileSystem->ReadFile( base + exts[i], NULL, NULL ) > 0 )
+		if( FileThere( base + exts[i] ) )
 		{
 			return true;
 		}
@@ -212,7 +247,7 @@ static bool ModelExists( const char* model )
 			break;
 		}
 	}
-	return fileSystem->ReadFile( path, NULL, NULL ) > 0;
+	return FileThere( path );
 }
 
 // what's wrong with a material, if anything: "" when it's fine, else the missing picture's name

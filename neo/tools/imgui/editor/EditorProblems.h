@@ -104,6 +104,9 @@ void			ListLevels( idStrList& maps );
 // is there a picture file for this image name (any of the usual extensions)?
 bool			ImageFileExists( const char* name );
 
+// files found stay remembered (missing ones are looked for again after a moment); forget them all
+void			ForgetFiles();
+
 } // namespace Problems
 } // namespace DaedalusEditor
 
