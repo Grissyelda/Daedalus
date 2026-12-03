@@ -1,5 +1,7 @@
-# a project with no menus of its own gets Daedalus' game menu, listing its levels
+# a project with no menus of its own gets Daedalus' game menu, listing its built levels
 Game menu: open (wanted: yes)
-level: testmaps/test_room
+level: testmaps/built_level
+# a level that was never built can't be played from the menu, so it isn't listed
+!level: testmaps/test_room
 !signal caught
 !Sys_Error

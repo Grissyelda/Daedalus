@@ -328,9 +328,10 @@ static void StartLevel( const char* level )
 static void RefreshLevels()
 {
 	levels.Clear();
-	// a level is a .map, or a built level the game ships without one (.proc; the BFG Edition's per-level .resources)
-	static const char* kinds[] = { ".map", ".proc", ".resources" };
-	for( int k = 0; k < 3; k++ )
+	// a level that can be played is a built one: its .proc, or the BFG Edition's per-level .resources.
+	// A .map that was never built (a new level, Daedalus's own test rooms) can't be loaded from here.
+	static const char* kinds[] = { ".proc", ".resources" };
+	for( int k = 0; k < 2; k++ )
 	{
 		idFileList* files = fileSystem->ListFilesTree( "maps", kinds[k], true );
 		if( files == NULL )
