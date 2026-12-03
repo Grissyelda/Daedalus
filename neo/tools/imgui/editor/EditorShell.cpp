@@ -256,6 +256,24 @@ static void EditorPlaceModel_f( const idCmdArgs& args );
 static void EditorListImports_f( const idCmdArgs& args );
 static void EditorDropFile_f( const idCmdArgs& args );
 
+// a type made of brushes (doors, movers, triggers...): Daedalus's own defs say editor_brushes,
+// DOOM 3's (and Radiant's) say their size is "?" because the brushes give it
+static bool IsBrushThing( const idDeclEntityDef* def )
+{
+	if( def->dict.GetBool( "editor_brushes" ) )
+	{
+		return true;
+	}
+	if( idStr::Icmp( def->GetName(), "worldspawn" ) == 0 )
+	{
+		return false;
+	}
+	return idStr::Cmp( def->dict.GetString( "editor_mins" ), "?" ) == 0 || idStr::Cmp( def->dict.GetString( "editor_maxs" ), "?" ) == 0;
+}
+static bool IsFeaturedBrushThing( const idDeclEntityDef* def );
+static const idDeclEntityDef* BrushThingMenu( const char* popupId );
+static void TileFlow( int index, float tile );
+
 // quiet, wrapped hint text
 static void Hint( const char* text )
 {
@@ -3162,15 +3180,13 @@ static void DrawShapeCard()
 			for( int i = 0; i < count; i++ )
 			{
 				const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->DeclByIndex( DECL_ENTITYDEF, i, true ) );
-				if( def == NULL || !def->dict.GetBool( "editor_brushes" ) )
+				if( def == NULL || !IsBrushThing( def ) || !IsFeaturedBrushThing( def ) )
 				{
 					continue;
 				}
-				if( shown++ > 0 )
-				{
-					ImGui::SameLine();
-				}
-				if( ImGui::Button( va( "%s  %s", ThingIcon( def ), ThingLabel( def ) ) ) )
+				const char* buttonText = va( "%s  %s", ThingIcon( def ), ThingLabel( def ) );
+				TileFlow( shown++, ImGui::CalcTextSize( buttonText ).x + ImGui::GetStyle().FramePadding.x * 2.0f );
+				if( ImGui::Button( buttonText ) )
 				{
 					if( document.GroupSelection( def->GetName() ) >= 0 )
 					{
@@ -3178,6 +3194,19 @@ static void DrawShapeCard()
 					}
 				}
 				UI::Tip( def->dict.GetString( "editor_usage" ) );
+			}
+			TileFlow( shown, ImGui::CalcTextSize( ICON_SEARCH "  More types" ).x + ImGui::GetStyle().FramePadding.x * 2.0f );
+			if( ImGui::Button( ICON_SEARCH "  More types" ) )
+			{
+				ImGui::OpenPopup( "turninto_more" );
+			}
+			UI::Tip( "Every type that's made of brushes: movers, triggers, and the game's own" );
+			if( const idDeclEntityDef* def = BrushThingMenu( "turninto_more" ) )
+			{
+				if( document.GroupSelection( def->GetName() ) >= 0 )
+				{
+					Status( va( "Made a %s.", ThingLabel( def ) ) );
+				}
 			}
 		}
 	}
@@ -3753,7 +3782,7 @@ static void DrawContentBrowser()
 				}
 				// only types meant for levels: they document themselves for the editor
 				const char* usage = def->dict.GetString( "editor_usage" );
-				if( usage[0] == '\0' || def->dict.GetBool( "editor_brushes" ) || idStr::Icmp( def->GetName(), "worldspawn" ) == 0 || idStr::Icmp( def->GetName(), "player" ) == 0 )
+				if( usage[0] == '\0' || IsBrushThing( def ) || idStr::Icmp( def->GetName(), "worldspawn" ) == 0 || idStr::Icmp( def->GetName(), "player" ) == 0 )
 				{
 					continue;
 				}
@@ -5718,7 +5747,7 @@ static const char* ThingIcon( const idDeclEntityDef* def )
 	{
 		return ICON_DOOR;
 	}
-	if( def->dict.GetBool( "editor_brushes" ) )
+	if( IsBrushThing( def ) )
 	{
 		return ICON_BRUSH;
 	}
@@ -5741,6 +5770,65 @@ static const char* ThingLabel( const idDeclEntityDef* def )
 		return "Light";
 	}
 	return def->GetName();
+}
+
+// the brush things offered as tiles; the rest (a game like DOOM 3 has dozens) are in "More types"
+static bool IsFeaturedBrushThing( const idDeclEntityDef* def )
+{
+	static const char* featured[] = { "func_static", "func_door", "func_mover", "func_rotating", "func_elevator", "trigger_once", "trigger_multiple" };
+	if( def->dict.GetBool( "editor_brushes" ) )
+	{
+		return true;
+	}
+	for( const char* name : featured )
+	{
+		if( idStr::Icmp( def->GetName(), name ) == 0 )
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+static char brushThingFilter[64];
+
+// a searchable list of every brush thing; returns the one picked
+static const idDeclEntityDef* BrushThingMenu( const char* popupId )
+{
+	const idDeclEntityDef* picked = NULL;
+	if( !ImGui::BeginPopup( popupId ) )
+	{
+		return NULL;
+	}
+	if( ImGui::IsWindowAppearing() )
+	{
+		brushThingFilter[0] = '\0';
+		ImGui::SetKeyboardFocusHere();
+	}
+	UI::SearchField( "##brushthingfilter", brushThingFilter, sizeof( brushThingFilter ), "Find a type", 320.0f * UI::Scale() );
+	ImGui::BeginChild( "brushthings", ImVec2( 320.0f * UI::Scale(), 360.0f * UI::Scale() ) );
+	const int count = declManager->GetNumDecls( DECL_ENTITYDEF );
+	for( int i = 0; i < count; i++ )
+	{
+		const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->DeclByIndex( DECL_ENTITYDEF, i, true ) );
+		if( def == NULL || !IsBrushThing( def ) )
+		{
+			continue;
+		}
+		if( brushThingFilter[0] != '\0' && idStr::FindText( def->GetName(), brushThingFilter, false ) < 0 && idStr::FindText( ThingLabel( def ), brushThingFilter, false ) < 0 )
+		{
+			continue;
+		}
+		if( ImGui::Selectable( va( "%s  %s##%s", ThingIcon( def ), ThingLabel( def ), def->GetName() ) ) )
+		{
+			picked = def;
+			ImGui::CloseCurrentPopup();
+		}
+		UI::Tip( va( "%s\n%s", def->GetName(), def->dict.GetString( "editor_usage" ) ) );
+	}
+	ImGui::EndChild();
+	ImGui::EndPopup();
+	return picked;
 }
 
 static void PlaceThing( const char* classname )
@@ -7497,7 +7585,7 @@ static void DrawLogicTiles()
 	for( int i = 0; i < count; i++ )
 	{
 		const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->DeclByIndex( DECL_ENTITYDEF, i, true ) );
-		if( def == NULL || !def->dict.GetBool( "editor_brushes" ) )
+		if( def == NULL || !IsBrushThing( def ) || !IsFeaturedBrushThing( def ) )
 		{
 			continue;
 		}
@@ -7516,7 +7604,24 @@ static void DrawLogicTiles()
 		}
 	}
 
+	if( shown > 0 )
+	{
+		ImGui::SameLine();
+	}
+	if( UI::ToolTile( "brushthings_more", ICON_SEARCH, "More types", false, va( "Turn the selected brushes into any type that's made of brushes: movers, triggers, and the game's own.%s", allLevel ? "" : "\n\nSelect some of the level's brushes first." ), allLevel, dockTile ) )
+	{
+		ImGui::OpenPopup( "logic_more" );
+	}
+	if( const idDeclEntityDef* def = BrushThingMenu( "logic_more" ) )
+	{
+		if( document.GroupSelection( def->GetName() ) >= 0 )
+		{
+			Status( va( "Made a %s.", ThingLabel( def ) ) );
+		}
+	}
+
 	const bool brushEntity = document.selection.Num() == 1 && document.selection.Primary().entity > 0 && !document.selection.Primary().IsPrimitive() &&
+
 							 document.SelectedEntity() != NULL && document.SelectedEntity()->GetNumPrimitives() > 0;
 	ImGui::SameLine();
 	if( UI::ToolTile( "ungroup", ICON_UNGROUP, "Undo it", false, "Turn the selected door (or other brush thing) back into plain level brushes", brushEntity, dockTile ) )
@@ -7564,7 +7669,7 @@ static void DrawKitTiles()
 	for( int i = 0; i < count; i++ )
 	{
 		const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->DeclByIndex( DECL_ENTITYDEF, i, true ) );
-		if( def == NULL || def->dict.GetString( "editor_usage" )[0] == '\0' || def->dict.GetBool( "editor_brushes" ) ||
+		if( def == NULL || def->dict.GetString( "editor_usage" )[0] == '\0' || IsBrushThing( def ) ||
 				idStr::Icmp( def->GetName(), "worldspawn" ) == 0 || idStr::Icmp( def->GetName(), "player" ) == 0 )
 		{
 			continue;
@@ -7600,9 +7705,9 @@ static int CountDefs( bool brushThings )
 		}
 		if( brushThings )
 		{
-			n += def->dict.GetBool( "editor_brushes" ) ? 1 : 0;
+			n += IsBrushThing( def ) ? 1 : 0;
 		}
-		else if( def->dict.GetString( "editor_usage" )[0] != '\0' && !def->dict.GetBool( "editor_brushes" ) &&
+		else if( def->dict.GetString( "editor_usage" )[0] != '\0' && !IsBrushThing( def ) &&
 				 idStr::Icmp( def->GetName(), "worldspawn" ) != 0 && idStr::Icmp( def->GetName(), "player" ) != 0 )
 		{
 			n++;
