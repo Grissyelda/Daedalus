@@ -162,9 +162,76 @@ idRenderModel* View::BuildBrushModel( const idMapEntity* ent, int entityNum, int
 
 	const idMaterial* toolMaterial = declManager->FindMaterial( TOOL_MATERIAL );
 
+	// indexes are 16 bits: a big level's worldspawn can pass that in one material (caulk),
+	// so a full bucket hands on to a new one with the same material
+	const int maxBucketVerts = 0xffff;
+	auto bucketFor = [&]( const char* materialName, int numVerts ) -> Bucket*
+	{
+		const idMaterial* material = declManager->FindMaterial( materialName );
+		if( material == NULL || !material->IsDrawn() )
+		{
+			// caulk, clip, visportals and the like are invisible in the game; show them as tool surfaces
+			material = toolMaterial;
+		}
+		for( int b = 0; b < buckets.Num(); b++ )
+		{
+			if( buckets[b]->material == material && buckets[b]->verts.Num() + numVerts <= maxBucketVerts )
+			{
+				return buckets[b];
+			}
+		}
+		Bucket* bucket = new Bucket;
+		bucket->material = material;
+		buckets.Append( bucket );
+		return bucket;
+	};
+
 	for( int p = 0; p < ent->GetNumPrimitives(); p++ )
 	{
 		const idMapPrimitive* prim = ent->GetPrimitive( p );
+		if( prim->GetType() == idMapPrimitive::TYPE_PATCH )
+		{
+			// curves (pipes, arches, terrain): tessellated the way the level build does it
+			const idMapPatch* patch = static_cast<const idMapPatch*>( prim );
+			if( focus != 0 && InFocus( patch->epairs ) != ( focus == 1 ) )
+			{
+				continue;
+			}
+			if( patch->GetWidth() < 2 || patch->GetHeight() < 2 )
+			{
+				continue;
+			}
+			idSurface_Patch surface( *patch );
+			if( patch->GetExplicitlySubdivided() )
+			{
+				surface.SubdivideExplicit( patch->GetHorzSubdivisions(), patch->GetVertSubdivisions(), true );
+			}
+			else
+			{
+				surface.Subdivide( DEFAULT_CURVE_MAX_ERROR, DEFAULT_CURVE_MAX_ERROR, DEFAULT_CURVE_MAX_LENGTH, true );
+			}
+			if( surface.GetNumVertices() > maxBucketVerts )
+			{
+				continue;
+			}
+			Bucket* bucket = bucketFor( patch->GetMaterial(), surface.GetNumVertices() );
+			const int base = bucket->verts.Num();
+			for( int i = 0; i < surface.GetNumVertices(); i++ )
+			{
+				idDrawVert v = surface[i];
+				v.SetColor( 0xffffffff );
+				bucket->verts.Append( v );
+			}
+			// the same corner order the level build uses for curves
+			const int* indexes = surface.GetIndexes();
+			for( int i = 0; i + 2 < surface.GetNumIndexes(); i += 3 )
+			{
+				bucket->indexes.Append( base + indexes[i + 1] );
+				bucket->indexes.Append( base + indexes[i + 2] );
+				bucket->indexes.Append( base + indexes[i + 0] );
+			}
+			continue;
+		}
 		if( prim->GetType() != idMapPrimitive::TYPE_BRUSH )
 		{
 			continue;
@@ -184,28 +251,8 @@ idRenderModel* View::BuildBrushModel( const idMapEntity* ent, int entityNum, int
 			}
 
 			const idMapBrushSide* side = brush->GetSide( s );
-			const idMaterial* material = declManager->FindMaterial( side->GetMaterial() );
-			if( material == NULL || !material->IsDrawn() )
-			{
-				// caulk, clip, visportals and the like are invisible in the game; show them as tool surfaces
-				material = toolMaterial;
-			}
-
-			Bucket* bucket = NULL;
-			for( int b = 0; b < buckets.Num(); b++ )
-			{
-				if( buckets[b]->material == material )
-				{
-					bucket = buckets[b];
-					break;
-				}
-			}
-			if( bucket == NULL )
-			{
-				bucket = new Bucket;
-				bucket->material = material;
-				buckets.Append( bucket );
-			}
+			Bucket* bucket = bucketFor( side->GetMaterial(), w.GetNumPoints() );
+			const idMaterial* material = bucket->material;
 
 			idVec4 texVec[2];
 			side->GetTextureVectors( texVec );
