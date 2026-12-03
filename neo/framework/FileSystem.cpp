@@ -551,6 +551,11 @@ idFileHandle idFileSystemLocal::OpenOSFile( const char* fileName, fsMode_t mode 
 	{
 		return NULL;
 	}
+	if( mode == FS_APPEND )
+	{
+		// OPEN_ALWAYS starts at the beginning of the file: appending writes go after what's there
+		SetFilePointer( fp, 0, NULL, FILE_END );
+	}
 #else
 
 #ifndef __MWERKS__
