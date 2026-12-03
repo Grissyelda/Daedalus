@@ -41,6 +41,7 @@ If you have questions concerning this license or the applicable additional terms
 #include <shlobj.h>
 #include <shlwapi.h>  // for PathMatchSpecW
 #include <dbghelp.h>  // Daedalus: crash reports
+#include <tlhelp32.h> // Daedalus: hang reports
 #pragma comment( lib, "dbghelp.lib" )
 
 #ifndef __MRC__
@@ -269,44 +270,29 @@ Sys_Error
 Show the early console as an error dialog
 =============
 */
+static void ErrorReport( const char* text );
+
 void Sys_Error( const char* error, ... )
 {
 	va_list		argptr;
 	char		text[4096];
-	MSG        msg;
 
 	va_start( argptr, error );
-	vsprintf( text, error, argptr );
+	idStr::vsnPrintf( text, sizeof( text ), error, argptr );
 	va_end( argptr );
+	text[ sizeof( text ) - 1 ] = '\0';
 
 	Conbuf_AppendText( text );
 	Conbuf_AppendText( "\n" );
 
-	Win_SetErrorText( text );
-	Sys_ShowConsole( 1, true );
+	// Daedalus: the old way showed the hidden console window and waited for it to be
+	// closed, which froze for good when the error came from the game thread (the main
+	// thread waits on it). Say what happened, keep a report, and close.
+	ErrorReport( text );
 
 	timeEndPeriod( 1 );
-
-	Sys_ShutdownInput();
-
-	GLimp_Shutdown();
-
-	extern idCVar com_productionMode;
-	if( com_productionMode.GetInteger() == 0 )
-	{
-		// wait for the user to quit
-		while( 1 )
-		{
-			if( !GetMessage( &msg, NULL, 0, 0 ) )
-			{
-				common->Quit();
-			}
-			TranslateMessage( &msg );
-			DispatchMessage( &msg );
-		}
-	}
-	Sys_DestroyConsole();
-
+	Sys_StopInputThreads();
+	TerminateProcess( GetCurrentProcess(), 1 );
 	exit( 1 );
 }
 
@@ -2248,11 +2234,8 @@ person where they are.
 */
 static char crashFolder[ MAX_PATH ];
 
-static void CrashWriteStack( FILE* f, EXCEPTION_POINTERS* ep )
+static void CrashSymbolsBegin( bool& haveSymbols )
 {
-	HANDLE process = GetCurrentProcess();
-	HANDLE thread = GetCurrentThread();
-
 	char exeDir[ MAX_PATH ];
 	GetModuleFileNameA( NULL, exeDir, sizeof( exeDir ) );
 	char* slash = strrchr( exeDir, '\\' );
@@ -2261,9 +2244,22 @@ static void CrashWriteStack( FILE* f, EXCEPTION_POINTERS* ep )
 		*slash = '\0';
 	}
 	SymSetOptions( SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES );
-	const bool haveSymbols = SymInitialize( process, exeDir, TRUE ) != FALSE;
+	haveSymbols = SymInitialize( GetCurrentProcess(), exeDir, TRUE ) != FALSE;
+}
 
-	CONTEXT context = *ep->ContextRecord;
+static void CrashSymbolsEnd( bool haveSymbols )
+{
+	if( haveSymbols )
+	{
+		SymCleanup( GetCurrentProcess() );
+	}
+}
+
+// writes the call stack that starts at a thread's context
+static void CrashWriteStackFrom( FILE* f, HANDLE thread, const CONTEXT* start, bool haveSymbols )
+{
+	HANDLE process = GetCurrentProcess();
+	CONTEXT context = *start;	// StackWalk64 changes it
 	STACKFRAME64 frame;
 	memset( &frame, 0, sizeof( frame ) );
 #if defined( _M_X64 )
@@ -2281,7 +2277,6 @@ static void CrashWriteStack( FILE* f, EXCEPTION_POINTERS* ep )
 	frame.AddrFrame.Mode = AddrModeFlat;
 	frame.AddrStack.Mode = AddrModeFlat;
 
-	fprintf( f, "\nCall stack:\n" );
 	for( int i = 0; i < 64; i++ )
 	{
 		if( !StackWalk64( machine, process, thread, &frame, &context, NULL, SymFunctionTableAccess64, SymGetModuleBase64, NULL ) || frame.AddrPC.Offset == 0 )
@@ -2324,11 +2319,252 @@ static void CrashWriteStack( FILE* f, EXCEPTION_POINTERS* ep )
 		}
 		fprintf( f, "\n" );
 	}
+}
 
-	if( haveSymbols )
+static void CrashWriteStack( FILE* f, EXCEPTION_POINTERS* ep )
+{
+	bool haveSymbols;
+	CrashSymbolsBegin( haveSymbols );
+	fprintf( f, "\nCall stack:\n" );
+	CrashWriteStackFrom( f, GetCurrentThread(), ep->ContextRecord, haveSymbols );
+	CrashSymbolsEnd( haveSymbols );
+}
+
+static void CrashStamp( char* stamp, size_t size )
+{
+	SYSTEMTIME t;
+	GetLocalTime( &t );
+	_snprintf( stamp, size, "%04d-%02d-%02d_%02d-%02d-%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond );
+}
+
+static void CrashWriteDump( const char* dumpPath, EXCEPTION_POINTERS* ep )
+{
+	HANDLE dumpFile = CreateFileA( dumpPath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
+	if( dumpFile == INVALID_HANDLE_VALUE )
 	{
-		SymCleanup( process );
+		return;
 	}
+	MINIDUMP_EXCEPTION_INFORMATION info;
+	info.ThreadId = GetCurrentThreadId();
+	info.ExceptionPointers = ep;
+	info.ClientPointers = FALSE;
+	MiniDumpWriteDump( GetCurrentProcess(), GetCurrentProcessId(), dumpFile, ( MINIDUMP_TYPE )( MiniDumpWithIndirectlyReferencedMemory | MiniDumpScanMemory ), ep != NULL ? &info : NULL, NULL, NULL );
+	CloseHandle( dumpFile );
+}
+
+// where this run's log is written (qconsole.log in the project's save folder)
+static void CrashLogPath( char* path, size_t size )
+{
+	const char* savePath = cvarSystem != NULL ? cvarSystem->GetCVarString( "fs_savepath" ) : "";
+	const char* game = cvarSystem != NULL ? cvarSystem->GetCVarString( "fs_game" ) : "";
+	_snprintf( path, size, "%s\\%s\\qconsole.log", savePath[0] ? savePath : Sys_DefaultSavePath(), game[0] ? game : BASE_GAMEDIR );
+	path[ size - 1 ] = '\0';
+	for( char* c = path; *c; c++ )
+	{
+		if( *c == '/' )
+		{
+			*c = '\\';
+		}
+	}
+}
+
+/*
+==============
+Daedalus hang reports
+
+A watchdog thread watches the main loop. When it hasn't come round for a
+minute, it writes hang_<time>.txt with where every thread is, plus a minidump,
+and says so once. Daedalus is left running in case it was only slow.
+==============
+*/
+static volatile LONG	hangHeartbeat = 0;
+static DWORD			hangMainThreadId = 0;
+static const DWORD		HANG_SECONDS = 60;
+
+void Sys_HangHeartbeat()
+{
+	InterlockedIncrement( &hangHeartbeat );
+}
+
+static void HangWriteThreads( FILE* f )
+{
+	typedef HRESULT( WINAPI * GetThreadDescription_t )( HANDLE, PWSTR* );
+	GetThreadDescription_t getDescription = ( GetThreadDescription_t )GetProcAddress( GetModuleHandleA( "kernel32.dll" ), "GetThreadDescription" );
+
+	// take every other thread's registers first, each suspended only for that moment,
+	// so nothing is held suspended while symbols are looked up
+	struct threadShot_t
+	{
+		DWORD	id;
+		HANDLE	handle;
+		CONTEXT	context;
+		bool	haveContext;
+	};
+	// static: CONTEXT needs 16-byte alignment, which the heap doesn't promise
+	static threadShot_t shots[ 256 ];
+	int numShots = 0;
+	HANDLE snapshot = CreateToolhelp32Snapshot( TH32CS_SNAPTHREAD, 0 );
+	if( snapshot == INVALID_HANDLE_VALUE )
+	{
+		fprintf( f, "Couldn't list the threads.\n" );
+		return;
+	}
+	THREADENTRY32 entry;
+	entry.dwSize = sizeof( entry );
+	for( BOOL more = Thread32First( snapshot, &entry ); more; more = Thread32Next( snapshot, &entry ) )
+	{
+		if( entry.th32OwnerProcessID != GetCurrentProcessId() || entry.th32ThreadID == GetCurrentThreadId() )
+		{
+			continue;
+		}
+		if( numShots == sizeof( shots ) / sizeof( shots[0] ) )
+		{
+			break;
+		}
+		threadShot_t& shot = shots[ numShots++ ];
+		shot.id = entry.th32ThreadID;
+		shot.handle = OpenThread( THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION | THREAD_QUERY_LIMITED_INFORMATION, FALSE, shot.id );
+		shot.haveContext = false;
+		if( shot.handle != NULL && SuspendThread( shot.handle ) != ( DWORD ) - 1 )
+		{
+			memset( &shot.context, 0, sizeof( shot.context ) );
+			shot.context.ContextFlags = CONTEXT_FULL;
+			shot.haveContext = GetThreadContext( shot.handle, &shot.context ) != FALSE;
+			ResumeThread( shot.handle );
+		}
+	}
+	CloseHandle( snapshot );
+
+	bool haveSymbols;
+	CrashSymbolsBegin( haveSymbols );
+	for( int i = 0; i < numShots; i++ )
+	{
+		char name[ 128 ] = "";
+		if( getDescription != NULL && shots[i].handle != NULL )
+		{
+			PWSTR description = NULL;
+			if( SUCCEEDED( getDescription( shots[i].handle, &description ) ) && description != NULL )
+			{
+				WideCharToMultiByte( CP_UTF8, 0, description, -1, name, sizeof( name ), NULL, NULL );
+				LocalFree( description );
+			}
+		}
+		fprintf( f, "\nThread %lu%s%s%s:\n", shots[i].id, shots[i].id == hangMainThreadId ? " (main)" : "", name[0] ? " " : "", name );
+		if( shots[i].haveContext )
+		{
+			CrashWriteStackFrom( f, shots[i].handle, &shots[i].context, haveSymbols );
+		}
+		else
+		{
+			fprintf( f, "  (couldn't read it)\n" );
+		}
+		if( shots[i].handle != NULL )
+		{
+			CloseHandle( shots[i].handle );
+		}
+	}
+	CrashSymbolsEnd( haveSymbols );
+}
+
+static DWORD WINAPI HangWatchdog( LPVOID )
+{
+	LONG lastBeat = hangHeartbeat;
+	DWORD still = 0;
+	bool reported = false;
+	while( true )
+	{
+		Sleep( 1000 );
+		const LONG beat = hangHeartbeat;
+		if( beat != lastBeat )
+		{
+			lastBeat = beat;
+			still = 0;
+			reported = false;
+			continue;
+		}
+		// stopped in a debugger, or already said
+		if( reported || IsDebuggerPresent() || ++still < HANG_SECONDS )
+		{
+			continue;
+		}
+		reported = true;
+
+		CreateDirectoryA( Sys_DefaultSavePath(), NULL );
+		CreateDirectoryA( crashFolder, NULL );
+		char stamp[ 64 ];
+		CrashStamp( stamp, sizeof( stamp ) );
+		char dumpPath[ MAX_PATH ], reportPath[ MAX_PATH ], logPath[ MAX_PATH ];
+		_snprintf( dumpPath, sizeof( dumpPath ), "%s\\hang_%s.dmp", crashFolder, stamp );
+		_snprintf( reportPath, sizeof( reportPath ), "%s\\hang_%s.txt", crashFolder, stamp );
+		CrashLogPath( logPath, sizeof( logPath ) );
+
+		FILE* f = fopen( reportPath, "w" );
+		if( f != NULL )
+		{
+			fprintf( f, "%s hang report\n", ENGINE_VERSION );
+			fprintf( f, "The main loop hasn't come round for %lu seconds (%s).\n", HANG_SECONDS, beat == 0 ? "still starting up" : "after starting" );
+			fprintf( f, "Command line: %s\n", Sys_GetCmdLine() );
+			fprintf( f, "Log: %s\n", logPath );
+			HangWriteThreads( f );
+			fclose( f );
+		}
+		CrashWriteDump( dumpPath, NULL );
+
+		char message[ 2048 ];
+		_snprintf( message, sizeof( message ), "Daedalus has stopped responding for a minute. A report of where it is stuck was saved to:\n\n%s\n\nThe log is:\n%s\n\nPlease send both. You can close Daedalus now (Task Manager if needed), or wait in case it is only slow.", reportPath, logPath );
+		MessageBoxA( NULL, message, "Daedalus isn't responding", MB_OK | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND );
+	}
+	return 0;
+}
+
+/*
+==============
+Daedalus error reports
+
+A fatal error used to show the hidden console window and wait for it to be
+closed. From the game thread that wait never ends (the main thread waits on
+it), so Daedalus froze with nothing on screen. Now the error is written to
+error_<time>.txt with the call stack, shown in a message box, and Daedalus
+closes.
+==============
+*/
+static void ErrorReport( const char* text )
+{
+	static volatile LONG entered = 0;
+	if( InterlockedExchange( &entered, 1 ) != 0 )
+	{
+		return;
+	}
+	CreateDirectoryA( Sys_DefaultSavePath(), NULL );
+	CreateDirectoryA( crashFolder, NULL );
+	char stamp[ 64 ];
+	CrashStamp( stamp, sizeof( stamp ) );
+	char reportPath[ MAX_PATH ], logPath[ MAX_PATH ];
+	_snprintf( reportPath, sizeof( reportPath ), "%s\\error_%s.txt", crashFolder, stamp );
+	CrashLogPath( logPath, sizeof( logPath ) );
+
+	FILE* f = fopen( reportPath, "w" );
+	if( f != NULL )
+	{
+		fprintf( f, "%s error report\n", ENGINE_VERSION );
+		fprintf( f, "Error: %s\n", text );
+		fprintf( f, "Thread %lu%s\n", GetCurrentThreadId(), GetCurrentThreadId() == hangMainThreadId ? " (main)" : "" );
+		fprintf( f, "Command line: %s\n", Sys_GetCmdLine() );
+		fprintf( f, "Log: %s\n", logPath );
+		CONTEXT context;
+		RtlCaptureContext( &context );
+		bool haveSymbols;
+		CrashSymbolsBegin( haveSymbols );
+		fprintf( f, "\nCall stack:\n" );
+		CrashWriteStackFrom( f, GetCurrentThread(), &context, haveSymbols );
+		CrashSymbolsEnd( haveSymbols );
+		fclose( f );
+	}
+
+	char message[ 4096 ];
+	_snprintf( message, sizeof( message ), "Daedalus stopped with an error:\n\n%s\n\nA report was saved to:\n%s\n\nThe log is:\n%s", text, reportPath, logPath );
+	message[ sizeof( message ) - 1 ] = '\0';
+	MessageBoxA( NULL, message, "Daedalus error", MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND );
 }
 
 static LONG WINAPI CrashHandler( EXCEPTION_POINTERS* ep )
@@ -2341,25 +2577,13 @@ static LONG WINAPI CrashHandler( EXCEPTION_POINTERS* ep )
 
 	CreateDirectoryA( Sys_DefaultSavePath(), NULL );
 	CreateDirectoryA( crashFolder, NULL );
-	SYSTEMTIME t;
-	GetLocalTime( &t );
 	char stamp[ 64 ];
-	sprintf( stamp, "%04d-%02d-%02d_%02d-%02d-%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond );
+	CrashStamp( stamp, sizeof( stamp ) );
 
 	char dumpPath[ MAX_PATH ], reportPath[ MAX_PATH ];
 	_snprintf( dumpPath, sizeof( dumpPath ), "%s\\crash_%s.dmp", crashFolder, stamp );
 	_snprintf( reportPath, sizeof( reportPath ), "%s\\crash_%s.txt", crashFolder, stamp );
-
-	HANDLE dumpFile = CreateFileA( dumpPath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
-	if( dumpFile != INVALID_HANDLE_VALUE )
-	{
-		MINIDUMP_EXCEPTION_INFORMATION info;
-		info.ThreadId = GetCurrentThreadId();
-		info.ExceptionPointers = ep;
-		info.ClientPointers = FALSE;
-		MiniDumpWriteDump( GetCurrentProcess(), GetCurrentProcessId(), dumpFile, ( MINIDUMP_TYPE )( MiniDumpWithIndirectlyReferencedMemory | MiniDumpScanMemory ), &info, NULL, NULL );
-		CloseHandle( dumpFile );
-	}
+	CrashWriteDump( dumpPath, ep );
 
 	FILE* f = fopen( reportPath, "w" );
 	if( f != NULL )
@@ -2374,8 +2598,10 @@ static LONG WINAPI CrashHandler( EXCEPTION_POINTERS* ep )
 		fclose( f );
 	}
 
-	char message[ 1024 ];
-	_snprintf( message, sizeof( message ), "Daedalus crashed. A report was saved to:\n\n%s\n\nPlease send that file (and the .dmp next to it) along with what you were doing.", reportPath );
+	char logPath[ MAX_PATH ];
+	CrashLogPath( logPath, sizeof( logPath ) );
+	char message[ 2048 ];
+	_snprintf( message, sizeof( message ), "Daedalus crashed. A report was saved to:\n\n%s\n\nThe log is:\n%s\n\nPlease send them (and the .dmp next to the report) along with what you were doing.", reportPath, logPath );
 	MessageBoxA( NULL, message, "Daedalus crashed", MB_OK | MB_ICONERROR | MB_TOPMOST );
 	return EXCEPTION_EXECUTE_HANDLER;
 }
@@ -2385,6 +2611,8 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLin
 	// Daedalus: crash reports go to <Saved Games>\Daedalus\crashes
 	_snprintf( crashFolder, sizeof( crashFolder ), "%s\\crashes", Sys_DefaultSavePath() );
 	SetUnhandledExceptionFilter( CrashHandler );
+	hangMainThreadId = GetCurrentThreadId();
+	CreateThread( NULL, 0, HangWatchdog, NULL, 0, NULL );
 
 
 	const HCURSOR hcurSave = ::SetCursor( LoadCursor( 0, IDC_WAIT ) );
@@ -2497,6 +2725,7 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLin
 
 		// run the game
 		common->Frame();
+		Sys_HangHeartbeat();
 	}
 
 	// never gets here

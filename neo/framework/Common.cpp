@@ -1329,8 +1329,15 @@ void idCommonLocal::Init( int argc, const char* const* argv, const char* cmdline
 		globalImages->LoadDeferredImages();
 
 		const int legalMinTime = 4000;
-		const bool showVideo = ( !com_skipIntroVideos.GetBool() && fileSystem->UsingResourceFiles() );
-		const bool showSplash = true;
+		// Daedalus: the editor doesn't show a game's intro video or legal screen, which made
+		// opening a game's project look like the game starting
+		const bool editorStart = cvarSystem->GetCVarBool( "editor" );
+		if( editorStart )
+		{
+			splashScreen = NULL;
+		}
+		const bool showVideo = ( !editorStart && !com_skipIntroVideos.GetBool() && fileSystem->UsingResourceFiles() );
+		const bool showSplash = !editorStart;
 		if( showVideo )
 		{
 			RenderBink( "video\\loadvideo.bik" );
@@ -1427,7 +1434,7 @@ void idCommonLocal::Init( int argc, const char* const* argv, const char* cmdline
 		StartMenu( true );
 // SRS - changed ifndef to ifdef since legalMinTime should apply to retail builds, not dev builds
 #ifdef ID_RETAIL
-		while( Sys_Milliseconds() - legalStartTime < legalMinTime )
+		while( splashScreen != NULL && Sys_Milliseconds() - legalStartTime < legalMinTime )
 		{
 			RenderSplash();
 			Sys_GenerateEvents();

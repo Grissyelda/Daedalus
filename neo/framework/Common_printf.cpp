@@ -31,7 +31,8 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "Common_local.h"
 
-idCVar com_logFile( "logFile", "0", CVAR_SYSTEM | CVAR_NOCHEAT, "1 = buffer log, 2 = flush after each print", 0, 2, idCmdSystem::ArgCompletion_Integer<0, 2> );
+// Daedalus: on by default, because a game's own default.cfg replaces Daedalus's in a project over that game
+idCVar com_logFile( "logFile", "2", CVAR_SYSTEM | CVAR_NOCHEAT, "1 = buffer log, 2 = flush after each print", 0, 2, idCmdSystem::ArgCompletion_Integer<0, 2> );
 idCVar com_logFileName( "logFileName", "qconsole.log", CVAR_SYSTEM | CVAR_NOCHEAT, "name of log file, if empty, qconsole.log will be used" );
 idCVar com_timestampPrints( "com_timestampPrints", "0", CVAR_SYSTEM, "print time with each console print, 1 = msec, 2 = sec", 0, 2, idCmdSystem::ArgCompletion_Integer<0, 2> );
 
@@ -638,7 +639,9 @@ void idCommonLocal::FatalError( const char* fmt, ... )
 	va_end( argptr );
 	errorMessage[sizeof( errorMessage ) - 1] = '\0';
 
-	if( cvarSystem->GetCVarBool( "r_fullscreen" ) )
+	// Daedalus: a video restart from another thread waits on the main thread, which may be
+	// waiting on this one; the error message is shown on top of the full screen anyway
+	if( cvarSystem->GetCVarBool( "r_fullscreen" ) && idLib::IsMainThread() )
 	{
 		cmdSystem->BufferCommandText( CMD_EXEC_NOW, "vid_restart partial windowed\n" );
 	}
