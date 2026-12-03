@@ -122,6 +122,16 @@ void View::FreeAll()
 		}
 	}
 	built.Clear();
+	for( int i = 0; i < chunkModels.Num(); i++ )
+	{
+		if( world != NULL && chunkDefs[i] >= 0 )
+		{
+			world->FreeEntityDef( chunkDefs[i] );
+		}
+		renderModelManager->FreeModel( chunkModels[i] );
+	}
+	chunkModels.Clear();
+	chunkDefs.Clear();
 }
 
 static const idDeclEntityDef* EntityDefFor( const idMapEntity* ent )
@@ -150,7 +160,7 @@ bool View::InFocus( const idDict& dict ) const
 	return focusOwners.FindIndex( dict.GetString( "prefab_owner" ) ) >= 0;
 }
 
-idRenderModel* View::BuildBrushModel( const idMapEntity* ent, int entityNum, int focus )
+idRenderModel* View::BuildBrushModel( const idMapEntity* ent, int entityNum, int focus, const idList<int>* prims, int chunk )
 {
 	struct Bucket
 	{
@@ -186,8 +196,10 @@ idRenderModel* View::BuildBrushModel( const idMapEntity* ent, int entityNum, int
 		return bucket;
 	};
 
-	for( int p = 0; p < ent->GetNumPrimitives(); p++ )
+	const int numPrims = prims != NULL ? prims->Num() : ent->GetNumPrimitives();
+	for( int n = 0; n < numPrims; n++ )
 	{
+		const int p = prims != NULL ? ( *prims )[n] : n;
 		const idMapPrimitive* prim = ent->GetPrimitive( p );
 		if( prim->GetType() == idMapPrimitive::TYPE_PATCH )
 		{
@@ -305,7 +317,14 @@ idRenderModel* View::BuildBrushModel( const idMapEntity* ent, int entityNum, int
 	}
 
 	idRenderModel* model = renderModelManager->AllocModel();
-	model->InitEmpty( va( focus == 2 ? "_daedaluseditor_ghost%d" : "_daedaluseditor_entity%d", entityNum ) );
+	if( chunk >= 0 )
+	{
+		model->InitEmpty( va( "_daedaluseditor_entity%d_chunk%d", entityNum, chunk ) );
+	}
+	else
+	{
+		model->InitEmpty( va( focus == 2 ? "_daedaluseditor_ghost%d" : "_daedaluseditor_entity%d", entityNum ) );
+	}
 
 	for( int b = 0; b < buckets.Num(); b++ )
 	{
@@ -333,6 +352,71 @@ idRenderModel* View::BuildBrushModel( const idMapEntity* ent, int entityNum, int
 
 	model->FinishSurfaces( false );
 	return model;
+}
+
+/*
+	The level's own brushes as one model reach right across the level, so every light
+	lit and shadowed all of them: DOOM 3's mars_city1 (469 lights, 6000 brushes) drew
+	at 3 frames a second. They're split into cubes of space instead, by where each
+	brush or curve sits, and a light only touches the cubes it reaches.
+*/
+static const float LEVEL_CHUNK_SIZE = 1024.0f;
+
+void View::BuildLevelChunks( const idMapEntity* ent )
+{
+	idList<idList<int>> chunkPrims;
+	idList<int> chunkCells;
+	idHashIndex cellHash;
+	for( int p = 0; p < ent->GetNumPrimitives(); p++ )
+	{
+		idBounds bounds;
+		if( !PrimitiveBounds( ent->GetPrimitive( p ), bounds ) )
+		{
+			bounds.Zero();
+		}
+		const idVec3 center = bounds.GetCenter();
+		const int cx = idMath::Ftoi( floorf( center.x / LEVEL_CHUNK_SIZE ) );
+		const int cy = idMath::Ftoi( floorf( center.y / LEVEL_CHUNK_SIZE ) );
+		const int cz = idMath::Ftoi( floorf( center.z / LEVEL_CHUNK_SIZE ) );
+		const int cell = ( ( cx & 0x3ff ) << 20 ) | ( ( cy & 0x3ff ) << 10 ) | ( cz & 0x3ff );
+		int chunk = -1;
+		for( int c = cellHash.First( cell ); c != -1; c = cellHash.Next( c ) )
+		{
+			if( chunkCells[c] == cell )
+			{
+				chunk = c;
+				break;
+			}
+		}
+		if( chunk < 0 )
+		{
+			chunk = chunkCells.Append( cell );
+			chunkPrims.Alloc();
+			cellHash.Add( cell, chunk );
+		}
+		chunkPrims[chunk].Append( p );
+	}
+
+	for( int c = 0; c < chunkPrims.Num(); c++ )
+	{
+		idRenderModel* model = BuildBrushModel( ent, 0, 0, &chunkPrims[c], c );
+		if( model == NULL )
+		{
+			continue;
+		}
+		renderEntity_t re;
+		memset( &re, 0, sizeof( re ) );
+		re.hModel = model;
+		re.axis = mat3_identity;
+		re.bounds = model->Bounds();
+		re.entityNum = 0;
+		re.shaderParms[ SHADERPARM_RED ] = 1.0f;
+		re.shaderParms[ SHADERPARM_GREEN ] = 1.0f;
+		re.shaderParms[ SHADERPARM_BLUE ] = 1.0f;
+		re.shaderParms[ SHADERPARM_ALPHA ] = 1.0f;
+		chunkModels.Append( model );
+		chunkDefs.Append( world->AddEntityDef( &re ) );
+	}
 }
 
 void View::Sync( const Document& doc )
@@ -377,6 +461,11 @@ void View::Sync( const Document& doc )
 		// while a piece is edited in place, everything outside it is a ghost
 		const bool focusing = focusOwners.Num() > 0;
 		const bool ghost = focusing && i > 0 && !InFocus( ent->epairs );
+		if( i == 0 && !focusing && ent->GetNumPrimitives() > 0 )
+		{
+			BuildLevelChunks( ent );
+			continue;
+		}
 		if( ent->GetNumPrimitives() > 0 )
 		{
 			b.model = BuildBrushModel( ent, i, ( focusing && i == 0 ) ? 1 : 0 );

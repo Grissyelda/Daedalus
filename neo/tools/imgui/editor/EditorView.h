@@ -157,7 +157,13 @@ private:
 	qhandle_t		gridEntity = -1;
 	float			gridBuiltStep = 0.0f;
 	float			gridBuiltZ = 0.0f;
-	idRenderModel* 	BuildBrushModel( const idMapEntity* ent, int entityNum, int focus = 0 );	// focus: 0 all, 1 in the piece, 2 outside it
+	// focus: 0 all, 1 in the piece, 2 outside it; prims: only these primitives (NULL for all)
+	idRenderModel* 	BuildBrushModel( const idMapEntity* ent, int entityNum, int focus = 0, const idList<int>* prims = NULL, int chunk = -1 );
+	void			BuildLevelChunks( const idMapEntity* ent );
+
+	// the level's own brushes, in pieces of space, so a light only lights (and shadows) what's near it
+	idList<idRenderModel*>	chunkModels;
+	idList<qhandle_t>		chunkDefs;
 	bool			InFocus( const idDict& dict ) const;
 
 	idRenderWorld* 	world;
