@@ -9776,8 +9776,23 @@ static void RefreshProblems( bool force )
 	// what the last build said, while it's about this level
 	if( buildHasResult && buildResultMap.Icmp( document.Name() ) == 0 && !BuildRunning() )
 	{
-		for( int i = 0; i < buildProblems.Num() && i < 50; i++ )
+		// errors first: over a game's data the build warns hundreds of times (its own
+		// redefined decls), and an error past the first 50 lines was never shown
+		idList<int> order;
+		for( int pass = 0; pass < 2; pass++ )
 		{
+			for( int i = 0; i < buildProblems.Num(); i++ )
+			{
+				const bool isError = i < buildProblemIsError.Num() && buildProblemIsError[i];
+				if( isError == ( pass == 0 ) )
+				{
+					order.Append( i );
+				}
+			}
+		}
+		for( int n = 0; n < order.Num() && n < 50; n++ )
+		{
+			const int i = order[n];
 			const bool leak = buildLeaked && idStr::Icmpn( buildProblems[i], "The level leaks", 15 ) == 0;
 			Problems::problem_t& p = problems.Alloc();
 			p = Problems::problem_t();
