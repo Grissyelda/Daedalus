@@ -2306,6 +2306,13 @@ void idProgram::Startup( const char* defaultScript )
 	if( defaultScript && *defaultScript )
 	{
 		CompileFile( defaultScript );
+
+		// Daedalus: Resurrection of Evil's game code compiled script/<game>_main.script after
+		// DOOM 3's doom_main.script; d3xp_main.script brings its weapons, monsters and levels
+		if( idStr::Icmp( defaultScript, "script/doom_main.script" ) == 0 && fileSystem->ReadFile( "script/d3xp_main.script", NULL, NULL ) > 0 )
+		{
+			CompileFile( "script/d3xp_main.script" );
+		}
 	}
 
 	FinishCompilation();
