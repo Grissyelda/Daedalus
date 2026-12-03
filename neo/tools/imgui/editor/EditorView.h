@@ -147,6 +147,7 @@ private:
 		qhandle_t		lightDef = -1;
 		idRenderModel* 	ghostModel = NULL;		// the level's brushes outside the piece being edited
 		qhandle_t		ghostDef = -1;
+		idJointMat* 	joints = NULL;			// the pose an animated model is shown in
 	};
 
 	void			FreeAll();

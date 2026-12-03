@@ -120,6 +120,10 @@ void View::FreeAll()
 		{
 			renderModelManager->FreeModel( built[i].ghostModel );
 		}
+		if( built[i].joints != NULL )
+		{
+			Mem_Free16( built[i].joints );
+		}
 	}
 	built.Clear();
 	for( int i = 0; i < chunkModels.Num(); i++ )
@@ -526,6 +530,17 @@ void View::Sync( const Document& doc )
 			renderEntity_t re;
 			memset( &re, 0, sizeof( re ) );
 			gameEdit->ParseSpawnArgsToRenderEntity( &args, &re, def );
+			if( re.hModel != NULL && re.joints == NULL && re.hModel->NumJoints() > 0 && re.hModel->GetDefaultPose() != NULL )
+			{
+				// an animated model (DOOM 3's characters, machines) draws nothing without a pose,
+				// and the renderer warned about it every frame: show the pose it was modelled in
+				const int numJoints = re.hModel->NumJoints();
+				b.joints = ( idJointMat* )Mem_Alloc16( SIMD_ROUND_JOINTS( numJoints ) * sizeof( idJointMat ), TAG_JOINTMAT );
+				SIMDProcessor->ConvertJointQuatsToJointMats( b.joints, re.hModel->GetDefaultPose(), numJoints );
+				re.numJoints = numJoints;
+				re.joints = b.joints;
+				re.bounds = re.hModel->Bounds( &re );
+			}
 			if( re.hModel != NULL )
 			{
 				re.entityNum = i;
