@@ -2365,7 +2365,10 @@ int idRenderModelGLTF::NearestJoint( int surfaceNum, int a, int b, int c ) const
 
 idBounds idRenderModelGLTF::Bounds( const struct renderEntity_s* ent ) const
 {
-	if( ent == NULL )
+	// Daedalus: an entity that hasn't worked out bounds of its own (the editor's view, which
+	// shows the pose the model was made in) gets the reference pose's; empty bounds culled
+	// every skinned glTF model away
+	if( ent == NULL || ent->bounds.IsCleared() || ent->bounds.GetVolume() <= 0.0f )
 	{
 		// this is the bounds for the reference pose
 		return bounds;
