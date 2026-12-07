@@ -54,6 +54,7 @@ idCVar editor_gridSize( "editor_gridSize", "8", CVAR_SYSTEM | CVAR_ARCHIVE | CVA
 idCVar editor_showWelcome( "editor_showWelcome", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "show the Getting started window when the editor opens" );
 idCVar editor_snap( "editor_snap", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "snap moves to the editor grid" );
 idCVar editor_playFrom( "editor_playFrom", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_INTEGER | CVAR_NOCHEAT, "where Play puts you: 0 = the player start, 1 = where the editor camera is", 0, 1 );
+extern idCVar editor_toolSurfaces;
 
 extern idCVar r_materialPath;
 
@@ -5679,6 +5680,14 @@ static void DrawViewBar( const ImGuiDockNode* central )
 		UI::VerticalDivider();
 		UI::IconToggle( "outlines", ICON_WIREFRAME, NULL, &view.wireframe, "Brush outlines" );
 		ImGui::SameLine();
+		{
+			bool tools = editor_toolSurfaces.GetBool();
+			if( UI::IconToggle( "toolsurfaces", ICON_EYE, ICON_EYE_OFF, &tools, "Tool surfaces: caulk, clip, portals and triggers, which are invisible in the game, shown in see-through blue" ) )
+			{
+				editor_toolSurfaces.SetBool( tools );
+			}
+		}
+		ImGui::SameLine();
 		UI::IconToggle( "floor", ICON_GRID, NULL, &view.showGrid, "Floor grid" );
 		ImGui::SameLine();
 		if( UI::IconToggle( "areas", ICON_LAYERS_AREAS, NULL, &view.showAreas, "Areas and portals: the doorways (portals) that split the level into areas, from the last build. The game only draws areas the player can see through portals, so they make big levels faster." ) && view.showAreas )
@@ -10946,6 +10955,13 @@ void DrawMainMenuBar()
 		}
 		ImGui::Separator();
 		ImGui::MenuItem( ICON_WIREFRAME "  Brush outlines", NULL, &view.wireframe );
+		{
+			bool tools = editor_toolSurfaces.GetBool();
+			if( ImGui::MenuItem( ICON_EYE "  Tool surfaces (caulk, clip, portals)", NULL, &tools ) )
+			{
+				editor_toolSurfaces.SetBool( tools );
+			}
+		}
 		ImGui::MenuItem( ICON_GRID "  Floor grid", NULL, &view.showGrid );
 		if( ImGui::MenuItem( ICON_TOP_VIEW "  Top view", "T", planView ) )
 		{

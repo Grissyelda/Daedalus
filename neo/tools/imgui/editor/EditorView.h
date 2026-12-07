@@ -178,6 +178,7 @@ private:
 	int				builtRevision;
 	const idMapFile* builtMap;
 	idStr			builtFocus;
+	bool			builtToolSurfaces = false;
 };
 
 extern View view;

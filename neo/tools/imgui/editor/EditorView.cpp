@@ -45,6 +45,7 @@ static const idVec4 COLOR_FACE( 0.2f, 0.9f, 1.0f, 1.0f );
 static const idVec4 COLOR_DOOR( 0.72f, 0.55f, 1.0f, 1.0f );	// violet, apart from the selection
 static const char* TOOL_MATERIAL = "editor/toolsurface";
 
+idCVar editor_toolSurfaces( "editor_toolSurfaces", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "show surfaces that are invisible in the game (caulk, clip, portals, triggers) in the editor view" );
 idCVar editor_lightDistance( "editor_lightDistance", "2048", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NOCHEAT, "the editor view leaves out lights whose reach is further than this from the camera (0 shows every light); a big level has hundreds, and with no areas in the view each one lights and shadows everything it reaches", 0.0f, 100000.0f );
 idCVar editor_lookSensitivity( "editor_lookSensitivity", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NOCHEAT, "how fast the editor camera turns with the mouse", 0.1f, 10.0f );
 
@@ -185,7 +186,12 @@ idRenderModel* View::BuildBrushModel( const idMapEntity* ent, int entityNum, int
 		const idMaterial* material = declManager->FindMaterial( materialName );
 		if( material == NULL || !material->IsDrawn() )
 		{
-			// caulk, clip, visportals and the like are invisible in the game; show them as tool surfaces
+			// caulk, clip, visportals and the like are invisible in the game: shown as tool surfaces
+			// only when asked (a DOOM 3 level has them in every doorway and corridor)
+			if( !editor_toolSurfaces.GetBool() )
+			{
+				return NULL;
+			}
 			material = toolMaterial;
 		}
 		for( int b = 0; b < buckets.Num(); b++ )
@@ -232,6 +238,10 @@ idRenderModel* View::BuildBrushModel( const idMapEntity* ent, int entityNum, int
 				continue;
 			}
 			Bucket* bucket = bucketFor( patch->GetMaterial(), surface.GetNumVertices() );
+			if( bucket == NULL )
+			{
+				continue;
+			}
 			const int base = bucket->verts.Num();
 			for( int i = 0; i < surface.GetNumVertices(); i++ )
 			{
@@ -269,6 +279,10 @@ idRenderModel* View::BuildBrushModel( const idMapEntity* ent, int entityNum, int
 
 			const idMapBrushSide* side = brush->GetSide( s );
 			Bucket* bucket = bucketFor( side->GetMaterial(), w.GetNumPoints() );
+			if( bucket == NULL )
+			{
+				continue;
+			}
 			const idMaterial* material = bucket->material;
 
 			idVec4 texVec[2];
@@ -437,11 +451,12 @@ void View::Sync( const Document& doc )
 	{
 		focus += focusOwners[i] + " ";
 	}
-	if( doc.Map() == builtMap && doc.Revision() == builtRevision && focus == builtFocus )
+	if( doc.Map() == builtMap && doc.Revision() == builtRevision && focus == builtFocus && editor_toolSurfaces.GetBool() == builtToolSurfaces )
 	{
 		return;
 	}
 	builtFocus = focus;
+	builtToolSurfaces = editor_toolSurfaces.GetBool();
 
 	FreeAll();
 	FreeGrid();		// the world is cleared below; the grid goes back in on the next draw
