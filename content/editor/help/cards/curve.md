@@ -7,7 +7,7 @@ The **Curve** card shows when a curve is selected.
 
 - **Points**: drag the curve's points to bend it, the same way [Corners](tools/corners) moves a brush's corners. Each point pulls the surface toward it; the points between the corners shape the bend.
 - **Flip**: a curve shows from one side only. If it's invisible from where you stand, flip it.
-- **Fit texture**: spreads the texture evenly over the curve at the material's own size. Use it after bending.
+- **Fit**: spreads the texture evenly over the curve at the material's own size. Use it after bending.
 
 Curves are thin, like paper. They don't block the outside or seal the level, so keep brushes behind them. Moving, turning, resizing and painting work on them as on brushes.
 

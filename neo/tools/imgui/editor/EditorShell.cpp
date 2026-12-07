@@ -3546,7 +3546,7 @@ static void DrawCurveCard()
 		}
 		UI::Tip( "Curves show from one side only. Flip turns them to face the other way." );
 		ImGui::SameLine();
-		if( ImGui::Button( ICON_FIT "  Fit texture" ) )
+		if( ImGui::Button( ICON_FIT "  Fit" ) )
 		{
 			FitSelectedCurves();
 			Status( "The texture is spread evenly over the curve again, at its own size." );
