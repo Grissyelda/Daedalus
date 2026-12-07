@@ -4010,7 +4010,7 @@ static void DrawEntityInspector( idMapEntity* ent )
 	{
 		DrawLightCard( ent );
 	}
-	if( !isWorld && ent->GetNumPrimitives() == 0 && Import::IsModelFile( ent->epairs.GetString( "model" ) ) )
+	if( !isWorld && ent->GetNumPrimitives() == 0 && ( Import::IsModelFile( ent->epairs.GetString( "model" ) ) || Import::FindByModel( ent->epairs.GetString( "model" ) ) != NULL ) )
 	{
 		DrawModelCard( ent );
 	}
@@ -7805,6 +7805,39 @@ static void DrawModelTiles()
 }
 
 // the Model card, for things showing a model file
+// make a model's thing a ragdoll, or a plain model again
+static bool SetRagdoll( idMapEntity* ent, const Import::model_t* m, bool on )
+{
+	idStr message;
+	const idStr name = m->name;
+	if( on && !Import::MakeRagdoll( name, message ) )
+	{
+		Status( message );
+		return false;
+	}
+	m = Import::FindByName( name );		// MakeRagdoll may have updated the model list
+	if( m == NULL )
+	{
+		return false;
+	}
+	document.BeginChange( on ? "Make ragdoll" : "Not a ragdoll" );
+	if( on )
+	{
+		ent->epairs.Set( "classname", Import::RagdollClass( m->name ) );
+		ent->epairs.Set( "model", Import::RagdollName( m->name ) );
+	}
+	else
+	{
+		ent->epairs.Set( "classname", "func_static" );
+		ent->epairs.Set( "model", m->model );
+		ent->epairs.Delete( "nodrop" );
+	}
+	document.EndChange();
+	Status( on ? message.c_str() : va( "%s is a plain model again", ent->epairs.GetString( "name" ) ) );
+	Help::Event( "model.ragdoll" );
+	return true;
+}
+
 static void DrawModelCard( idMapEntity* ent )
 {
 	const idStr modelPath = ent->epairs.GetString( "model" );
@@ -7816,7 +7849,7 @@ static void DrawModelCard( idMapEntity* ent )
 	}
 
 	idBounds bounds;
-	const bool haveBounds = ModelBounds( modelPath, bounds );
+	const bool haveBounds = ModelBounds( m != NULL ? m->model.c_str() : modelPath.c_str(), bounds );
 	if( m == NULL )
 	{
 		UI::FieldLabel( "File" );
@@ -7911,6 +7944,50 @@ static void DrawModelCard( idMapEntity* ent )
 	ImGui::SameLine();
 	ImGui::AlignTextToFramePadding();
 	ImGui::TextDisabled( "%.0f%s", m->turn, "\xc2\xb0" );
+
+	// a model with a skeleton can fall limp when the level plays
+	if( m->skinned )
+	{
+		const bool isRagdoll = Import::FindByRagdollClass( ent->epairs.GetString( "classname" ) ) == m;
+		if( m->sourceType == "fbx" )
+		{
+			ImGui::PushTextWrapPos( 0.0f );
+			ImGui::TextDisabled( ICON_INFO "  It has a skeleton. Export it as glTF (.glb) to make it a ragdoll." );
+			ImGui::PopTextWrapPos();
+		}
+		else
+		{
+			bool ragdoll = isRagdoll;
+			if( ImGui::Checkbox( "Falls like a ragdoll", &ragdoll ) )
+			{
+				SetRagdoll( ent, m, ragdoll );
+			}
+			UI::Tip( "When you play, it goes limp and falls, and things knock it about. Daedalus makes the ragdoll from the model's skeleton." );
+			if( isRagdoll && UI::Depth() >= 1 )
+			{
+				bool waits = ent->epairs.GetBool( "nodrop" );
+				if( ImGui::Checkbox( "Waits until hit", &waits ) )
+				{
+					document.BeginChange( "Waits until hit" );
+					if( waits )
+					{
+						ent->epairs.Set( "nodrop", "1" );
+					}
+					else
+					{
+						ent->epairs.Delete( "nodrop" );
+					}
+					document.EndChange();
+				}
+				UI::Tip( "Stays as placed until something hits it, instead of falling when the level starts (nodrop)" );
+			}
+			if( isRagdoll && UI::Depth() >= 2 )
+			{
+				const idDeclAF* af = static_cast<const idDeclAF*>( declManager->FindType( DECL_AF, Import::RagdollName( m->name ), false ) );
+				ImGui::TextDisabled( "Ragdoll %s: %d bodies, %d joints", Import::RagdollName( m->name ).c_str(), af != NULL ? af->bodies.Num() : 0, af != NULL ? af->constraints.Num() : 0 );
+			}
+		}
+	}
 
 	// where it came from
 	idStr sourceName = m->source;
@@ -11697,12 +11774,61 @@ static void EditorSetKey_f( const idCmdArgs& args )
 	document.EndChange();
 }
 
+// editorRagdoll on|off: make the selected model's thing a ragdoll, or a plain model again
+static void EditorRagdoll_f( const idCmdArgs& args )
+{
+	idMapEntity* ent = document.SelectedEntity();
+	const Import::model_t* m = ent != NULL ? Import::FindByModel( ent->epairs.GetString( "model" ) ) : NULL;
+	if( args.Argc() < 2 || m == NULL )
+	{
+		common->Printf( "usage: editorRagdoll on|off, with a brought-in model selected
+" );
+		return;
+	}
+	SetRagdoll( ent, m, idStr::Icmp( args.Argv( 1 ), "off" ) != 0 );
+}
+
+// editorRagdollInfo <model name>: the ragdoll's bodies and joints, as the game reads them
+static void EditorRagdollInfo_f( const idCmdArgs& args )
+{
+	if( args.Argc() < 2 )
+	{
+		common->Printf( "usage: editorRagdollInfo <model name>
+" );
+		return;
+	}
+	const idDeclAF* af = static_cast<const idDeclAF*>( declManager->FindType( DECL_AF, Import::RagdollName( args.Argv( 1 ) ), false ) );
+	if( af == NULL || af->GetState() == DS_DEFAULTED )
+	{
+		common->Printf( "ragdoll %s: none
+", args.Argv( 1 ) );
+		return;
+	}
+	common->Printf( "ragdoll %s: %d bodies, %d joints
+", args.Argv( 1 ), af->bodies.Num(), af->constraints.Num() );
+	for( int i = 0; i < af->bodies.Num(); i++ )
+	{
+		common->Printf( "ragdoll body %s: %s
+", af->bodies[i]->name.c_str(), af->bodies[i]->containedJoints.c_str() );
+	}
+	for( int i = 0; i < af->constraints.Num(); i++ )
+	{
+		common->Printf( "ragdoll joint %s: %s to %s
+", af->constraints[i]->name.c_str(), af->constraints[i]->body1.c_str(), af->constraints[i]->body2.c_str() );
+	}
+	const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->FindType( DECL_ENTITYDEF, Import::RagdollClass( args.Argv( 1 ) ), false ) );
+	common->Printf( "ragdoll thing %s: %s
+", Import::RagdollClass( args.Argv( 1 ) ).c_str(), def != NULL ? def->dict.GetString( "spawnclass" ) : "missing" );
+}
+
 static void RegisterProblemCommands()
 {
 	cmdSystem->AddCommand( "editorProblems", EditorProblems_f, CMD_FL_SYSTEM, "lists the open level's problems" );
 	cmdSystem->AddCommand( "editorFixProblem", EditorFixProblem_f, CMD_FL_SYSTEM, "applies the fix of the first problem with the given code" );
 	cmdSystem->AddCommand( "editorCheckProject", EditorCheckProject_f, CMD_FL_SYSTEM, "checks every level in the project for problems" );
 	cmdSystem->AddCommand( "editorLightKind", EditorLightKind_f, CMD_FL_SYSTEM, "makes a light a point or a spot light: editorLightKind <light name> point|spot" );
+	cmdSystem->AddCommand( "editorRagdoll", EditorRagdoll_f, CMD_FL_SYSTEM, "makes the selected model's thing a ragdoll, as its Model card's Falls like a ragdoll does: editorRagdoll on|off" );
+	cmdSystem->AddCommand( "editorRagdollInfo", EditorRagdollInfo_f, CMD_FL_SYSTEM, "prints a model's ragdoll: editorRagdollInfo <model name>" );
 	cmdSystem->AddCommand( "editorLink", EditorLink_f, CMD_FL_SYSTEM, "links one thing to another as the Links card's Link to... does: editorLink <from name> <to name>" );
 	cmdSystem->AddCommand( "editorPlace", EditorPlace_f, CMD_FL_SYSTEM, "adds a thing: editorPlace <classname> <x> <y> <z> [key value]..." );
 	cmdSystem->AddCommand( "editorSetKey", EditorSetKey_f, CMD_FL_SYSTEM, "changes a setting of the selected thing" );

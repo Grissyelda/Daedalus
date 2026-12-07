@@ -954,6 +954,422 @@ static void WriteGlb( gltfSource_t& src, idList<byte>& out )
 	}
 }
 
+#define RAGDOLL_POSE "af_pose"	// the pose a ragdoll is set up from, as the game names it
+
+/*
+==============
+Skeletons and ragdolls
+
+A skinned glTF model keeps its skeleton. Daedalus adds a one-pose animation named
+"af_pose" (the pose it was modelled in), which the game needs to set up a ragdoll,
+and fills in the skin's root when the file leaves it out. A ragdoll is written on
+request: bodies along the skeleton's longer bones, joined with cone-limited joints,
+in the style of DOOM 3's own articulated figures.
+==============
+*/
+
+// a node's transform as a 3x3 matrix (column vectors) and a translation
+struct gltfXform_t
+{
+	float m[3][3];
+	float t[3];
+};
+
+static void XformIdentity( gltfXform_t& x )
+{
+	memset( &x, 0, sizeof( x ) );
+	x.m[0][0] = x.m[1][1] = x.m[2][2] = 1.0f;
+}
+
+// out = a * b: b's transform, then a's (a parent's transform times its child's)
+static void XformMul( const gltfXform_t& a, const gltfXform_t& b, gltfXform_t& out )
+{
+	gltfXform_t r;
+	for( int i = 0; i < 3; i++ )
+	{
+		for( int j = 0; j < 3; j++ )
+		{
+			r.m[i][j] = a.m[i][0] * b.m[0][j] + a.m[i][1] * b.m[1][j] + a.m[i][2] * b.m[2][j];
+		}
+		r.t[i] = a.m[i][0] * b.t[0] + a.m[i][1] * b.t[1] + a.m[i][2] * b.t[2] + a.t[i];
+	}
+	out = r;
+}
+
+static float JsonFloat( const rapidjson::Value& v, int i, float fallback )
+{
+	return ( v.IsArray() && ( int )v.Size() > i && v[i].IsNumber() ) ? v[i].GetFloat() : fallback;
+}
+
+// a node's local translation, rotation (x y z w) and scale
+static void NodeTRS( const rapidjson::Value& node, float t[3], float q[4], float s[3] )
+{
+	t[0] = t[1] = t[2] = 0.0f;
+	q[0] = q[1] = q[2] = 0.0f;
+	q[3] = 1.0f;
+	s[0] = s[1] = s[2] = 1.0f;
+	if( node.HasMember( "matrix" ) && node["matrix"].IsArray() && node["matrix"].Size() == 16 )
+	{
+		const rapidjson::Value& a = node["matrix"];
+		float c[3][3];	// columns
+		for( int col = 0; col < 3; col++ )
+		{
+			for( int row = 0; row < 3; row++ )
+			{
+				c[col][row] = JsonFloat( a, col * 4 + row, 0.0f );
+			}
+			s[col] = idMath::Sqrt( c[col][0] * c[col][0] + c[col][1] * c[col][1] + c[col][2] * c[col][2] );
+			if( s[col] > 1e-8f )
+			{
+				c[col][0] /= s[col];
+				c[col][1] /= s[col];
+				c[col][2] /= s[col];
+			}
+			t[col] = JsonFloat( a, 12 + col, 0.0f );
+		}
+		// rotation matrix r[row][col] = c[col][row] to a quaternion
+		const float r00 = c[0][0], r11 = c[1][1], r22 = c[2][2];
+		const float trace = r00 + r11 + r22;
+		if( trace > 0.0f )
+		{
+			const float k = 0.5f / idMath::Sqrt( trace + 1.0f );
+			q[3] = 0.25f / k;
+			q[0] = ( c[1][2] - c[2][1] ) * k;
+			q[1] = ( c[2][0] - c[0][2] ) * k;
+			q[2] = ( c[0][1] - c[1][0] ) * k;
+		}
+		else if( r00 > r11 && r00 > r22 )
+		{
+			const float k = 2.0f * idMath::Sqrt( 1.0f + r00 - r11 - r22 );
+			q[3] = ( c[1][2] - c[2][1] ) / k;
+			q[0] = 0.25f * k;
+			q[1] = ( c[1][0] + c[0][1] ) / k;
+			q[2] = ( c[2][0] + c[0][2] ) / k;
+		}
+		else if( r11 > r22 )
+		{
+			const float k = 2.0f * idMath::Sqrt( 1.0f + r11 - r00 - r22 );
+			q[3] = ( c[2][0] - c[0][2] ) / k;
+			q[0] = ( c[1][0] + c[0][1] ) / k;
+			q[1] = 0.25f * k;
+			q[2] = ( c[2][1] + c[1][2] ) / k;
+		}
+		else
+		{
+			const float k = 2.0f * idMath::Sqrt( 1.0f + r22 - r00 - r11 );
+			q[3] = ( c[0][1] - c[1][0] ) / k;
+			q[0] = ( c[2][0] + c[0][2] ) / k;
+			q[1] = ( c[2][1] + c[1][2] ) / k;
+			q[2] = 0.25f * k;
+		}
+		return;
+	}
+	if( node.HasMember( "translation" ) )
+	{
+		for( int i = 0; i < 3; i++ )
+		{
+			t[i] = JsonFloat( node["translation"], i, 0.0f );
+		}
+	}
+	if( node.HasMember( "rotation" ) )
+	{
+		for( int i = 0; i < 4; i++ )
+		{
+			q[i] = JsonFloat( node["rotation"], i, i == 3 ? 1.0f : 0.0f );
+		}
+	}
+	if( node.HasMember( "scale" ) )
+	{
+		for( int i = 0; i < 3; i++ )
+		{
+			s[i] = JsonFloat( node["scale"], i, 1.0f );
+		}
+	}
+}
+
+static void NodeXform( const rapidjson::Value& node, gltfXform_t& x )
+{
+	float t[3], q[4], s[3];
+	NodeTRS( node, t, q, s );
+	const float X = q[0], Y = q[1], Z = q[2], W = q[3];
+	const float r[3][3] =
+	{
+		{ 1 - 2 * ( Y * Y + Z * Z ), 2 * ( X * Y - Z * W ), 2 * ( X * Z + Y * W ) },
+		{ 2 * ( X * Y + Z * W ), 1 - 2 * ( X * X + Z * Z ), 2 * ( Y * Z - X * W ) },
+		{ 2 * ( X * Z - Y * W ), 2 * ( Y * Z + X * W ), 1 - 2 * ( X * X + Y * Y ) }
+	};
+	for( int i = 0; i < 3; i++ )
+	{
+		for( int j = 0; j < 3; j++ )
+		{
+			x.m[i][j] = r[i][j] * s[j];
+		}
+		x.t[i] = t[i];
+	}
+}
+
+// the skin's joints with their names, parents (among the joints) and positions in the model, in glTF units
+struct skeleton_t
+{
+	idStrList		names;
+	idList<int>		parents;	// index into the joints, -1 for a root
+	idList<idVec3>	positions;
+	idList<int>		nodes;		// the glTF node of each joint
+};
+
+static bool ReadSkeleton( const rapidjson::Document& doc, skeleton_t& skel, idStr& error )
+{
+	skel = skeleton_t();
+	if( !doc.HasMember( "skins" ) || !doc["skins"].IsArray() || doc["skins"].Size() == 0 || !doc.HasMember( "nodes" ) || !doc["nodes"].IsArray() )
+	{
+		error = "It has no skeleton.";
+		return false;
+	}
+	const rapidjson::Value& nodes = doc["nodes"];
+	const int numNodes = ( int )nodes.Size();
+	idList<int> nodeParent;
+	nodeParent.SetNum( numNodes );
+	for( int i = 0; i < numNodes; i++ )
+	{
+		nodeParent[i] = -1;
+	}
+	for( int i = 0; i < numNodes; i++ )
+	{
+		if( nodes[i].HasMember( "children" ) && nodes[i]["children"].IsArray() )
+		{
+			const rapidjson::Value& kids = nodes[i]["children"];
+			for( rapidjson::SizeType k = 0; k < kids.Size(); k++ )
+			{
+				if( kids[k].IsInt() && kids[k].GetInt() >= 0 && kids[k].GetInt() < numNodes )
+				{
+					nodeParent[kids[k].GetInt()] = i;
+				}
+			}
+		}
+	}
+
+	const rapidjson::Value& skin = doc["skins"][0];
+	if( !skin.IsObject() || !skin.HasMember( "joints" ) || !skin["joints"].IsArray() || skin["joints"].Size() == 0 )
+	{
+		error = "Its skeleton has no bones.";
+		return false;
+	}
+	const rapidjson::Value& joints = skin["joints"];
+	for( rapidjson::SizeType j = 0; j < joints.Size(); j++ )
+	{
+		const int n = joints[j].IsInt() ? joints[j].GetInt() : -1;
+		if( n < 0 || n >= numNodes )
+		{
+			error = "Its skeleton points at bones that aren't there.";
+			return false;
+		}
+		skel.nodes.Append( n );
+		const char* name = nodes[n].HasMember( "name" ) && nodes[n]["name"].IsString() ? nodes[n]["name"].GetString() : "";
+		skel.names.Append( name );
+	}
+	for( int j = 0; j < skel.nodes.Num(); j++ )
+	{
+		// the nearest ancestor that is a joint
+		int parent = -1;
+		for( int n = nodeParent[skel.nodes[j]]; n >= 0 && parent < 0; n = nodeParent[n] )
+		{
+			parent = skel.nodes.FindIndex( n );
+		}
+		skel.parents.Append( parent );
+
+		// where it is: its transform and every ancestor's
+		gltfXform_t world;
+		NodeXform( nodes[skel.nodes[j]], world );
+		for( int n = nodeParent[skel.nodes[j]]; n >= 0; n = nodeParent[n] )
+		{
+			gltfXform_t local;
+			NodeXform( nodes[n], local );
+			XformMul( local, world, world );
+		}
+		skel.positions.Append( idVec3( world.t[0], world.t[1], world.t[2] ) );
+	}
+	return true;
+}
+
+static int AppendAccessor( gltfSource_t& src, const void* data, int bytes, int count, const char* type, const float* minValue = NULL, const float* maxValue = NULL )
+{
+	rapidjson::Document::AllocatorType& alloc = src.doc.GetAllocator();
+	Align4( src.bin, 0 );
+	rapidjson::Value view( rapidjson::kObjectType );
+	view.AddMember( "buffer", 0, alloc );
+	view.AddMember( "byteOffset", src.bin.Num(), alloc );
+	view.AddMember( "byteLength", bytes, alloc );
+	if( !src.doc.HasMember( "bufferViews" ) )
+	{
+		src.doc.AddMember( "bufferViews", rapidjson::Value( rapidjson::kArrayType ), alloc );
+	}
+	src.doc["bufferViews"].PushBack( view, alloc );
+	const int at = src.bin.Num();
+	src.bin.SetNum( at + bytes );
+	memcpy( src.bin.Ptr() + at, data, bytes );
+
+	rapidjson::Value acc( rapidjson::kObjectType );
+	acc.AddMember( "bufferView", ( int )src.doc["bufferViews"].Size() - 1, alloc );
+	acc.AddMember( "componentType", 5126, alloc );
+	acc.AddMember( "count", count, alloc );
+	rapidjson::Value typeValue( type, alloc );
+	acc.AddMember( "type", typeValue, alloc );
+	if( minValue != NULL && maxValue != NULL )
+	{
+		rapidjson::Value mn( rapidjson::kArrayType ), mx( rapidjson::kArrayType );
+		mn.PushBack( *minValue, alloc );
+		mx.PushBack( *maxValue, alloc );
+		acc.AddMember( "min", mn, alloc );
+		acc.AddMember( "max", mx, alloc );
+	}
+	if( !src.doc.HasMember( "accessors" ) )
+	{
+		src.doc.AddMember( "accessors", rapidjson::Value( rapidjson::kArrayType ), alloc );
+	}
+	src.doc["accessors"].PushBack( acc, alloc );
+	return ( int )src.doc["accessors"].Size() - 1;
+}
+
+static void AddSampler( rapidjson::Value& anim, rapidjson::Document::AllocatorType& alloc, int input, int output, int node, const char* path )
+{
+	rapidjson::Value sampler( rapidjson::kObjectType );
+	sampler.AddMember( "input", input, alloc );
+	sampler.AddMember( "output", output, alloc );
+	sampler.AddMember( "interpolation", "LINEAR", alloc );
+	anim["samplers"].PushBack( sampler, alloc );
+
+	rapidjson::Value target( rapidjson::kObjectType );
+	target.AddMember( "node", node, alloc );
+	rapidjson::Value pathValue( path, alloc );
+	target.AddMember( "path", pathValue, alloc );
+	rapidjson::Value channel( rapidjson::kObjectType );
+	channel.AddMember( "sampler", ( int )anim["samplers"].Size() - 1, alloc );
+	channel.AddMember( "target", target, alloc );
+	anim["channels"].PushBack( channel, alloc );
+}
+
+// for a skinned model: the skin's root when the file leaves it out, joints as
+// translation, rotation and scale (animations can't move a matrix), and the "af_pose"
+// animation a ragdoll is set up from
+static void PrepareSkeleton( gltfSource_t& src, idStrList& warnings )
+{
+	rapidjson::Document::AllocatorType& alloc = src.doc.GetAllocator();
+	skeleton_t skel;
+	idStr error;
+	if( !ReadSkeleton( src.doc, skel, error ) )
+	{
+		return;
+	}
+	rapidjson::Value& nodes = src.doc["nodes"];
+	rapidjson::Value& skin = src.doc["skins"][0];
+
+	// the engine looks for the skeleton's root by the skin's name when it isn't given
+	if( !skin.HasMember( "skeleton" ) )
+	{
+		const char* skinName = skin.HasMember( "name" ) && skin["name"].IsString() ? skin["name"].GetString() : "";
+		bool named = false;
+		for( rapidjson::SizeType i = 0; i < nodes.Size() && skinName[0] != '\0'; i++ )
+		{
+			named |= nodes[i].HasMember( "name" ) && nodes[i]["name"].IsString() && idStr::Cmp( nodes[i]["name"].GetString(), skinName ) == 0;
+		}
+		if( !named )
+		{
+			// the node holding the top bone (the armature), or the top bone itself
+			int top = skel.nodes[0];
+			for( int j = 0; j < skel.nodes.Num(); j++ )
+			{
+				if( skel.parents[j] < 0 )
+				{
+					top = skel.nodes[j];
+					break;
+				}
+			}
+			int holder = -1;
+			for( rapidjson::SizeType i = 0; i < nodes.Size() && holder < 0; i++ )
+			{
+				if( nodes[i].HasMember( "children" ) && nodes[i]["children"].IsArray() )
+				{
+					for( rapidjson::SizeType k = 0; k < nodes[i]["children"].Size(); k++ )
+					{
+						if( nodes[i]["children"][k].IsInt() && nodes[i]["children"][k].GetInt() == top )
+						{
+							holder = ( int )i;
+						}
+					}
+				}
+			}
+			skin.AddMember( "skeleton", holder >= 0 ? holder : top, alloc );
+		}
+	}
+
+	// matrices to translation, rotation and scale
+	for( int j = 0; j < skel.nodes.Num(); j++ )
+	{
+		rapidjson::Value& node = nodes[skel.nodes[j]];
+		if( !node.HasMember( "matrix" ) )
+		{
+			continue;
+		}
+		float t[3], q[4], s[3];
+		NodeTRS( node, t, q, s );
+		node.RemoveMember( "matrix" );
+		rapidjson::Value tv( rapidjson::kArrayType ), qv( rapidjson::kArrayType ), sv( rapidjson::kArrayType );
+		for( int i = 0; i < 3; i++ )
+		{
+			tv.PushBack( t[i], alloc );
+			sv.PushBack( s[i], alloc );
+		}
+		for( int i = 0; i < 4; i++ )
+		{
+			qv.PushBack( q[i], alloc );
+		}
+		node.AddMember( "translation", tv, alloc );
+		node.AddMember( "rotation", qv, alloc );
+		node.AddMember( "scale", sv, alloc );
+	}
+
+	// the pose it was modelled in, as a short animation
+	if( src.doc.HasMember( "animations" ) && src.doc["animations"].IsArray() )
+	{
+		const rapidjson::Value& anims = src.doc["animations"];
+		for( rapidjson::SizeType i = 0; i < anims.Size(); i++ )
+		{
+			if( anims[i].HasMember( "name" ) && anims[i]["name"].IsString() && idStr::Cmp( anims[i]["name"].GetString(), RAGDOLL_POSE ) == 0 )
+			{
+				return;		// the model has its own
+			}
+		}
+	}
+	const float times[2] = { 0.0f, 1.0f / 24.0f };
+	const int input = AppendAccessor( src, times, sizeof( times ), 2, "SCALAR", &times[0], &times[1] );
+	rapidjson::Value anim( rapidjson::kObjectType );
+	anim.AddMember( "name", RAGDOLL_POSE, alloc );
+	anim.AddMember( "samplers", rapidjson::Value( rapidjson::kArrayType ), alloc );
+	anim.AddMember( "channels", rapidjson::Value( rapidjson::kArrayType ), alloc );
+	for( int j = 0; j < skel.nodes.Num(); j++ )
+	{
+		float t[3], q[4], s[3];
+		NodeTRS( nodes[skel.nodes[j]], t, q, s );
+		const float tt[6] = { t[0], t[1], t[2], t[0], t[1], t[2] };
+		const float qq[8] = { q[0], q[1], q[2], q[3], q[0], q[1], q[2], q[3] };
+		const float ss[6] = { s[0], s[1], s[2], s[0], s[1], s[2] };
+		AddSampler( anim, alloc, input, AppendAccessor( src, tt, sizeof( tt ), 2, "VEC3" ), skel.nodes[j], "translation" );
+		AddSampler( anim, alloc, input, AppendAccessor( src, qq, sizeof( qq ), 2, "VEC4" ), skel.nodes[j], "rotation" );
+		AddSampler( anim, alloc, input, AppendAccessor( src, ss, sizeof( ss ), 2, "VEC3" ), skel.nodes[j], "scale" );
+	}
+	if( !src.doc.HasMember( "animations" ) || !src.doc["animations"].IsArray() )
+	{
+		if( src.doc.HasMember( "animations" ) )
+		{
+			src.doc.RemoveMember( "animations" );
+		}
+		src.doc.AddMember( "animations", rapidjson::Value( rapidjson::kArrayType ), alloc );
+	}
+	src.doc["animations"].PushBack( anim, alloc );
+	Align4( src.bin, 0 );
+	src.doc["buffers"][0]["byteLength"].SetInt( src.bin.Num() );
+}
+
 // the bytes of a picture a material uses, by texture index
 static bool GltfTextureBytes( gltfSource_t& src, const rapidjson::Value& info, imageSource_t& out )
 {
@@ -2062,6 +2478,9 @@ static void ReloadInEngine( const model_t& m, bool materialsChanged, const idStr
 	}
 }
 
+static bool HasRagdollFiles( const char* name );
+static bool WriteRagdoll( const model_t& m, idStr& message );
+
 static bool DoImport( model_t& m, idStr& message, bool isNew )
 {
 	const idStr osPath = SourceOSPath( m );
@@ -2116,7 +2535,7 @@ static bool DoImport( model_t& m, idStr& message, bool isNew )
 		m.skinned = src.doc.HasMember( "skins" ) && src.doc["skins"].IsArray() && src.doc["skins"].Size() > 0;
 		if( m.skinned )
 		{
-			warnings.Append( "It has a skeleton. It's placed standing still for now; animated characters come with the gameplay tools." );
+			PrepareSkeleton( src, warnings );
 		}
 		GltfMaterials( src, mats, warnings );
 		WriteGlb( src, modelBytes );
@@ -2171,6 +2590,15 @@ static bool DoImport( model_t& m, idStr& message, bool isNew )
 	{
 		declManager->ReloadFile( MaterialFile( m.name ), true );
 	}
+	// a ragdoll follows its model's skeleton
+	if( !isNew && m.skinned && HasRagdollFiles( m.name ) )
+	{
+		idStr ragdollMessage;
+		if( !WriteRagdoll( m, ragdollMessage ) )
+		{
+			Activity( ragdollMessage );
+		}
+	}
 	idStr notes;
 	if( m.warnings.Num() > 0 )
 	{
@@ -2179,6 +2607,414 @@ static bool DoImport( model_t& m, idStr& message, bool isNew )
 	message = va( "%s %s (%d material%s%s)", isNew ? "Brought in" : "Updated", m.name.c_str(), m.materials, m.materials == 1 ? "" : "s", notes.c_str() );
 	Activity( message );
 	return true;
+}
+
+static idStr RagdollDefFile( const char* name )
+{
+	return va( "def/imported_%s.def", name );	// decl folders aren't searched below their top level
+}
+
+static idStr RagdollAFFile( const char* name )
+{
+	return va( "af/imported_%s.af", name );
+}
+
+idStr RagdollName( const char* name )
+{
+	return va( "imported_%s", name );
+}
+
+idStr RagdollClass( const char* name )
+{
+	return va( "ragdoll_%s", name );
+}
+
+struct ragdollBody_t
+{
+	int			start;		// the joint it starts at (and is named after)
+	int			end;		// the joint it reaches to
+	int			parent;		// the body it hangs from, -1 for the first
+	idList<int>	children;
+};
+
+struct ragdollBuilder_t
+{
+	const skeleton_t*		skel;
+	idList<idVec3>			pos;		// in game units
+	idList< idList<int> >	children;
+	idList<float>			reach;		// how far each joint's descendants reach from it
+	float					stepLength;	// a body is at least about this long
+	float					minLength;	// shorter ones stay part of the body they hang from
+	float					height;
+	idList<ragdollBody_t>	bodies;
+};
+
+static const int RAGDOLL_MAX_BODIES = 24;
+
+// the way a body carries on from a joint: its longest branch, passing over mirrored pairs
+// (at the hips that's the spine, not a leg; at the chest, the neck, not an arm)
+static int MainChild( const ragdollBuilder_t& b, int joint )
+{
+	const idList<int>& kids = b.children[joint];
+	idList<float> span;
+	for( int i = 0; i < kids.Num(); i++ )
+	{
+		span.Append( ( b.pos[kids[i]] - b.pos[joint] ).Length() + b.reach[kids[i]] );
+	}
+	for( int pass = 0; pass < 2; pass++ )
+	{
+		int best = -1;
+		for( int i = 0; i < kids.Num(); i++ )
+		{
+			bool twin = false;
+			for( int k = 0; k < kids.Num() && pass == 0; k++ )
+			{
+				twin |= k != i && idMath::Fabs( span[i] - span[k] ) < 0.1f * Max( span[i], span[k] );
+			}
+			if( !twin && ( best < 0 || span[i] > span[best] ) )
+			{
+				best = i;
+			}
+		}
+		if( best >= 0 )
+		{
+			return kids[best];
+		}
+	}
+	return -1;
+}
+
+static int MakeRagdollBody( ragdollBuilder_t& b, int start, int parent )
+{
+	if( b.bodies.Num() >= RAGDOLL_MAX_BODIES )
+	{
+		return -1;
+	}
+	// follow the longest way down until the body is long enough
+	idList<int> path;
+	path.Append( start );
+	int end = start;
+	while( ( b.pos[end] - b.pos[start] ).Length() < b.stepLength )
+	{
+		const int next = MainChild( b, end );
+		if( next < 0 )
+		{
+			break;
+		}
+		end = next;
+		path.Append( end );
+	}
+	if( ( b.pos[end] - b.pos[start] ).Length() < b.minLength )
+	{
+		return -1;		// too small: part of the body above
+	}
+
+	const int id = b.bodies.Num();
+	ragdollBody_t& body = b.bodies.Alloc();
+	body.start = start;
+	body.end = end;
+	body.parent = parent;
+	if( parent >= 0 )
+	{
+		b.bodies[parent].children.Append( id );
+	}
+
+	// branches along the way (arms off the chest, legs off the hips), then on past the end
+	for( int i = 0; i < path.Num() - 1; i++ )
+	{
+		for( int k = 0; k < b.children[path[i]].Num(); k++ )
+		{
+			const int c = b.children[path[i]][k];
+			if( c != path[i + 1] )
+			{
+				MakeRagdollBody( b, c, id );
+			}
+		}
+	}
+	MakeRagdollBody( b, end, id );
+	return id;
+}
+
+static bool SafeJointName( const idStr& name )
+{
+	if( name.IsEmpty() )
+	{
+		return false;
+	}
+	for( int i = 0; i < name.Length(); i++ )
+	{
+		if( name[i] == ' ' || name[i] == '"' || name[i] == '\t' || name[i] == '*' || ( name[i] == '-' && i == 0 ) )
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+// the ragdoll's text: an articulated figure, the model with its pose, and a thing to place
+static bool BuildRagdoll( const model_t& m, const skeleton_t& skel, idStr& afText, idStr& defText, int& numBodies, idStr& error )
+{
+	for( int j = 0; j < skel.names.Num(); j++ )
+	{
+		if( !SafeJointName( skel.names[j] ) )
+		{
+			error = va( "a bone is named \"%s\"; ragdolls need bone names without spaces. Rename it in your modelling program.", skel.names[j].c_str() );
+			return false;
+		}
+		for( int k = 0; k < j; k++ )
+		{
+			if( skel.names[k] == skel.names[j] )
+			{
+				error = va( "two bones are both named \"%s\"; give each bone its own name.", skel.names[j].c_str() );
+				return false;
+			}
+		}
+	}
+
+	ragdollBuilder_t b;
+	b.skel = &skel;
+	const float scale = MadeInScale( m.madeIn, m.customScale );
+	idBounds bounds;
+	bounds.Clear();
+	for( int j = 0; j < skel.positions.Num(); j++ )
+	{
+		b.pos.Append( skel.positions[j] * scale );
+		bounds.AddPoint( b.pos[j] );
+	}
+	b.children.SetNum( skel.names.Num() );
+	b.reach.SetNum( skel.names.Num() );
+	for( int j = 0; j < skel.names.Num(); j++ )
+	{
+		b.reach[j] = 0.0f;
+		if( skel.parents[j] >= 0 )
+		{
+			b.children[skel.parents[j]].Append( j );
+		}
+	}
+	// reach: walk up from each joint (parents come in any order in a glTF skin)
+	for( int j = 0; j < skel.names.Num(); j++ )
+	{
+		int guard = 0;
+		for( int p = skel.parents[j]; p >= 0 && guard < 1024; p = skel.parents[p], guard++ )
+		{
+			b.reach[p] = Max( b.reach[p], ( b.pos[j] - b.pos[p] ).Length() );
+		}
+	}
+	const idVec3 size = bounds[1] - bounds[0];
+	b.height = Max( size.x, Max( size.y, size.z ) );
+	if( b.height < 1.0f )
+	{
+		error = "its skeleton is too small to make a ragdoll from.";
+		return false;
+	}
+	b.stepLength = 0.12f * b.height;
+	b.minLength = 0.04f * b.height;
+
+	// from the top bone; any other top bones hang from the first body
+	idList<int> roots;
+	for( int j = 0; j < skel.names.Num(); j++ )
+	{
+		if( skel.parents[j] < 0 )
+		{
+			roots.Append( j );
+		}
+	}
+	if( roots.Num() == 0 || MakeRagdollBody( b, roots[0], -1 ) != 0 )
+	{
+		error = "its skeleton is too small or too short to make a ragdoll from.";
+		return false;
+	}
+	for( int i = 1; i < roots.Num(); i++ )
+	{
+		MakeRagdollBody( b, roots[i], 0 );
+	}
+	if( b.bodies.Num() < 2 )
+	{
+		error = "its skeleton has only one long bone, so it would fall as one stiff piece. A ragdoll needs at least two.";
+		return false;
+	}
+
+	const idStr afName = RagdollName( m.name );
+	afText = "// Written by Daedalus from the model's skeleton. Daedalus writes it again when the model is updated.\n\n";
+	afText += va( "articulatedFigure %s {\n\n", afName.c_str() );
+	afText += "settings {\n";
+	afText += va( "\tmodel \"%s\"\n", afName.c_str() );
+	afText += "\tskin \"\"\n";
+	afText += "\tfriction 0.01, 0.01, 0.5, 0.5\n";
+	afText += "\tsuspendSpeed 20, 30, 40, 60\n";
+	afText += "\tnoMoveTime 1\n";
+	afText += "\tnoMoveTranslation 10\n";
+	afText += "\tnoMoveRotation 10\n";
+	afText += "\tminMoveTime -1\n";
+	afText += "\tmaxMoveTime 15\n";
+	afText += "\ttotalMass -1\n";
+	afText += "\tcontents corpse\n";
+	afText += "\tclipMask solid, corpse\n";
+	afText += "\tselfCollision 1\n";
+	afText += "}\n";
+
+	for( int i = 0; i < b.bodies.Num(); i++ )
+	{
+		const ragdollBody_t& body = b.bodies[i];
+		const char* s = skel.names[body.start].c_str();
+		const char* e = skel.names[body.end].c_str();
+		const float length = ( b.pos[body.end] - b.pos[body.start] ).Length();
+		// the body the others hang from (hips, chest) is wider than a limb
+		const float width = body.children.Num() >= 2 ? idMath::ClampFloat( 0.06f * b.height, 0.14f * b.height, 0.5f * length ) :
+							idMath::ClampFloat( 0.03f * b.height, 0.1f * b.height, 0.3f * length );
+		idStr contained = va( "*%s", s );
+		if( i == 0 )
+		{
+			// the first body also holds any short top bones that didn't get bodies of their own
+			for( int r = 1; r < roots.Num(); r++ )
+			{
+				bool hasBody = false;
+				for( int k = 0; k < b.bodies.Num(); k++ )
+				{
+					hasBody |= b.bodies[k].start == roots[r];
+				}
+				if( !hasBody )
+				{
+					contained += va( " *%s", skel.names[roots[r]].c_str() );
+				}
+			}
+		}
+		for( int k = 0; k < body.children.Num(); k++ )
+		{
+			contained += va( " -*%s", skel.names[b.bodies[body.children[k]].start].c_str() );
+		}
+		afText += va( "\nbody \"%s\" {\n", s );
+		afText += va( "\tjoint \"%s\"\n", s );
+		afText += "\tmod orientation\n";
+		afText += va( "\tmodel bone( joint( \"%s\" ), joint( \"%s\" ), %g )\n", s, e, width );
+		afText += va( "\torigin bonecenter( \"%s\", \"%s\" )\n", s, e );
+		afText += "\tdensity 0.1\n";
+		afText += "\tfriction 0.01, 0.01, 0.5\n";
+		afText += "\tcontents corpse\n";
+		afText += "\tclipMask solid, corpse\n";
+		afText += "\tselfCollision 1\n";
+		afText += va( "\tcontainedJoints \"%s\"\n", contained.c_str() );
+		afText += "}\n";
+	}
+	for( int i = 1; i < b.bodies.Num(); i++ )
+	{
+		const ragdollBody_t& body = b.bodies[i];
+		const char* s = skel.names[body.start].c_str();
+		const char* e = skel.names[body.end].c_str();
+		afText += va( "\nuniversalJoint \"%s\" {\n", s );
+		afText += va( "\tbody1 \"%s\"\n", s );
+		afText += va( "\tbody2 \"%s\"\n", skel.names[b.bodies[body.parent].start].c_str() );
+		afText += va( "\tanchor joint( \"%s\" )\n", s );
+		afText += va( "\tshafts bonedir( \"%s\", \"%s\" ), -bonedir( \"%s\", \"%s\" )\n", s, e, s, e );
+		afText += "\tfriction 0.8\n";
+		afText += va( "\tconeLimit bonedir( \"%s\", \"%s\" ), %d\n", s, e, body.parent == 0 ? 75 : 60 );
+		afText += "}\n";
+	}
+	afText += "\n}\n";
+
+	defText = "// Written by Daedalus for the model's ragdoll. Daedalus writes it again when the model is updated.\n\n";
+	defText += va( "model %s {\n", afName.c_str() );
+	defText += va( "\toptions - scale %g - rotate %g\n", scale, m.turn );
+	defText += va( "\tmesh %s\n", m.model.c_str() );
+	idStr pose = m.model;
+	pose.StripFileExtension();
+	defText += va( "\tanim %s %s.%s.glb\n", RAGDOLL_POSE, pose.c_str(), RAGDOLL_POSE );
+	defText += "}\n\n";
+	defText += va( "entityDef %s {\n", RagdollClass( m.name ).c_str() );
+	defText += va( "\t\"editor_usage\" \"%s as a ragdoll: it falls limp when the level starts, and things knock it about. Made by Daedalus from the model's skeleton.\"\n", m.name.c_str() );
+	defText += "\t\"editor_color\" \"0.6 0.8 1\"\n";
+	defText += "\t\"spawnclass\" \"idAFEntity_Generic\"\n";
+	defText += va( "\t\"model\" \"%s\"\n", afName.c_str() );
+	defText += va( "\t\"articulatedFigure\" \"%s\"\n", afName.c_str() );
+	defText += "}\n";
+	numBodies = b.bodies.Num();
+	return true;
+}
+
+static bool WriteTextFile( const char* path, const idStr& text )
+{
+	return fileSystem->WriteFile( path, text.c_str(), text.Length(), "fs_basepath" ) == text.Length();
+}
+
+static bool HasRagdollFiles( const char* name )
+{
+	return fileSystem->ReadFile( RagdollAFFile( name ), NULL ) > 0;
+}
+
+bool HasRagdoll( const char* name )
+{
+	return HasRagdollFiles( name );
+}
+
+// write (or write again) a model's ragdoll, and load it
+static bool WriteRagdoll( const model_t& m, idStr& message )
+{
+	if( !m.skinned || ( m.sourceType != "glb" && m.sourceType != "gltf" ) )
+	{
+		message = m.skinned ? va( "%s was brought in from an .fbx, which comes in standing still. Export it as glTF (.glb) to make a ragdoll.", m.name.c_str() ) :
+				  va( "%s has no skeleton, so it can't be a ragdoll.", m.name.c_str() );
+		return false;
+	}
+	gltfSource_t src;
+	idStr error;
+	idStr osPath = fileSystem->RelativePathToOSPath( m.model, "fs_basepath" );
+	skeleton_t skel;
+	if( !ReadGltf( osPath, src, error ) || !ReadSkeleton( src.doc, skel, error ) )
+	{
+		message = va( "Couldn't make a ragdoll of %s: %s", m.name.c_str(), error.c_str() );
+		return false;
+	}
+	idStr afText, defText;
+	int numBodies = 0;
+	if( !BuildRagdoll( m, skel, afText, defText, numBodies, error ) )
+	{
+		message = va( "Couldn't make a ragdoll of %s: %s", m.name.c_str(), error.c_str() );
+		return false;
+	}
+	if( !WriteTextFile( RagdollAFFile( m.name ), afText ) || !WriteTextFile( RagdollDefFile( m.name ), defText ) )
+	{
+		message = va( "Couldn't write the ragdoll files for %s.", m.name.c_str() );
+		return false;
+	}
+	declManager->ReloadFile( RagdollAFFile( m.name ), true );
+	declManager->ReloadFile( RagdollDefFile( m.name ), true );
+	message = va( "Made a ragdoll of %s: %d bodies from %d bones", m.name.c_str(), numBodies, skel.names.Num() );
+	return true;
+}
+
+bool MakeRagdoll( const char* name, idStr& message )
+{
+	model_t* m = FindEditable( name );
+	if( m == NULL )
+	{
+		message = va( "There's no model called %s.", name );
+		return false;
+	}
+	// models brought in before ragdolls existed don't have the pose yet
+	if( m->skinned && ( m->sourceType == "glb" || m->sourceType == "gltf" ) )
+	{
+		void* buffer = NULL;
+		const int length = fileSystem->ReadFile( m->model, &buffer );
+		const bool hasPose = buffer != NULL && idStr( ( const char* )buffer, 0, Min( length, 1 << 20 ) ).Find( "\"" RAGDOLL_POSE "\"" ) >= 0;
+		if( buffer != NULL )
+		{
+			fileSystem->FreeFile( buffer );
+		}
+		if( !hasPose && !DoImport( *m, message, false ) )
+		{
+			return false;
+		}
+	}
+	return WriteRagdoll( *m, message );
+}
+
+const model_t* FindByRagdollClass( const char* classname )
+{
+	if( idStr::Icmpn( classname, "ragdoll_", 8 ) != 0 )
+	{
+		return NULL;
+	}
+	return FindByName( classname + 8 );
 }
 
 bool ImportFile( const char* sourcePath, idStr& name, idStr& message )
@@ -2311,7 +3147,7 @@ const model_t* FindByModel( const char* modelPath )
 	path.BackSlashesToSlashes();
 	for( int i = 0; i < models.Num(); i++ )
 	{
-		if( models[i].model.Icmp( path ) == 0 )
+		if( models[i].model.Icmp( path ) == 0 || RagdollName( models[i].name ).Icmp( path ) == 0 )
 		{
 			return &models[i];
 		}

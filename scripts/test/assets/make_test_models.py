@@ -161,4 +161,56 @@ Connections:  {
 }
 """ % (len(cm)*3, arr([v for c in cm for v in c]), len(pvi), arr(pvi), arr([0,1,2,3]*6))
 open(os.path.join(out,'crate_fbx.fbx'),'w').write(fbx)
+# A skinned stick figure, 1.67 m tall (Blender axes, meters): a box along each bone, each
+# box bound to its bone. The skin is named apart from the armature and leaves out
+# "skeleton", as some exporters do, so the importer has to find the root itself.
+bones = [  # name, parent, Blender position
+    ("Hips", None, (0, 0, 1.0)), ("Spine", "Hips", (0, 0, 1.15)), ("Chest", "Spine", (0, 0, 1.35)),
+    ("Neck", "Chest", (0, 0, 1.57)), ("Head", "Neck", (0, 0, 1.67)),
+    ("L_Arm", "Chest", (0.2, 0, 1.45)), ("L_Fore", "L_Arm", (0.5, 0, 1.45)), ("L_Hand", "L_Fore", (0.75, 0, 1.45)),
+    ("R_Arm", "Chest", (-0.2, 0, 1.45)), ("R_Fore", "R_Arm", (-0.5, 0, 1.45)), ("R_Hand", "R_Fore", (-0.75, 0, 1.45)),
+    ("L_Thigh", "Hips", (0.1, 0, 0.95)), ("L_Shin", "L_Thigh", (0.1, 0, 0.5)), ("L_Foot", "L_Shin", (0.1, 0, 0.08)), ("L_Toe", "L_Foot", (0.1, -0.15, 0.0)),
+    ("R_Thigh", "Hips", (-0.1, 0, 0.95)), ("R_Shin", "R_Thigh", (-0.1, 0, 0.5)), ("R_Foot", "R_Shin", (-0.1, 0, 0.08)), ("R_Toe", "R_Foot", (-0.1, -0.15, 0.0)),
+]
+names = [b[0] for b in bones]
+gpos = {n: b2g(p) for n, _, p in bones}
+fpos=[]; fj=[]; fw=[]; fidx=[]
+for j, (n, parent, p) in enumerate(bones):
+    kids = [b for b in bones if b[1] == n]
+    a = gpos[n]; e = gpos[kids[0][0]] if kids else (a[0], a[1] + 0.1, a[2])
+    t = 0.04
+    lo = [min(a[i], e[i]) - t for i in range(3)]; hi = [max(a[i], e[i]) + t for i in range(3)]
+    cs = [(x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
+    for f in faces:
+        base = len(fpos)
+        for c in f:
+            fpos.append(cs[c]); fj.append((j, 0, 0, 0)); fw.append((1.0, 0, 0, 0))
+        fidx += [base, base+1, base+2, base, base+2, base+3]
+nodes = [{"name": "Armature", "children": [1, 1 + len(bones)]}]
+for n, parent, p in bones:
+    local = [gpos[n][i] - (gpos[parent][i] if parent else 0.0) for i in range(3)]
+    node = {"name": n, "translation": local}
+    kids = [1 + names.index(b[0]) for b in bones if b[1] == n]
+    if kids: node["children"] = kids
+    nodes.append(node)
+nodes.append({"name": "Body", "mesh": 0, "skin": 0})
+ibm = b''.join(struct.pack('<16f', 1,0,0,0, 0,1,0,0, 0,0,1,0, -gpos[n][0], -gpos[n][1], -gpos[n][2], 1) for n in names)
+parts = [b''.join(struct.pack('<3f', *v) for v in fpos), b''.join(struct.pack('<4H', *v) for v in fj),
+         b''.join(struct.pack('<4f', *v) for v in fw), b''.join(struct.pack('<H', i) for i in fidx), ibm]
+fbin = b''; fviews = []
+for b in parts:
+    fviews.append({"buffer": 0, "byteOffset": len(fbin), "byteLength": len(b)}); fbin += pad(b)
+fmins = [min(p[i] for p in fpos) for i in range(3)]; fmaxs = [max(p[i] for p in fpos) for i in range(3)]
+fd = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": nodes,
+      "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2}, "indices": 3, "material": 0}]}],
+      "materials": [{"name": "Figure", "pbrMetallicRoughness": {"baseColorFactor": [0.8, 0.6, 0.4, 1]}}],
+      "skins": [{"name": "Rig", "joints": list(range(1, 1 + len(bones))), "inverseBindMatrices": 4}],
+      "accessors": [{"bufferView": 0, "componentType": 5126, "count": len(fpos), "type": "VEC3", "min": fmins, "max": fmaxs},
+                    {"bufferView": 1, "componentType": 5123, "count": len(fj), "type": "VEC4"},
+                    {"bufferView": 2, "componentType": 5126, "count": len(fw), "type": "VEC4"},
+                    {"bufferView": 3, "componentType": 5123, "count": len(fidx), "type": "SCALAR"},
+                    {"bufferView": 4, "componentType": 5126, "count": len(names), "type": "MAT4"}],
+      "bufferViews": fviews, "buffers": [{"byteLength": len(fbin)}]}
+fjs = json.dumps(fd).encode(); fjs += b' ' * ((4 - len(fjs) % 4) % 4)
+open(os.path.join(out, 'Figure.glb'), 'wb').write(struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(fjs) + 8 + len(fbin)) + struct.pack('<II', len(fjs), 0x4E4F534A) + fjs + struct.pack('<II', len(fbin), 0x004E4942) + fbin)
 print("ok")

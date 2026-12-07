@@ -24,4 +24,8 @@ glTF files are made in meters, and the editor turns them into game units. FBX fi
 
 Each model gets a folder, `models/imported/<name>`, with its model file, a `textures` folder and a `.import` file holding its settings, plus a material file, `materials/imported_<name>.mtr`. These are written again whenever the model is brought in again, so make changes in the model's own file, not here.
 
-> Characters with skeletons come in standing still for now; animation comes with the gameplay tools.
+## Ragdolls
+
+A model with a skeleton (a character, a creature) comes in standing still. Tick **Falls like a ragdoll** on its Model card and it goes limp when you play: it falls, folds at its joints and gets knocked about. Daedalus builds the ragdoll from the skeleton for you, so there's nothing to set up. Bones need their own names, without spaces.
+
+> Characters come in standing still for now; animation comes with the gameplay tools. A character made in an .fbx file comes in without its skeleton, so export it as glTF (.glb) to make a ragdoll.

@@ -98,6 +98,15 @@ void			Refresh();
 const model_t*	FindByName( const char* name );
 const model_t*	FindByModel( const char* modelPath );
 
+// ragdolls, for models with a skeleton brought in as glTF. MakeRagdoll writes the model's
+// ragdoll (af/imported_<name>.af and def/imported_<name>.def, with a thing called
+// RagdollClass( name ) to place) and loads it; it's written again when the model updates.
+bool			MakeRagdoll( const char* name, idStr& message );
+bool			HasRagdoll( const char* name );
+idStr			RagdollName( const char* name );	// the articulated figure and model def: imported_<name>
+idStr			RagdollClass( const char* name );	// the thing: ragdoll_<name>
+const model_t*	FindByRagdollClass( const char* classname );
+
 // is this the path of a model the game can load?
 bool			IsModelFile( const char* path );
 

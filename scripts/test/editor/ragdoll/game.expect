@@ -1,0 +1,10 @@
+# the level with the ragdoll compiles, loads and spawns it, set up from the model's pose
+seconds for dmap
+SpawnPlayer: 0
+idAFEntity_Generic
+!Couldn't load af
+!has no modified animation
+!is not contained by a body
+!has no or defaulted
+!signal caught
+!Sys_Error
