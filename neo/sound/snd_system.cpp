@@ -483,8 +483,7 @@ void idSoundSystemLocal::AddSubtitle( const char* text, int lengthMsec )
 	s.endTime = endTime;
 	if( s_showStartSound.GetBool() )
 	{
-		idLib::Printf( "subtitle: %s
-", text );
+		idLib::Printf( "subtitle: %s\n", text );
 	}
 }
 
