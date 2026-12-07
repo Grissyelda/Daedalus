@@ -2656,7 +2656,7 @@ static const idStrList& LightPatterns()
 				patterns.Append( decl->GetName() );
 			}
 		}
-		patterns.Sort();
+		patterns.SortWithTemplate( idSort_Str() );
 	}
 	return patterns;
 }
@@ -4168,7 +4168,7 @@ static const idList<ThingGroup>& ThingGroups()
 			groups.RemoveIndex( g );
 		}
 	}
-	groups.SortWithTemplate( idSort_Quick< ThingGroup, idSort_ThingGroup >() );
+	groups.SortWithTemplate( idSort_ThingGroup() );
 	if( other.defs.Num() > 0 )
 	{
 		groups.Append( other );
