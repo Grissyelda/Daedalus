@@ -48,6 +48,16 @@ namespace DaedalusEditor
 
 void Document::SelectedBrushes( idList<Selection>& out ) const
 {
+	SelectedOfType( idMapPrimitive::TYPE_BRUSH, out );
+}
+
+void Document::SelectedPatches( idList<Selection>& out ) const
+{
+	SelectedOfType( idMapPrimitive::TYPE_PATCH, out );
+}
+
+void Document::SelectedOfType( int type, idList<Selection>& out ) const
+{
 	out.Clear();
 	if( map == NULL || selection.IsFaces() )
 	{
@@ -71,7 +81,7 @@ void Document::SelectedBrushes( idList<Selection>& out ) const
 			{
 				continue;	// never the whole level
 			}
-			if( ent->GetPrimitive( p )->GetType() == idMapPrimitive::TYPE_BRUSH )
+			if( ent->GetPrimitive( p )->GetType() == type )
 			{
 				const Selection brush( sel.entity, p );
 				if( out.FindIndex( brush ) < 0 )
@@ -334,6 +344,30 @@ int Document::ClipSelection( const idPlane& plane, int keep )
 	ApplyReplacements( map, replacements, selection );
 	EndChange();
 	return made;
+}
+
+bool Document::SetPatchGeometry( int entity, int primitive, const idMapPatch* shape )
+{
+	if( map == NULL || entity < 0 || entity >= map->GetNumEntities() )
+	{
+		return false;
+	}
+	idMapEntity* ent = map->GetEntity( entity );
+	if( primitive < 0 || primitive >= ent->GetNumPrimitives() || ent->GetPrimitive( primitive )->GetType() != idMapPrimitive::TYPE_PATCH )
+	{
+		return false;
+	}
+
+	idMapPatch* patch = static_cast<idMapPatch*>( ent->GetPrimitive( primitive ) );
+	const idStr material = patch->GetMaterial();
+	*static_cast<idSurface_Patch*>( patch ) = *static_cast<const idSurface_Patch*>( shape );
+	patch->SetHorzSubdivisions( shape->GetHorzSubdivisions() );
+	patch->SetVertSubdivisions( shape->GetVertSubdivisions() );
+	patch->SetExplicitlySubdivided( shape->GetExplicitlySubdivided() );
+	patch->SetMaterial( material );
+	revision++;
+	dirty = true;
+	return true;
 }
 
 bool Document::SetBrushGeometry( int entity, int primitive, const idMapBrush* shape )

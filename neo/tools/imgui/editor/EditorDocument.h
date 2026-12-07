@@ -213,10 +213,12 @@ public:
 	void				DuplicateSelection( const idVec3& offset );
 	int					AddEntity( const char* classname, const idVec3& origin, const idDict* keys = NULL );	// keys: extra settings
 	int					AddBrushes( idList<idMapBrush*>& brushes, const char* label );	// into the level, selected
+	int					AddPrimitives( idList<idMapPrimitive*>& prims, const char* label );	// brushes or curves, likewise
 	void				SetMaterial( const char* material );	// on selected faces, or every face of selected brushes
 
 	// brush tools (EditorDocumentOps.cpp); each records its own undo step
 	void				SelectedBrushes( idList<Selection>& out ) const;	// every selected brush, entities expanded
+	void				SelectedPatches( idList<Selection>& out ) const;	// every selected curve, likewise
 	int					SubtractSelection();		// carves the selected brushes out of the rest; pieces made
 	int					ClipSelection( const idPlane& plane, int keep );	// keep: 0 both sides, 1 behind, 2 in front
 	int					GroupSelection( const char* classname );	// selected level brushes become an entity
@@ -224,6 +226,8 @@ public:
 
 	// replaces a brush's faces with shape's (copies); no undo step: callers wrap it
 	bool				SetBrushGeometry( int entity, int primitive, const idMapBrush* shape );
+	// replaces a curve's points, texture and smoothness with shape's; the material stays; no undo step
+	bool				SetPatchGeometry( int entity, int primitive, const idMapPatch* shape );
 
 	// Moving, turning and resizing. Point p goes to linear * p + translation.
 	// No undo step of their own: callers wrap them in BeginChange/EndChange.
@@ -262,6 +266,7 @@ public:
 	}
 
 private:
+	void				SelectedOfType( int type, idList<Selection>& out ) const;
 	struct FileChange
 	{
 		idStr			path;

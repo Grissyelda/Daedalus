@@ -1,0 +1,13 @@
+# a sheet lies on top of its box, five points each way, facing up
+curve: 5 x 5 points, box [0 0 8] [256 256 8], smooth 0, faces [0.0 0.0 1.0]
+# flipped, it faces down
+curve: 5 x 5 points, box [0 0 8] [256 256 8], smooth 0, faces [0.0 0.0 -1.0]
+# flipped back, its middle point lifted 64 and smoothness fixed at 4 steps
+curve: 5 x 5 points, box [0 0 8] [256 256 72], smooth 4, faces
+# a pipe faces out (its middle is on the -X side)
+curve: 9 x 3 points, box [-16 -16 0] [16 16 128], smooth 0, faces [-1.0 0.0 0.0]
+# a tunnel faces down, into the space under it
+curve: 5 x 3 points, box [0 0 0] [256 256 128], smooth 0, faces [0.0 0.0 -1.0]
+# a bend faces into the room, away from the corner it fills
+curve: 3 x 3 points, box [0 0 0] [64 128 64], smooth 0, faces [-0.7 0.0 0.7]
+!editorCurve: no curve selected

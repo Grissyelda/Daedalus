@@ -47,6 +47,9 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 namespace DaedalusEditor
 {
 
+// a curve cut into triangles the way the level build does it (surface starts as a copy of patch)
+void TessellatePatch( const idMapPatch* patch, idSurface_Patch& surface, bool normals );
+
 class EditorCamera
 {
 public:
@@ -101,7 +104,7 @@ public:
 	// with faces set, the brush face itself
 	Selection		Pick( const Document& doc, float x, float y, bool faces = false ) const;
 
-	// the first brush surface under the screen position; false when the ray hits nothing
+	// the first surface (brush face or curve) under the screen position; false when the ray hits nothing
 	bool			Trace( const Document& doc, float x, float y, idVec3& point, idVec3& normal ) const;
 
 	// where a point lands on screen (pixels); false when it's behind the camera

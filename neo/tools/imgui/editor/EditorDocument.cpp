@@ -1049,25 +1049,36 @@ int Document::AddEntity( const char* classname, const idVec3& origin, const idDi
 
 int Document::AddBrushes( idList<idMapBrush*>& brushes, const char* label )
 {
-	if( map == NULL || map->GetNumEntities() == 0 || brushes.Num() == 0 )
+	idList<idMapPrimitive*> prims;
+	for( int i = 0; i < brushes.Num(); i++ )
 	{
-		for( int i = 0; i < brushes.Num(); i++ )
+		prims.Append( brushes[i] );
+	}
+	brushes.Clear();
+	return AddPrimitives( prims, label );
+}
+
+int Document::AddPrimitives( idList<idMapPrimitive*>& prims, const char* label )
+{
+	if( map == NULL || map->GetNumEntities() == 0 || prims.Num() == 0 )
+	{
+		for( int i = 0; i < prims.Num(); i++ )
 		{
-			delete brushes[i];
+			delete prims[i];
 		}
-		brushes.Clear();
+		prims.Clear();
 		return -1;
 	}
 
 	BeginChange( label );
 	idMapEntity* world = map->GetEntity( 0 );
 	selection.Clear();
-	for( int i = 0; i < brushes.Num(); i++ )
+	for( int i = 0; i < prims.Num(); i++ )
 	{
-		world->AddPrimitive( brushes[i] );
+		world->AddPrimitive( prims[i] );
 		selection.Add( Selection( 0, world->GetNumPrimitives() - 1 ) );
 	}
-	brushes.Clear();
+	prims.Clear();
 	EndChange();
 	return world->GetNumPrimitives() - 1;
 }

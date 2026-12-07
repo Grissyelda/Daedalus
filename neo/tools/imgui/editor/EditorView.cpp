@@ -37,6 +37,19 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 namespace DaedalusEditor
 {
 
+// a curve cut into triangles the way the level build does it
+void TessellatePatch( const idMapPatch* patch, idSurface_Patch& surface, bool normals )
+{
+	if( patch->GetExplicitlySubdivided() )
+	{
+		surface.SubdivideExplicit( patch->GetHorzSubdivisions(), patch->GetVertSubdivisions(), normals );
+	}
+	else
+	{
+		surface.Subdivide( DEFAULT_CURVE_MAX_ERROR, DEFAULT_CURVE_MAX_ERROR, DEFAULT_CURVE_MAX_LENGTH, normals );
+	}
+}
+
 View view;
 
 static const idVec4 COLOR_SELECTED( 0.20f, 0.83f, 0.60f, 1.0f );	// the emerald accent
@@ -226,14 +239,7 @@ idRenderModel* View::BuildBrushModel( const idMapEntity* ent, int entityNum, int
 				continue;
 			}
 			idSurface_Patch surface( *patch );
-			if( patch->GetExplicitlySubdivided() )
-			{
-				surface.SubdivideExplicit( patch->GetHorzSubdivisions(), patch->GetVertSubdivisions(), true );
-			}
-			else
-			{
-				surface.Subdivide( DEFAULT_CURVE_MAX_ERROR, DEFAULT_CURVE_MAX_ERROR, DEFAULT_CURVE_MAX_LENGTH, true );
-			}
+			TessellatePatch( patch, surface, true );
 			if( surface.GetNumVertices() > maxBucketVerts )
 			{
 				continue;
@@ -738,6 +744,61 @@ bool View::WorldToScreen( const idVec3& point, idVec2& screen ) const
 }
 
 // distance along the ray to a convex brush, or -1 when it misses; hitSide is the face it enters
+// where a ray first crosses a curve, either side; -1 when it misses
+static float RayPatch( const idMapPatch* patch, const idVec3& start, const idVec3& dir, idVec3* hitNormal = NULL )
+{
+	if( patch->GetWidth() < 2 || patch->GetHeight() < 2 )
+	{
+		return -1.0f;
+	}
+	idSurface_Patch surface( *patch );
+	TessellatePatch( patch, surface, false );
+	const int* indexes = surface.GetIndexes();
+	float best = -1.0f;
+	for( int i = 0; i + 2 < surface.GetNumIndexes(); i += 3 )
+	{
+		const idVec3& a = surface[indexes[i + 0]].xyz;
+		const idVec3& b = surface[indexes[i + 1]].xyz;
+		const idVec3& c = surface[indexes[i + 2]].xyz;
+		const idVec3 e1 = b - a;
+		const idVec3 e2 = c - a;
+		const idVec3 p = dir.Cross( e2 );
+		const float det = e1 * p;
+		if( idMath::Fabs( det ) < 1e-8f )
+		{
+			continue;
+		}
+		const float inv = 1.0f / det;
+		const idVec3 t = start - a;
+		const float u = ( t * p ) * inv;
+		if( u < 0.0f || u > 1.0f )
+		{
+			continue;
+		}
+		const idVec3 q = t.Cross( e1 );
+		const float v = ( dir * q ) * inv;
+		if( v < 0.0f || u + v > 1.0f )
+		{
+			continue;
+		}
+		const float dist = ( e2 * q ) * inv;
+		if( dist >= 0.0f && ( best < 0.0f || dist < best ) )
+		{
+			best = dist;
+			if( hitNormal != NULL )
+			{
+				*hitNormal = e1.Cross( e2 );
+				hitNormal->Normalize();
+				if( *hitNormal * dir > 0.0f )
+				{
+					*hitNormal = -*hitNormal;	// the side the ray came from
+				}
+			}
+		}
+	}
+	return best;
+}
+
 static float RayBrush( const idMapBrush* brush, const idVec3& start, const idVec3& dir, int* hitSide = NULL )
 {
 	float enter = 0.0f;
@@ -838,11 +899,16 @@ Selection View::Pick( const Document& doc, float x, float y, bool faces ) const
 			}
 			else if( !faces )
 			{
+				// the box first, then the curve itself: a tunnel's box holds the whole hall
 				idBounds bounds;
 				float scale;
-				if( PrimitiveBounds( prim, bounds ) && bounds.RayIntersection( start, dir, scale ) )
+				if( PrimitiveBounds( prim, bounds ) )
 				{
-					dist = scale;
+					bounds.ExpandSelf( 1.0f );
+					if( bounds.RayIntersection( start, dir, scale ) && scale < bestDist )
+					{
+						dist = RayPatch( static_cast<const idMapPatch*>( prim ), start, dir );
+					}
 				}
 			}
 
@@ -867,22 +933,62 @@ Selection View::Pick( const Document& doc, float x, float y, bool faces ) const
 
 bool View::Trace( const Document& doc, float x, float y, idVec3& point, idVec3& normal ) const
 {
-	const Selection hit = Pick( doc, x, y, true );
-	if( !hit.IsFace() )
+	if( doc.Map() == NULL )
 	{
 		return false;
 	}
-
+	const Selection hit = Pick( doc, x, y, true );
 	idVec3 start, dir;
 	ScreenRay( x, y, start, dir );
-	const idMapBrush* brush = static_cast<const idMapBrush*>( doc.Map()->GetEntity( hit.entity )->GetPrimitive( hit.primitive ) );
-	const float dist = RayBrush( brush, start, dir );
-	if( dist < 0.0f )
+	float bestDist = -1.0f;
+	if( hit.IsFace() )
+	{
+		const idMapBrush* brush = static_cast<const idMapBrush*>( doc.Map()->GetEntity( hit.entity )->GetPrimitive( hit.primitive ) );
+		bestDist = RayBrush( brush, start, dir );
+		if( bestDist >= 0.0f )
+		{
+			normal = brush->GetSide( hit.side )->GetPlane().Normal();
+		}
+	}
+
+	// curves are surfaces too: floors of terrain, pipes to put things on
+	const idMapFile* map = doc.Map();
+	for( int i = 0; i < map->GetNumEntities(); i++ )
+	{
+		const idMapEntity* ent = map->GetEntity( i );
+		for( int p = 0; p < ent->GetNumPrimitives(); p++ )
+		{
+			const idMapPrimitive* prim = ent->GetPrimitive( p );
+			if( prim->GetType() != idMapPrimitive::TYPE_PATCH || ( focusOwners.Num() > 0 && !InFocus( i == 0 ? prim->epairs : ent->epairs ) ) )
+			{
+				continue;
+			}
+			idBounds bounds;
+			float scale;
+			if( !PrimitiveBounds( prim, bounds ) )
+			{
+				continue;
+			}
+			bounds.ExpandSelf( 1.0f );
+			if( !bounds.RayIntersection( start, dir, scale ) || ( bestDist >= 0.0f && scale > bestDist ) )
+			{
+				continue;
+			}
+			idVec3 patchNormal;
+			const float dist = RayPatch( static_cast<const idMapPatch*>( prim ), start, dir, &patchNormal );
+			if( dist >= 0.0f && ( bestDist < 0.0f || dist < bestDist ) )
+			{
+				bestDist = dist;
+				normal = patchNormal;
+			}
+		}
+	}
+
+	if( bestDist < 0.0f )
 	{
 		return false;
 	}
-	point = start + dir * dist;
-	normal = brush->GetSide( hit.side )->GetPlane().Normal();
+	point = start + dir * bestDist;
 	return true;
 }
 
@@ -1145,6 +1251,33 @@ void View::Draw( const Document& doc )
 				}
 
 				const idMapPrimitive* prim = ent->GetPrimitive( p );
+				if( prim->GetType() == idMapPrimitive::TYPE_PATCH && selected )
+				{
+					// a selected curve shows its own shape, row by row and column by column
+					const idMapPatch* patch = static_cast<const idMapPatch*>( prim );
+					if( patch->GetWidth() >= 2 && patch->GetHeight() >= 2 )
+					{
+						idSurface_Patch surface( *patch );
+						TessellatePatch( patch, surface, false );
+						const int w = surface.GetWidth();
+						const int h = surface.GetHeight();
+						for( int r = 0; r < h; r++ )
+						{
+							for( int c = 0; c < w; c++ )
+							{
+								if( c + 1 < w )
+								{
+									world->DebugLine( COLOR_SELECTED, surface[r * w + c].xyz, surface[r * w + c + 1].xyz );
+								}
+								if( r + 1 < h )
+								{
+									world->DebugLine( COLOR_SELECTED, surface[r * w + c].xyz, surface[( r + 1 ) * w + c].xyz );
+								}
+							}
+						}
+					}
+					continue;
+				}
 				if( prim->GetType() != idMapPrimitive::TYPE_BRUSH )
 				{
 					idBounds bounds;

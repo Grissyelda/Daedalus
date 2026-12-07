@@ -187,7 +187,7 @@ struct CornerBrushStart
 {
 	int			entity;
 	int			primitive;
-	idMapBrush* brush;
+	idMapPrimitive* prim;		// a copy of the brush or curve as the drag started
 };
 static idList<CornerBrushStart>	cornerStartBrushes;
 
@@ -1536,7 +1536,7 @@ static void EditorShape_f( const idCmdArgs& args )
 			return;
 		}
 	}
-	common->Printf( "usage: editorShape <box|room|ramp|cylinder|cone|stairs|arch>\n" );
+	common->Printf( "usage: editorShape <box|room|ramp|cylinder|cone|stairs|arch|pipe|tunnel|bend|sheet>\n" );
 }
 
 // editorAddShape <name> <x1 y1 z1> <x2 y2 z2>: a shape filling exactly that box
@@ -1544,7 +1544,7 @@ static void EditorAddShape_f( const idCmdArgs& args )
 {
 	if( args.Argc() != 8 )
 	{
-		common->Printf( "usage: editorAddShape <box|room|ramp|cylinder|cone|stairs|arch> <x1> <y1> <z1> <x2> <y2> <z2>\n" );
+		common->Printf( "usage: editorAddShape <box|room|ramp|cylinder|cone|stairs|arch|pipe|tunnel|bend|sheet> <x1> <y1> <z1> <x2> <y2> <z2>\n" );
 		return;
 	}
 	for( int i = 0; i < SHAPE_COUNT; i++ )
@@ -1557,10 +1557,10 @@ static void EditorAddShape_f( const idCmdArgs& args )
 		box.Clear();
 		box.AddPoint( idVec3( atof( args.Argv( 2 ) ), atof( args.Argv( 3 ) ), atof( args.Argv( 4 ) ) ) );
 		box.AddPoint( idVec3( atof( args.Argv( 5 ) ), atof( args.Argv( 6 ) ), atof( args.Argv( 7 ) ) ) );
-		idList<idMapBrush*> brushes;
-		if( MakeShape( ( shapeType_t )i, shapeSettings, box, "textures/dev/grid_wall", brushes ) )
+		idList<idMapPrimitive*> prims;
+		if( MakeShapePrimitives( ( shapeType_t )i, shapeSettings, box, "textures/dev/grid_wall", prims ) )
 		{
-			document.AddBrushes( brushes, va( "Add %s", ShapeName( ( shapeType_t )i ) ) );
+			document.AddPrimitives( prims, va( "Add %s", ShapeName( ( shapeType_t )i ) ) );
 			Help::Event( "shape.added" );
 		}
 		return;
@@ -1612,6 +1612,153 @@ static void EditorUngroup_f( const idCmdArgs& args )
 	document.UngroupSelection();
 }
 
+/*
+===============================================================================
+
+	Curves (patches): changes to every selected curve, one undo step each
+
+===============================================================================
+*/
+
+template< typename Change >
+static int ChangeSelectedCurves( const char* label, Change change )
+{
+	idList<Selection> patches;
+	document.SelectedPatches( patches );
+	if( patches.Num() == 0 )
+	{
+		return 0;
+	}
+	document.BeginChange( label );
+	for( int i = 0; i < patches.Num(); i++ )
+	{
+		const idMapPrimitive* prim = document.Map()->GetEntity( patches[i].entity )->GetPrimitive( patches[i].primitive );
+		idMapPatch copy( *static_cast<const idMapPatch*>( prim ) );
+		change( copy );
+		document.SetPatchGeometry( patches[i].entity, patches[i].primitive, &copy );
+	}
+	document.EndChange();
+	return patches.Num();
+}
+
+static void FlipSelectedCurves()
+{
+	ChangeSelectedCurves( "Flip curve", []( idMapPatch & patch )
+	{
+		FlipPatch( &patch );
+	} );
+}
+
+static void FitSelectedCurves()
+{
+	ChangeSelectedCurves( "Fit texture", []( idMapPatch & patch )
+	{
+		NaturalPatchTexture( &patch );
+	} );
+}
+
+// 0: smoothed automatically, as finely as it needs; otherwise that many steps per curved piece
+static void SetSelectedCurvesSmoothness( int steps )
+{
+	ChangeSelectedCurves( "Smoothness", [steps]( idMapPatch & patch )
+	{
+		patch.SetExplicitlySubdivided( steps > 0 );
+		patch.SetHorzSubdivisions( Max( steps, 0 ) );
+		patch.SetVertSubdivisions( Max( steps, 0 ) );
+	} );
+}
+
+// which way the middle of a curve faces (its front, the side that's drawn)
+static idVec3 CurveFacing( const idMapPatch* patch )
+{
+	if( patch->GetWidth() < 2 || patch->GetHeight() < 2 )
+	{
+		return vec3_zero;
+	}
+	idSurface_Patch surface( *patch );
+	TessellatePatch( patch, surface, true );
+	const int w = surface.GetWidth();
+	const int h = surface.GetHeight();
+	return surface[( h / 2 ) * w + w / 2].GetNormal();
+}
+
+// editorCurve flip | fit | smooth <steps, 0 automatic> | move <x y z> <dx dy dz>: on the selected curves
+static void EditorCurve_f( const idCmdArgs& args )
+{
+	const char* what = args.Argv( 1 );
+	idList<Selection> patches;
+	document.SelectedPatches( patches );
+	if( patches.Num() == 0 )
+	{
+		common->Printf( "editorCurve: no curve selected\n" );
+		return;
+	}
+	if( idStr::Icmp( what, "flip" ) == 0 )
+	{
+		FlipSelectedCurves();
+	}
+	else if( idStr::Icmp( what, "fit" ) == 0 )
+	{
+		FitSelectedCurves();
+	}
+	else if( idStr::Icmp( what, "smooth" ) == 0 && args.Argc() == 3 )
+	{
+		SetSelectedCurvesSmoothness( atoi( args.Argv( 2 ) ) );
+	}
+	else if( idStr::Icmp( what, "move" ) == 0 && args.Argc() == 8 )
+	{
+		const idVec3 point( atof( args.Argv( 2 ) ), atof( args.Argv( 3 ) ), atof( args.Argv( 4 ) ) );
+		cornerSelection.Clear();
+		for( int i = 0; i < patches.Num(); i++ )
+		{
+			const CornerRef ref = { patches[i].entity, patches[i].primitive, point };
+			cornerSelection.Append( ref );
+		}
+		document.BeginChange( "Move points" );
+		BeginCornerMove();
+		MoveCorners( idVec3( atof( args.Argv( 5 ) ), atof( args.Argv( 6 ) ), atof( args.Argv( 7 ) ) ) );
+		for( int i = 0; i < cornerStartBrushes.Num(); i++ )
+		{
+			delete cornerStartBrushes[i].prim;
+		}
+		cornerStartBrushes.Clear();
+		cornerSelection.Clear();
+		document.EndChange();
+	}
+	else
+	{
+		common->Printf( "usage: editorCurve flip | fit | smooth <steps, 0 automatic> | move <x y z> <dx dy dz>\n" );
+	}
+}
+
+static float Tidy( float v )
+{
+	return idMath::Fabs( v ) < 0.05f ? 0.0f : v;
+}
+
+// editorCurveInfo: the selected curves' size, box, smoothness and facing
+static void EditorCurveInfo_f( const idCmdArgs& args )
+{
+	idList<Selection> patches;
+	document.SelectedPatches( patches );
+	for( int i = 0; i < patches.Num(); i++ )
+	{
+		const idMapPatch* patch = static_cast<const idMapPatch*>( document.Map()->GetEntity( patches[i].entity )->GetPrimitive( patches[i].primitive ) );
+		idBounds box;
+		PrimitiveBounds( patch, box );
+		const idVec3 facing = CurveFacing( patch );
+		const idVec2 st = ( *patch )[patch->GetWidth() * patch->GetHeight() - 1].GetTexCoord();
+		common->Printf( "curve: %d x %d points, box [%.0f %.0f %.0f] [%.0f %.0f %.0f], smooth %d, faces [%.1f %.1f %.1f], last texture [%.2f %.2f]\n",
+						patch->GetWidth(), patch->GetHeight(), box[0].x, box[0].y, box[0].z, box[1].x, box[1].y, box[1].z,
+						patch->GetExplicitlySubdivided() ? patch->GetHorzSubdivisions() : 0,
+						Tidy( facing.x ), Tidy( facing.y ), Tidy( facing.z ), Tidy( st.x ), Tidy( st.y ) );
+	}
+	if( patches.Num() == 0 )
+	{
+		common->Printf( "curve: none selected\n" );
+	}
+}
+
 // editorMoveCorner <entity> <primitive> <x y z> <dx dy dz>
 static void EditorMoveCorner_f( const idCmdArgs& args )
 {
@@ -1628,7 +1775,7 @@ static void EditorMoveCorner_f( const idCmdArgs& args )
 	MoveCorners( idVec3( atof( args.Argv( 6 ) ), atof( args.Argv( 7 ) ), atof( args.Argv( 8 ) ) ) );
 	for( int i = 0; i < cornerStartBrushes.Num(); i++ )
 	{
-		delete cornerStartBrushes[i].brush;
+		delete cornerStartBrushes[i].prim;
 	}
 	cornerStartBrushes.Clear();
 	cornerSelection.Clear();
@@ -1773,6 +1920,8 @@ static void RegisterCommands()
 	cmdSystem->AddCommand( "editorClip", EditorClip_f, CMD_FL_SYSTEM, "cuts the selection: editorClip <nx> <ny> <nz> <dist> [keep]" );
 	cmdSystem->AddCommand( "editorGroup", EditorGroup_f, CMD_FL_SYSTEM, "selected level brushes become an entity: editorGroup <classname>" );
 	cmdSystem->AddCommand( "editorUngroup", EditorUngroup_f, CMD_FL_SYSTEM, "a brush entity's brushes go back to the level" );
+	cmdSystem->AddCommand( "editorCurve", EditorCurve_f, CMD_FL_SYSTEM, "changes the selected curves: editorCurve flip | fit | smooth <steps> | move <x y z> <dx dy dz>" );
+	cmdSystem->AddCommand( "editorCurveInfo", EditorCurveInfo_f, CMD_FL_SYSTEM, "prints the selected curves' size, box, smoothness and facing" );
 	cmdSystem->AddCommand( "editorMoveCorner", EditorMoveCorner_f, CMD_FL_SYSTEM, "moves a brush corner: editorMoveCorner <entity> <primitive> <x y z> <dx dy dz>" );
 	cmdSystem->AddCommand( "editorTool", EditorTool_f, CMD_FL_SYSTEM, "picks a tool and view: editorTool <brush|move|rotate|resize|clip|corners> [top|3d]" );
 	cmdSystem->AddCommand( "editorOpenProject", EditorOpenProject_f, CMD_FL_SYSTEM, "restarts into a project: editorOpenProject [name]" );
@@ -3371,13 +3520,74 @@ static void DrawShapeCard()
 	UI::EndCard();
 }
 
+// the selected curves: their points, which side shows, the texture and how smooth they are
+static void DrawCurveCard()
+{
+	idList<Selection> patches;
+	document.SelectedPatches( patches );
+	if( patches.Num() == 0 )
+	{
+		return;
+	}
+	const idMapPatch* first = static_cast<const idMapPatch*>( document.Map()->GetEntity( patches[0].entity )->GetPrimitive( patches[0].primitive ) );
+
+	if( UI::BeginCard( "curve", ICON_PATCH, "Curve", "A smooth surface shaped by a grid of points: pipes, arches, rounded corners, terrain. Curves are thin: they don't seal the level, so keep brushes behind them." ) )
+	{
+		if( ImGui::Button( ICON_CORNERS "  Points" ) )
+		{
+			SetTool( GIZMO_VERTEX );
+		}
+		UI::Tip( "Drag the curve's points to bend it (V). Each point pulls the surface toward it." );
+		ImGui::SameLine();
+		if( ImGui::Button( ICON_TURN_LEFT "  Flip" ) )
+		{
+			FlipSelectedCurves();
+			Status( "Flipped: the curve now shows on its other side." );
+		}
+		UI::Tip( "Curves show from one side only. Flip turns them to face the other way." );
+		ImGui::SameLine();
+		if( ImGui::Button( ICON_FIT "  Fit texture" ) )
+		{
+			FitSelectedCurves();
+			Status( "The texture is spread evenly over the curve again, at its own size." );
+		}
+		UI::Tip( "Spread the texture evenly over the curve at the material's own size, after bending it." );
+
+		if( UI::Depth() >= 1 )
+		{
+			ImGui::Spacing();
+			UI::FieldLabel( "Smoothness", 120.0f * UI::Scale() );
+			static const char* levels[] = { "Automatic", "Low", "Medium", "High" };
+			static const int steps[] = { 0, 2, 4, 8 };
+			const int current = first->GetExplicitlySubdivided() ? first->GetHorzSubdivisions() : 0;
+			int pick = 0;
+			for( int i = 0; i < 4; i++ )
+			{
+				if( steps[i] == current )
+				{
+					pick = i;
+				}
+			}
+			ImGui::SetNextItemWidth( -1.0f );
+			if( ImGui::Combo( "##smoothness", &pick, levels, 4 ) )
+			{
+				SetSelectedCurvesSmoothness( steps[pick] );
+			}
+			UI::Tip( "How finely the curve is cut into triangles. Automatic follows the bend; a fixed number keeps big curves light (patchDef3)." );
+			ImGui::TextDisabled( "%d x %d points", first->GetWidth(), first->GetHeight() );
+		}
+	}
+	UI::EndCard();
+}
+
 static void DrawPrimitiveInspector( idMapPrimitive* prim )
 {
 	const bool isBrush = prim->GetType() == idMapPrimitive::TYPE_BRUSH;
 	DrawPlacementCard();
 	DrawShapeCard();
+	DrawCurveCard();
 
-	if( UI::BeginCard( "look", ICON_PAINT, "Material", "What the brush is made of. Shift+click a single face in the view to change just that face; the Paint tab (2) paints by clicking." ) )
+	if( UI::BeginCard( "look", ICON_PAINT, "Material", isBrush ? "What the brush is made of. Shift+click a single face in the view to change just that face; the Paint tab (2) paints by clicking." : "What the curve is made of. The Paint tab (2) paints by clicking." ) )
 	{
 		const Selection primary = document.selection.Primary();
 		const char* current = isBrush ? static_cast<idMapBrush*>( prim )->GetSide( 0 )->GetMaterial() : static_cast<idMapPatch*>( prim )->GetMaterial();
@@ -3988,13 +4198,13 @@ static idVec3 PlacementPoint( idVec3* surfaceNormal = NULL )
 
 static bool MakeAndAddShape( shapeType_t type, const idBounds& box )
 {
-	idList<idMapBrush*> brushes;
-	if( !MakeShape( type, shapeSettings, box, currentMaterial, brushes ) )
+	idList<idMapPrimitive*> prims;
+	if( !MakeShapePrimitives( type, shapeSettings, box, currentMaterial, prims ) )
 	{
 		Status( va( "Couldn't make a %s that size with these settings.", ShapeName( type ) ) );
 		return false;
 	}
-	document.AddBrushes( brushes, va( "Add %s", ShapeName( type ) ) );
+	document.AddPrimitives( prims, va( "Add %s", ShapeName( type ) ) );
 	Help::Event( "shape.added" );
 	return true;
 }
@@ -4305,10 +4515,15 @@ static void DrawContentBrowser()
 
 			const float tile = UI::TileSize();
 			UI::SectionLabel( "Shapes" );
-			static const char* shapeIcons[SHAPE_COUNT] = { ICON_SHAPE_BOX, ICON_SHAPE_ROOM, ICON_SHAPE_RAMP, ICON_SHAPE_CYLINDER, ICON_SHAPE_CONE, ICON_SHAPE_STAIRS, ICON_SHAPE_ARCH };
+			static const char* shapeIcons[SHAPE_COUNT] = { ICON_SHAPE_BOX, ICON_SHAPE_ROOM, ICON_SHAPE_RAMP, ICON_SHAPE_CYLINDER, ICON_SHAPE_CONE, ICON_SHAPE_STAIRS, ICON_SHAPE_ARCH, ICON_PATCH, ICON_PATCH, ICON_PATCH, ICON_PATCH };
 			for( int i = 0; i < SHAPE_COUNT; i++ )
 			{
-				TileFlow( i, tile );
+				if( i == SHAPE_FIRST_CURVE )
+				{
+					ImGui::Spacing();
+					UI::SectionLabel( "Curves" );
+				}
+				TileFlow( ShapeIsCurve( i ) ? i - SHAPE_FIRST_CURVE : i, tile );
 				if( UI::ToolTile( ShapeName( ( shapeType_t )i ), shapeIcons[i], ShapeName( ( shapeType_t )i ), false, draggingShape < 0 ? ShapeHelp( ( shapeType_t )i ) : NULL, canPlace, tile ) )
 				{
 					PlaceShape( ( shapeType_t )i );
@@ -5173,19 +5388,78 @@ static void EndCornerDrag( bool keep )
 
 	for( int i = 0; i < cornerStartBrushes.Num(); i++ )
 	{
-		delete cornerStartBrushes[i].brush;
+		delete cornerStartBrushes[i].prim;
 	}
 	cornerStartBrushes.Clear();
 }
 
-// moves the selected corners of the brushes saved at the start of the drag; no undo step
+// the points the corner tool offers: a brush's corners, or a curve's control points
+// (points in the same place count once, so a pipe's seam moves as one)
+static void ShapePoints( const idMapPrimitive* prim, idList<idVec3>& points )
+{
+	points.Clear();
+	if( prim->GetType() == idMapPrimitive::TYPE_BRUSH )
+	{
+		BrushVertices( static_cast<const idMapBrush*>( prim ), points );
+		return;
+	}
+	if( prim->GetType() == idMapPrimitive::TYPE_PATCH )
+	{
+		const idMapPatch* patch = static_cast<const idMapPatch*>( prim );
+		for( int i = 0; i < patch->GetWidth() * patch->GetHeight(); i++ )
+		{
+			const idVec3& xyz = ( *patch )[i].xyz;
+			bool have = false;
+			for( int k = 0; k < points.Num() && !have; k++ )
+			{
+				have = points[k].Compare( xyz, 0.1f );
+			}
+			if( !have )
+			{
+				points.Append( xyz );
+			}
+		}
+	}
+}
+
+// the selected brushes and curves
+static void SelectedShapes( idList<Selection>& out )
+{
+	document.SelectedBrushes( out );
+	idList<Selection> patches;
+	document.SelectedPatches( patches );
+	out.Append( patches );
+}
+
+static const idMapPrimitive* ShapeAt( const Selection& sel )
+{
+	return document.Map()->GetEntity( sel.entity )->GetPrimitive( sel.primitive );
+}
+
+// moves the selected corners of the shapes saved at the start of the drag; no undo step
 static void MoveCorners( const idVec3& delta )
 {
 	for( int b = 0; b < cornerStartBrushes.Num(); b++ )
 	{
 		const CornerBrushStart& start = cornerStartBrushes[b];
+		if( start.prim->GetType() == idMapPrimitive::TYPE_PATCH )
+		{
+			// a curve's points just move; the texture stretches with them
+			idMapPatch moved( *static_cast<const idMapPatch*>( start.prim ) );
+			for( int i = 0; i < moved.GetWidth() * moved.GetHeight(); i++ )
+			{
+				const CornerRef ref = { start.entity, start.primitive, moved[i].xyz };
+				if( cornerSelection.FindIndex( ref ) >= 0 )
+				{
+					moved[i].xyz += delta;
+				}
+			}
+			document.SetPatchGeometry( start.entity, start.primitive, &moved );
+			continue;
+		}
+		const idMapBrush* startBrush = static_cast<const idMapBrush*>( start.prim );
 		idList<idVec3> points;
-		BrushVertices( start.brush, points );
+		BrushVertices( startBrush, points );
 		for( int p = 0; p < points.Num(); p++ )
 		{
 			const CornerRef ref = { start.entity, start.primitive, points[p] };
@@ -5194,7 +5468,7 @@ static void MoveCorners( const idVec3& delta )
 				points[p] += delta;
 			}
 		}
-		idMapBrush* hull = HullBrush( points, start.brush );
+		idMapBrush* hull = HullBrush( points, startBrush );
 		if( hull != NULL )
 		{
 			document.SetBrushGeometry( start.entity, start.primitive, hull );
@@ -5217,11 +5491,18 @@ static void BeginCornerMove()
 		{
 			continue;
 		}
-		const idMapBrush* brush = static_cast<const idMapBrush*>( document.Map()->GetEntity( cornerSelection[i].entity )->GetPrimitive( cornerSelection[i].primitive ) );
+		const idMapPrimitive* prim = document.Map()->GetEntity( cornerSelection[i].entity )->GetPrimitive( cornerSelection[i].primitive );
 		CornerBrushStart& start = cornerStartBrushes.Alloc();
 		start.entity = cornerSelection[i].entity;
 		start.primitive = cornerSelection[i].primitive;
-		start.brush = CopyBrush( brush );
+		if( prim->GetType() == idMapPrimitive::TYPE_PATCH )
+		{
+			start.prim = new( TAG_SYSTEM ) idMapPatch( *static_cast<const idMapPatch*>( prim ) );
+		}
+		else
+		{
+			start.prim = CopyBrush( static_cast<const idMapBrush*>( prim ) );
+		}
 	}
 }
 
@@ -5234,12 +5515,13 @@ static void ValidateCorners()
 		bool ok = map != NULL && ref.entity >= 0 && ref.entity < map->GetNumEntities() && ref.primitive >= 0 && ref.primitive < map->GetEntity( ref.entity )->GetNumPrimitives();
 		if( ok )
 		{
-			ok = map->GetEntity( ref.entity )->GetPrimitive( ref.primitive )->GetType() == idMapPrimitive::TYPE_BRUSH;
+			const int type = map->GetEntity( ref.entity )->GetPrimitive( ref.primitive )->GetType();
+			ok = type == idMapPrimitive::TYPE_BRUSH || type == idMapPrimitive::TYPE_PATCH;
 		}
 		if( ok )
 		{
 			idList<idVec3> points;
-			BrushVertices( static_cast<const idMapBrush*>( map->GetEntity( ref.entity )->GetPrimitive( ref.primitive ) ), points );
+			ShapePoints( map->GetEntity( ref.entity )->GetPrimitive( ref.primitive ), points );
 			ok = false;
 			for( int p = 0; p < points.Num() && !ok; p++ )
 			{
@@ -5262,11 +5544,32 @@ static void DrawCornerTool()
 
 	ImDrawList* draw = ImGui::GetBackgroundDrawList();
 	idList<Selection> brushes;
-	document.SelectedBrushes( brushes );
+	SelectedShapes( brushes );
 	for( int i = 0; i < brushes.Num(); i++ )
 	{
+		const idMapPrimitive* prim = ShapeAt( brushes[i] );
+		if( prim->GetType() == idMapPrimitive::TYPE_PATCH )
+		{
+			// a curve's points are joined in their grid, so it's clear which pull on which
+			const idMapPatch* patch = static_cast<const idMapPatch*>( prim );
+			const int w = patch->GetWidth();
+			for( int r = 0; r < patch->GetHeight(); r++ )
+			{
+				for( int c = 0; c < w; c++ )
+				{
+					if( c + 1 < w )
+					{
+						DrawScreenLine( ( *patch )[r * w + c].xyz, ( *patch )[r * w + c + 1].xyz, IM_COL32( 255, 200, 40, 110 ), 1.0f );
+					}
+					if( r + 1 < patch->GetHeight() )
+					{
+						DrawScreenLine( ( *patch )[r * w + c].xyz, ( *patch )[( r + 1 ) * w + c].xyz, IM_COL32( 255, 200, 40, 110 ), 1.0f );
+					}
+				}
+			}
+		}
 		idList<idVec3> points;
-		BrushVertices( static_cast<const idMapBrush*>( document.Map()->GetEntity( brushes[i].entity )->GetPrimitive( brushes[i].primitive ) ), points );
+		ShapePoints( prim, points );
 		for( int p = 0; p < points.Num(); p++ )
 		{
 			idVec2 sp;
@@ -5343,13 +5646,13 @@ static void DrawCornerTool()
 static bool CornerToolClick( float x, float y, bool add )
 {
 	idList<Selection> brushes;
-	document.SelectedBrushes( brushes );
+	SelectedShapes( brushes );
 	float bestDist = 10.0f;
 	CornerRef best = { -1, -1, vec3_origin };
 	for( int i = 0; i < brushes.Num(); i++ )
 	{
 		idList<idVec3> points;
-		BrushVertices( static_cast<const idMapBrush*>( document.Map()->GetEntity( brushes[i].entity )->GetPrimitive( brushes[i].primitive ) ), points );
+		ShapePoints( ShapeAt( brushes[i] ), points );
 		for( int p = 0; p < points.Num(); p++ )
 		{
 			idVec2 sp;
@@ -6046,7 +6349,7 @@ static const toolInfo_t toolInfo[] =
 	{ GIZMO_RESIZE,	ICON_RESIZE,	"Resize",	"R", "Drag the dots on the box edges to resize" },
 	{ GIZMO_BRUSH,	ICON_DRAW,		"Draw",		"B", "Draw new brushes: drag a footprint on the floor, let go, move the mouse for the height, click" },
 	{ GIZMO_CLIP,	ICON_CLIP,		"Cut",		"C", "Cut the selected brushes in two: click two or three points on them, then press Enter" },
-	{ GIZMO_VERTEX,	ICON_CORNERS,	"Corners",	"V", "Drag the corners of the selected brushes to reshape them" },
+	{ GIZMO_VERTEX,	ICON_CORNERS,	"Corners",	"V", "Drag the corners of the selected brushes, or the points of a curve, to reshape them" },
 	{ GIZMO_PAINT,	ICON_PAINT,		"Paint",	"P", "Click surfaces to paint them with the current material. Ctrl+click paints a whole brush" },
 };
 static const int NUM_TOOLS = sizeof( toolInfo ) / sizeof( toolInfo[0] );
@@ -8031,8 +8334,8 @@ static void DrawBuildTiles()
 		ToolTileFor( toolInfo[i] );
 	}
 	TileDivider();
-	static const char* shapeIcons[SHAPE_COUNT] = { ICON_SHAPE_BOX, ICON_SHAPE_ROOM, ICON_SHAPE_RAMP, ICON_SHAPE_CYLINDER, ICON_SHAPE_CONE, ICON_SHAPE_STAIRS, ICON_SHAPE_ARCH };
-	for( int i = 0; i < SHAPE_COUNT; i++ )
+	static const char* shapeIcons[SHAPE_COUNT] = { ICON_SHAPE_BOX, ICON_SHAPE_ROOM, ICON_SHAPE_RAMP, ICON_SHAPE_CYLINDER, ICON_SHAPE_CONE, ICON_SHAPE_STAIRS, ICON_SHAPE_ARCH, ICON_PATCH, ICON_PATCH, ICON_PATCH, ICON_PATCH };
+	for( int i = 0; i < SHAPE_FIRST_CURVE; i++ )
 	{
 		if( i > 0 )
 		{
@@ -8046,6 +8349,30 @@ static void DrawBuildTiles()
 			SetTool( GIZMO_BRUSH );
 		}
 		DragOut( i, NULL );
+	}
+
+	// curves share one tile: it draws the last kind picked, and opens the list of kinds
+	ImGui::SameLine();
+	static int curveShape = SHAPE_PIPE;
+	const bool curveActive = ShapeIsCurve( drawShape ) && gizmoMode == GIZMO_BRUSH;
+	if( UI::ToolTile( "curve", ICON_PATCH, va( "%s " ICON_CHEVRON_DOWN, ShapeName( ( shapeType_t )curveShape ) ), curveActive, "Curves: smooth pipes, tunnels, rounded corners and bendable sheets.\nClick to pick one, then drag in the view to draw it.", document.IsOpen(), dockTile ) )
+	{
+		ImGui::OpenPopup( "##curve_kinds" );
+	}
+	if( ImGui::BeginPopup( "##curve_kinds" ) )
+	{
+		for( int i = SHAPE_FIRST_CURVE; i < SHAPE_COUNT; i++ )
+		{
+			if( ImGui::Selectable( va( ICON_PATCH "  %s", ShapeName( ( shapeType_t )i ) ), drawShape == i && curveActive ) )
+			{
+				curveShape = i;
+				drawShape = i;
+				SetTool( GIZMO_BRUSH );
+				Status( va( "Drag in the view to draw a %s.", ShapeName( ( shapeType_t )i ) ) );
+			}
+			UI::Tip( ShapeHelp( ( shapeType_t )i ) );
+		}
+		ImGui::EndPopup();
 	}
 }
 
@@ -8326,7 +8653,7 @@ static float ModeRowWidth( editMode_t mode )
 	switch( mode )
 	{
 		case MODE_BUILD:
-			return TileRowWidth( 6 + SHAPE_COUNT, 1 );
+			return TileRowWidth( 6 + SHAPE_FIRST_CURVE + 1, 1 );
 		case MODE_PAINT:
 			return TileRowWidth( 6, 1 );
 		case MODE_LOGIC:
@@ -8596,7 +8923,16 @@ static void DrawContextBar()
 	}
 	else if( gizmoMode == GIZMO_VERTEX )
 	{
-		hint = cornerSelection.Num() == 0 ? "Click a corner dot to pick it, Ctrl+click for more, then drag the arrows." : va( "%d corners picked. Drag the arrows; the brush reshapes around them.", cornerSelection.Num() );
+		idList<Selection> curves;
+		document.SelectedPatches( curves );
+		if( cornerSelection.Num() == 0 )
+		{
+			hint = curves.Num() > 0 ? "Click a point to pick it, Ctrl+click for more, then drag the arrows to bend the curve." : "Click a corner dot to pick it, Ctrl+click for more, then drag the arrows.";
+		}
+		else
+		{
+			hint = curves.Num() > 0 ? va( "%d points picked. Drag the arrows; the curve bends toward them.", cornerSelection.Num() ) : va( "%d corners picked. Drag the arrows; the brush reshapes around them.", cornerSelection.Num() );
+		}
 	}
 	else if( gizmoMode == GIZMO_PAINT )
 	{

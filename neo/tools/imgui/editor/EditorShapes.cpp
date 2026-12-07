@@ -52,6 +52,14 @@ const char* ShapeName( shapeType_t type )
 			return "Stairs";
 		case SHAPE_ARCH:
 			return "Arch";
+		case SHAPE_PIPE:
+			return "Pipe";
+		case SHAPE_TUNNEL:
+			return "Tunnel";
+		case SHAPE_BEND:
+			return "Bend";
+		case SHAPE_SHEET:
+			return "Sheet";
 		default:
 			return "?";
 	}
@@ -75,6 +83,14 @@ const char* ShapeHelp( shapeType_t type )
 			return "Steps rising toward +X, one brush per step.";
 		case SHAPE_ARCH:
 			return "A half-round arch spanning X, one brush per segment.";
+		case SHAPE_PIPE:
+			return "A round pipe or column: a smooth curve. Bend it by dragging its points (V).";
+		case SHAPE_TUNNEL:
+			return "A curved ceiling, open underneath, running along Y: tunnels, vaults, round halls. Seen from inside.";
+		case SHAPE_BEND:
+			return "A quarter-round curve filling the corner where a wall meets the floor. Turn it for other corners; Flip makes it a rounded edge.";
+		case SHAPE_SHEET:
+			return "A flat surface you can bend: drag its points (V) for hills, dents and drapes.";
 		default:
 			return "";
 	}
@@ -92,6 +108,14 @@ idVec3 ShapeDefaultSize( shapeType_t type )
 			return idVec3( 256, 128, 128 );
 		case SHAPE_ARCH:
 			return idVec3( 256, 32, 192 );
+		case SHAPE_PIPE:
+			return idVec3( 32, 32, 128 );
+		case SHAPE_TUNNEL:
+			return idVec3( 256, 256, 128 );
+		case SHAPE_BEND:
+			return idVec3( 64, 128, 64 );
+		case SHAPE_SHEET:
+			return idVec3( 256, 256, 8 );
 		default:
 			return idVec3( 128, 128, 128 );
 	}
@@ -262,6 +286,224 @@ bool MakeShape( shapeType_t type, const ShapeSettings& settings, const idBounds&
 		default:
 			return false;
 	}
+}
+
+/*
+===============================================================================
+
+	Curves. A patch is a grid of points, verts[row * width + column]; every
+	3 x 3 block is one curved piece, with the middle points pulling the curve
+	toward them. The front face is the side that column-direction x
+	row-direction points to.
+
+===============================================================================
+*/
+
+// length of one curved piece (three points), close enough for texturing
+static float PieceLength( const idVec3& a, const idVec3& b, const idVec3& c )
+{
+	return ( 2.0f * ( c - a ).Length() + ( b - a ).Length() + ( c - b ).Length() ) / 3.0f;
+}
+
+// distance along a line of points, the middle points of each piece halfway along it
+static void DistancesAlong( const idVec3* points, int count, int stride, float* out )
+{
+	out[0] = 0.0f;
+	if( ( count & 1 ) == 1 )
+	{
+		for( int i = 0; i + 2 < count; i += 2 )
+		{
+			const float length = PieceLength( points[i * stride], points[( i + 1 ) * stride], points[( i + 2 ) * stride] );
+			out[i + 1] = out[i] + length * 0.5f;
+			out[i + 2] = out[i] + length;
+		}
+		return;
+	}
+	for( int i = 1; i < count; i++ )
+	{
+		out[i] = out[i - 1] + ( points[i * stride] - points[( i - 1 ) * stride] ).Length();
+	}
+}
+
+void NaturalPatchTexture( idMapPatch* patch )
+{
+	const int width = patch->GetWidth();
+	const int height = patch->GetHeight();
+	if( width < 2 || height < 2 )
+	{
+		return;
+	}
+
+	float texWidth = 128.0f;
+	float texHeight = 128.0f;
+	const idMaterial* material = declManager->FindMaterial( patch->GetMaterial(), false );
+	if( material != NULL && material->GetImageWidth() > 0 && material->GetImageHeight() > 0 )
+	{
+		texWidth = ( float )material->GetImageWidth();
+		texHeight = ( float )material->GetImageHeight();
+	}
+
+	idList<idVec3> points;
+	points.SetNum( width * height );
+	for( int i = 0; i < width * height; i++ )
+	{
+		points[i] = ( *patch )[i].xyz;
+	}
+	idList<float> along;
+	along.SetNum( Max( width, height ) );
+	for( int row = 0; row < height; row++ )
+	{
+		DistancesAlong( &points[row * width], width, 1, along.Ptr() );
+		for( int col = 0; col < width; col++ )
+		{
+			( *patch )[row * width + col].SetTexCoordS( along[col] / texWidth );
+		}
+	}
+	for( int col = 0; col < width; col++ )
+	{
+		DistancesAlong( &points[col], height, width, along.Ptr() );
+		for( int row = 0; row < height; row++ )
+		{
+			( *patch )[row * width + col].SetTexCoordT( along[row] / texHeight );
+		}
+	}
+}
+
+void FlipPatch( idMapPatch* patch )
+{
+	// the points swap round each row; the texture stays where it was on the grid,
+	// so it reads the right way round from the new front
+	const int width = patch->GetWidth();
+	for( int row = 0; row < patch->GetHeight(); row++ )
+	{
+		for( int col = 0; col < width / 2; col++ )
+		{
+			idDrawVert& a = ( *patch )[row * width + col];
+			idDrawVert& b = ( *patch )[row * width + width - 1 - col];
+			idSwap( a.xyz, b.xyz );
+		}
+	}
+}
+
+// a curve swept from a profile: the profile's points are the columns, the sweep the rows
+static idMapPatch* SweptPatch( const idList<idVec3>& profile, const idVec3& sweep, int rows, const char* material )
+{
+	const int width = profile.Num();
+	idMapPatch* patch = new( TAG_SYSTEM ) idMapPatch( width, rows );
+	patch->SetSize( width, rows );
+	patch->SetMaterial( material );
+	for( int row = 0; row < rows; row++ )
+	{
+		for( int col = 0; col < width; col++ )
+		{
+			idDrawVert& v = ( *patch )[row * width + col];
+			v.Clear();
+			v.xyz = profile[col] + sweep * ( ( float )row / ( rows - 1 ) );
+		}
+	}
+	NaturalPatchTexture( patch );
+	return patch;
+}
+
+static bool MakeCurve( shapeType_t type, const idBounds& box, const char* material, idList<idMapPrimitive*>& out )
+{
+	const idVec3& mins = box[0];
+	const idVec3& maxs = box[1];
+	const idVec3 size = maxs - mins;
+	const idVec3 center = box.GetCenter();
+	idList<idVec3> profile;
+
+	switch( type )
+	{
+		case SHAPE_PIPE:
+		{
+			if( size.x < 1.0f || size.y < 1.0f || size.z < 1.0f )
+			{
+				return false;
+			}
+			// round the box's footprint anticlockwise, the corners pulling each quarter round
+			const float rx = size.x * 0.5f;
+			const float ry = size.y * 0.5f;
+			const float cx[9] = { 1, 1, 0, -1, -1, -1, 0, 1, 1 };
+			const float cy[9] = { 0, 1, 1, 1, 0, -1, -1, -1, 0 };
+			for( int i = 0; i < 9; i++ )
+			{
+				profile.Append( idVec3( center.x + rx * cx[i], center.y + ry * cy[i], mins.z ) );
+			}
+			out.Append( SweptPatch( profile, idVec3( 0, 0, size.z ), 3, material ) );
+			return true;
+		}
+
+		case SHAPE_TUNNEL:
+		{
+			if( size.x < 1.0f || size.y < 1.0f || size.z < 1.0f )
+			{
+				return false;
+			}
+			// from the +X foot over the top to the -X foot, so it faces down and in
+			profile.Append( idVec3( maxs.x, mins.y, mins.z ) );
+			profile.Append( idVec3( maxs.x, mins.y, maxs.z ) );
+			profile.Append( idVec3( center.x, mins.y, maxs.z ) );
+			profile.Append( idVec3( mins.x, mins.y, maxs.z ) );
+			profile.Append( idVec3( mins.x, mins.y, mins.z ) );
+			out.Append( SweptPatch( profile, idVec3( 0, size.y, 0 ), 3, material ) );
+			return true;
+		}
+
+		case SHAPE_BEND:
+		{
+			if( size.x < 1.0f || size.y < 1.0f || size.z < 1.0f )
+			{
+				return false;
+			}
+			// from the floor at -X round to the wall at +X, facing into the room (-X, up)
+			profile.Append( idVec3( mins.x, mins.y, mins.z ) );
+			profile.Append( idVec3( maxs.x, mins.y, mins.z ) );
+			profile.Append( idVec3( maxs.x, mins.y, maxs.z ) );
+			out.Append( SweptPatch( profile, idVec3( 0, size.y, 0 ), 3, material ) );
+			return true;
+		}
+
+		case SHAPE_SHEET:
+		{
+			if( size.x < 1.0f || size.y < 1.0f )
+			{
+				return false;
+			}
+			// flat on top of the box, facing up, five points each way
+			for( int col = 0; col < 5; col++ )
+			{
+				profile.Append( idVec3( mins.x + size.x * col / 4.0f, mins.y, maxs.z ) );
+			}
+			out.Append( SweptPatch( profile, idVec3( 0, size.y, 0 ), 5, material ) );
+			return true;
+		}
+
+		default:
+			return false;
+	}
+}
+
+bool MakeShapePrimitives( shapeType_t type, const ShapeSettings& settings, const idBounds& box, const char* material, idList<idMapPrimitive*>& out )
+{
+	if( ShapeIsCurve( type ) )
+	{
+		return MakeCurve( type, box, material, out );
+	}
+	idList<idMapBrush*> brushes;
+	if( !MakeShape( type, settings, box, material, brushes ) )
+	{
+		for( int i = 0; i < brushes.Num(); i++ )
+		{
+			delete brushes[i];
+		}
+		return false;
+	}
+	for( int i = 0; i < brushes.Num(); i++ )
+	{
+		out.Append( brushes[i] );
+	}
+	return true;
 }
 
 }

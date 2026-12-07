@@ -51,6 +51,11 @@ enum shapeType_t
 	SHAPE_CONE,
 	SHAPE_STAIRS,
 	SHAPE_ARCH,
+	// curves (patches): smooth surfaces with points to drag, not solid brushes
+	SHAPE_PIPE,
+	SHAPE_TUNNEL,
+	SHAPE_BEND,
+	SHAPE_SHEET,
 	SHAPE_COUNT
 };
 
@@ -66,8 +71,21 @@ const char* 	ShapeName( shapeType_t type );
 const char* 	ShapeHelp( shapeType_t type );
 idVec3			ShapeDefaultSize( shapeType_t type );
 
+const int		SHAPE_FIRST_CURVE = SHAPE_PIPE;
+inline bool		ShapeIsCurve( int type )
+{
+	return type >= SHAPE_FIRST_CURVE && type < SHAPE_COUNT;
+}
+
 // appends new brushes (owned by the caller) to out; false if the settings can't make the shape
 bool			MakeShape( shapeType_t type, const ShapeSettings& settings, const idBounds& box, const char* material, idList<idMapBrush*>& out );
+
+// any shape, brushes or curves; the new primitives are owned by the caller
+bool			MakeShapePrimitives( shapeType_t type, const ShapeSettings& settings, const idBounds& box, const char* material, idList<idMapPrimitive*>& out );
+
+// curves: texture spread evenly over the surface at the material's own size, and turned to face the other way
+void			NaturalPatchTexture( idMapPatch* patch );
+void			FlipPatch( idMapPatch* patch );
 
 }
 
