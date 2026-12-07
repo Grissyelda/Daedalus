@@ -1,0 +1,4 @@
+# a spot points down as far as the light reached, half as wide each side
+light lamp: spot target [0 0 -200] right [100 0 0] up [0 100 0] radius [200 200 200]
+# back to a point light: the spot's keys go, the reach stays
+light lamp: point target [] right [] up [] radius [200 200 200]

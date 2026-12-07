@@ -2601,6 +2601,68 @@ static void DrawDoorCard( idMapEntity* ent, const idDeclEntityDef* def )
 }
 
 // colour, reach and shadows of a point light
+// a spot light: DOOM 3's projected lights, a pyramid from the light along its target.
+// Turning the light (E) aims it. A point light lights every way, as far as its reach.
+static bool IsSpotLight( const idMapEntity* ent )
+{
+	return ent->epairs.FindKey( "light_target" ) != NULL;
+}
+
+static void SetLightKind( idMapEntity* ent, bool spot )
+{
+	if( spot == IsSpotLight( ent ) )
+	{
+		return;
+	}
+	if( spot )
+	{
+		const idVec3 radius = ent->epairs.GetVector( "light_radius", "300 300 300" );
+		const float length = Max( 64.0f, Max( radius.x, Max( radius.y, radius.z ) ) );
+		ent->epairs.Set( "light_target", idVec3( 0, 0, -length ).ToString( 0 ) );
+		ent->epairs.Set( "light_right", idVec3( length * 0.5f, 0, 0 ).ToString( 0 ) );
+		ent->epairs.Set( "light_up", idVec3( 0, length * 0.5f, 0 ).ToString( 0 ) );
+	}
+	else
+	{
+		const float length = ent->epairs.GetVector( "light_target" ).Length();
+		ent->epairs.Delete( "light_target" );
+		ent->epairs.Delete( "light_right" );
+		ent->epairs.Delete( "light_up" );
+		ent->epairs.Delete( "light_start" );
+		ent->epairs.Delete( "light_end" );
+		if( ent->epairs.FindKey( "light_radius" ) == NULL )
+		{
+			const float reach = Max( 16.0f, length );
+			ent->epairs.Set( "light_radius", idVec3( reach, reach, reach ).ToString( 0 ) );
+		}
+	}
+}
+
+// the light patterns a game has: DOOM 3 keeps them under lights/ (flickers, grates, fog)
+static const idStrList& LightPatterns()
+{
+	static idStrList patterns;
+	static int builtCount = -1;
+	const int count = declManager->GetNumDecls( DECL_MATERIAL );
+	if( count != builtCount )
+	{
+		builtCount = count;
+		patterns.Clear();
+		for( int i = 0; i < count; i++ )
+		{
+			const idDecl* decl = declManager->DeclByIndex( DECL_MATERIAL, i, false );
+			if( decl != NULL && ( idStr::Icmpn( decl->GetName(), "lights/", 7 ) == 0 || idStr::Icmpn( decl->GetName(), "fogs/", 5 ) == 0 ) )
+			{
+				patterns.Append( decl->GetName() );
+			}
+		}
+		patterns.Sort();
+	}
+	return patterns;
+}
+
+static char lightPatternFilter[64] = "";
+
 static void DrawLightCard( idMapEntity* ent )
 {
 	if( UI::BeginCard( "light", ICON_LIGHT, "Light", "How the light looks. The reach is how far it lights in each direction." ) )
@@ -2614,7 +2676,24 @@ static void DrawLightCard( idMapEntity* ent )
 		}
 		UndoBracket( "Light colour" );
 
-		if( ent->epairs.FindKey( "light_target" ) == NULL )
+		// point or spot
+		{
+			int kind = IsSpotLight( ent ) ? 1 : 0;
+			UI::FieldLabel( "Kind" );
+			const bool pointPicked = ImGui::RadioButton( "Point", &kind, 0 );
+			UI::Tip( "Lights every way, as far as its reach" );
+			ImGui::SameLine();
+			const bool spotPicked = ImGui::RadioButton( "Spot", &kind, 1 );
+			UI::Tip( "Lights a cone in one direction, like a lamp or a torch beam. Turn the light (E) to aim it." );
+			if( pointPicked || spotPicked )
+			{
+				document.BeginChange( kind == 1 ? "Spot light" : "Point light" );
+				SetLightKind( ent, kind == 1 );
+				document.EndChange();
+			}
+		}
+
+		if( !IsSpotLight( ent ) )
 		{
 			idVec3 radius = ent->epairs.GetVector( "light_radius", "300 300 300" );
 			float reach = Max( radius.x, Max( radius.y, radius.z ) );
@@ -2643,7 +2722,84 @@ static void DrawLightCard( idMapEntity* ent )
 		}
 		else
 		{
-			UI::Hint( "A projected light (it has a target); its shape is under Advanced." );
+			idVec3 target = ent->epairs.GetVector( "light_target" );
+			const idVec3 right = ent->epairs.GetVector( "light_right" );
+			const idVec3 up = ent->epairs.GetVector( "light_up" );
+			float length = target.Length();
+			float width = Max( right.Length(), up.Length() ) * 2.0f;
+			UI::FieldLabel( "Length" );
+			if( ImGui::SliderFloat( "##spotlength", &length, 16.0f, 2048.0f, "%.0f units", ImGuiSliderFlags_Logarithmic ) && target.Length() > 0.001f )
+			{
+				ent->epairs.Set( "light_target", ( target * ( idMath::Rint( length ) / target.Length() ) ).ToString( 0 ) );
+				document.EndChange();
+			}
+			UndoBracket( "Spot length" );
+			UI::FieldLabel( "Width" );
+			if( ImGui::SliderFloat( "##spotwidth", &width, 8.0f, 4096.0f, "%.0f units", ImGuiSliderFlags_Logarithmic ) )
+			{
+				// how wide the beam is at its far end
+				const float half = idMath::Rint( width * 0.5f );
+				if( right.Length() > 0.001f )
+				{
+					ent->epairs.Set( "light_right", ( right * ( half / right.Length() ) ).ToString( 0 ) );
+				}
+				if( up.Length() > 0.001f )
+				{
+					ent->epairs.Set( "light_up", ( up * ( half / up.Length() ) ).ToString( 0 ) );
+				}
+				document.EndChange();
+			}
+			UndoBracket( "Spot width" );
+			UI::Tip( "How wide the beam is where it ends" );
+		}
+
+		// the light's pattern: plain, or one of the game's (flicker, grate, fog...)
+		{
+			const char* pattern = ent->epairs.GetString( "texture" );
+			UI::FieldLabel( "Pattern" );
+			idStr shown = pattern[0] != '\0' ? idStr( pattern ) : idStr( "Plain" );
+			shown.StripLeadingOnce( "lights/" );
+			if( ImGui::Button( va( "%s##pattern", shown.c_str() ), ImVec2( -FLT_MIN, 0 ) ) )
+			{
+				lightPatternFilter[0] = '\0';
+				ImGui::OpenPopup( "lightpattern" );
+			}
+			UI::Tip( "What the light looks like: plain, or a pattern from the game, such as a flicker, a grate's shadow or a fog" );
+			if( ImGui::BeginPopup( "lightpattern" ) )
+			{
+				UI::SearchField( "##patternfilter", lightPatternFilter, sizeof( lightPatternFilter ), "Find a pattern" );
+				ImGui::BeginChild( "patterns", ImVec2( 320.0f * UI::Scale(), 320.0f * UI::Scale() ) );
+				if( ImGui::Selectable( "Plain", pattern[0] == '\0' ) )
+				{
+					document.BeginChange( "Light pattern" );
+					ent->epairs.Delete( "texture" );
+					document.EndChange();
+					ImGui::CloseCurrentPopup();
+				}
+				const idStrList& patterns = LightPatterns();
+				for( int i = 0; i < patterns.Num(); i++ )
+				{
+					if( lightPatternFilter[0] != '\0' && idStr::FindText( patterns[i], lightPatternFilter, false ) < 0 )
+					{
+						continue;
+					}
+					idStr label = patterns[i];
+					label.StripLeadingOnce( "lights/" );
+					if( ImGui::Selectable( label.c_str(), patterns[i].Icmp( pattern ) == 0 ) )
+					{
+						document.BeginChange( "Light pattern" );
+						ent->epairs.Set( "texture", patterns[i] );
+						document.EndChange();
+						ImGui::CloseCurrentPopup();
+					}
+				}
+				if( patterns.Num() == 0 )
+				{
+					ImGui::TextDisabled( "This project has no light patterns (materials under lights/)." );
+				}
+				ImGui::EndChild();
+				ImGui::EndPopup();
+			}
 		}
 
 		bool shadows = !ent->epairs.GetBool( "noshadows" );
@@ -11004,6 +11160,23 @@ static void EditorCheckProject_f( const idCmdArgs& args )
 
 // editorPlace <classname> <x> <y> <z> [key value]...: add a thing (selected)
 // links two things as Link to... does: editorLink <from name> <to name>
+// makes a light a point or a spot light, as the Light card does: editorLightKind <name> point|spot
+static void EditorLightKind_f( const idCmdArgs& args )
+{
+	const int index = args.Argc() >= 3 ? EntityIndexByName( args.Argv( 1 ) ) : -1;
+	if( index <= 0 )
+	{
+		common->Printf( "usage: editorLightKind <light name> point|spot\n" );
+		return;
+	}
+	idMapEntity* ent = document.Map()->GetEntity( index );
+	document.BeginChange( "Light kind" );
+	SetLightKind( ent, idStr::Icmp( args.Argv( 2 ), "spot" ) == 0 );
+	document.EndChange();
+	common->Printf( "light %s: %s target [%s] right [%s] up [%s] radius [%s]\n", args.Argv( 1 ), IsSpotLight( ent ) ? "spot" : "point",
+					ent->epairs.GetString( "light_target" ), ent->epairs.GetString( "light_right" ), ent->epairs.GetString( "light_up" ), ent->epairs.GetString( "light_radius" ) );
+}
+
 static void EditorLink_f( const idCmdArgs& args )
 {
 	if( args.Argc() < 3 )
@@ -11068,6 +11241,7 @@ static void RegisterProblemCommands()
 	cmdSystem->AddCommand( "editorProblems", EditorProblems_f, CMD_FL_SYSTEM, "lists the open level's problems" );
 	cmdSystem->AddCommand( "editorFixProblem", EditorFixProblem_f, CMD_FL_SYSTEM, "applies the fix of the first problem with the given code" );
 	cmdSystem->AddCommand( "editorCheckProject", EditorCheckProject_f, CMD_FL_SYSTEM, "checks every level in the project for problems" );
+	cmdSystem->AddCommand( "editorLightKind", EditorLightKind_f, CMD_FL_SYSTEM, "makes a light a point or a spot light: editorLightKind <light name> point|spot" );
 	cmdSystem->AddCommand( "editorLink", EditorLink_f, CMD_FL_SYSTEM, "links one thing to another as the Links card's Link to... does: editorLink <from name> <to name>" );
 	cmdSystem->AddCommand( "editorPlace", EditorPlace_f, CMD_FL_SYSTEM, "adds a thing: editorPlace <classname> <x> <y> <z> [key value]..." );
 	cmdSystem->AddCommand( "editorSetKey", EditorSetKey_f, CMD_FL_SYSTEM, "changes a setting of the selected thing" );

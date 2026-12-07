@@ -8,6 +8,8 @@ In the [Inspector](panels/inspector), the **Light** card has:
 - **Colour**: click the swatch to change it.
 - **Reach**: how far it lights, in each direction.
 - **Shadows**: whether things in its light cast shadows.
+- **Kind**: **Point** lights every way; **Spot** lights a cone in one direction, like a lamp or a torch beam. Turn the light (`E`) to aim a spot, and set how far it goes (**Length**) and how wide the beam is at its end (**Width**).
+- **Pattern**: what the light looks like. **Plain**, or one of the game's patterns: DOOM 3 has flickering and strobing lights, grates and fans that cast shadows, and fog. Type in the search box to find one.
 
 > Lights changed while the game is paused change in the game straight away. See [Live edits](play/live-edits).
 
