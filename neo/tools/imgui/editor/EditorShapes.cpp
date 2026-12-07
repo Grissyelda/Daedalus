@@ -380,7 +380,9 @@ void FlipPatch( idMapPatch* patch )
 		{
 			idDrawVert& a = ( *patch )[row * width + col];
 			idDrawVert& b = ( *patch )[row * width + width - 1 - col];
-			idSwap( a.xyz, b.xyz );
+			const idVec3 xyz = a.xyz;
+			a.xyz = b.xyz;
+			b.xyz = xyz;
 		}
 	}
 }
