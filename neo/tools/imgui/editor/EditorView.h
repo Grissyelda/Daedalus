@@ -60,6 +60,10 @@ public:
 	void			Focus( const idBounds& bounds );
 };
 
+// a key that names another thing: target, target1..., bind, guitarget... (a projected
+// light's "target" is a vector, not a link)
+bool			IsLinkKey( const char* key, const char* value );
+
 class View
 {
 public:
@@ -122,6 +126,7 @@ public:
 	idList<portal_t>	portals;
 	int				numAreas = 0;
 	bool			showAreas = false;		// draw the portals
+	bool			showLinks = false;		// draw every link in the level, not just the selection's
 	idStrList		focusOwners;			// a piece being edited: things not owned by these are drawn as ghosts
 	bool			wireframe = false;		// draw triangle outlines over everything
 	bool			showGrid = true;		// a grid on the floor plane
@@ -155,6 +160,12 @@ private:
 
 	// lights whose reach is further than editor_lightDistance from the camera are left out
 	void			CullLights( const idVec3& eye );
+
+	// arrows from things to what they link to
+	void			DrawLinks( const Document& doc );
+	idHashTable<int> linkNames;				// thing name -> entity index, for the links
+	const idMapFile* linkNamesMap = NULL;
+	int				linkNamesRevision = -1;
 
 	void			FreeAll();
 	void			FreeGrid();

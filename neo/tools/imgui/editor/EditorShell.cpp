@@ -3323,6 +3323,166 @@ static void DrawLevelLightingCard( idMapEntity* ent )
 	UI::EndCard();
 }
 
+// links: what this thing triggers, follows or is bound to, and what links to it
+static bool			linkPicking = false;	// the next click in the view picks what the selection links to
+static int			linkSource = -1;
+
+static int EntityIndexByName( const char* name )
+{
+	const idMapFile* map = document.Map();
+	if( map == NULL || name == NULL || name[0] == '\0' )
+	{
+		return -1;
+	}
+	for( int i = 0; i < map->GetNumEntities(); i++ )
+	{
+		if( idStr::Icmp( map->GetEntity( i )->epairs.GetString( "name" ), name ) == 0 )
+		{
+			return i;
+		}
+	}
+	return -1;
+}
+
+// links the source to what was clicked, under the first free target key
+static void FinishLinkPick( const Selection& hit )
+{
+	linkPicking = false;
+	idMapFile* map = document.Map();
+	if( map == NULL || linkSource <= 0 || linkSource >= map->GetNumEntities() || hit.IsEmpty() || hit.entity <= 0 || hit.entity == linkSource )
+	{
+		Status( "Nothing linked: pick another thing in the view." );
+		return;
+	}
+	idMapEntity* source = map->GetEntity( linkSource );
+	idMapEntity* target = map->GetEntity( hit.entity );
+	document.BeginChange( "Link" );
+	if( target->epairs.GetString( "name" )[0] == '\0' )
+	{
+		target->epairs.Set( "name", map->GetUniqueEntityName( target->epairs.GetString( "classname" ) ) );
+	}
+	const idStr targetName = target->epairs.GetString( "name" );
+	idStr key = "target";
+	for( int n = 1; source->epairs.FindKey( key ) != NULL; n++ )
+	{
+		if( idStr::Icmp( source->epairs.GetString( key ), targetName ) == 0 )
+		{
+			document.EndChange();
+			Status( va( "%s already links to %s.", source->epairs.GetString( "name" ), targetName.c_str() ) );
+			return;
+		}
+		key = va( "target%d", n );
+	}
+	source->epairs.Set( key, targetName );
+	document.EndChange();
+	document.selection.Set( Selection( linkSource ) );
+	Status( va( "%s now links to %s (%s).", source->epairs.GetString( "name" ), targetName.c_str(), key.c_str() ) );
+}
+
+static void DrawLinksCard( idMapEntity* ent )
+{
+	const idMapFile* map = document.Map();
+	if( map == NULL )
+	{
+		return;
+	}
+	if( UI::BeginCard( "links", ICON_DETACH, "Links", "What this thing triggers, follows or is bound to (target, bind, guitarget keys), and what links to it. The view draws them as arrows: yellow from the selection, orange to it." ) )
+	{
+		const idStr myName = ent->epairs.GetString( "name" );
+		idStr removeKey;
+		bool any = false;
+		for( int i = 0; i < ent->epairs.GetNumKeyVals(); i++ )
+		{
+			const idKeyValue* kv = ent->epairs.GetKeyVal( i );
+			if( !IsLinkKey( kv->GetKey(), kv->GetValue() ) )
+			{
+				continue;
+			}
+			any = true;
+			ImGui::PushID( i );
+			const int index = EntityIndexByName( kv->GetValue() );
+			ImGui::AlignTextToFramePadding();
+			ImGui::TextDisabled( "%s", kv->GetKey().c_str() );
+			ImGui::SameLine();
+			if( index < 0 )
+			{
+				ImGui::TextColored( ImVec4( 1.0f, 0.7f, 0.2f, 1.0f ), "%s (nothing has that name)", kv->GetValue().c_str() );
+			}
+			else if( ImGui::SmallButton( va( ICON_FOCUS "  %s", kv->GetValue().c_str() ) ) )
+			{
+				document.selection.Set( Selection( index ) );
+				FocusSelection();
+			}
+			ImGui::SameLine();
+			if( UI::IconButton( "unlink", ICON_CLOSE, va( "Remove the link (%s)", kv->GetKey().c_str() ) ) )
+			{
+				removeKey = kv->GetKey();
+			}
+			ImGui::PopID();
+		}
+		if( !any )
+		{
+			ImGui::TextDisabled( "Links to nothing." );
+		}
+		if( removeKey.Length() > 0 )
+		{
+			document.BeginChange( "Remove link" );
+			ent->epairs.Delete( removeKey );
+			document.EndChange();
+		}
+
+		if( linkPicking )
+		{
+			ImGui::TextColored( ImVec4( 1.0f, 0.85f, 0.2f, 1.0f ), "Click the thing to link to in the view." );
+			ImGui::SameLine();
+			if( ImGui::SmallButton( "Cancel" ) || ImGui::IsKeyPressed( ImGuiKey_Escape ) )
+			{
+				linkPicking = false;
+			}
+		}
+		else if( ImGui::Button( ICON_PICK "  Link to..." ) )
+		{
+			linkPicking = true;
+			linkSource = document.selection.Primary().entity;
+		}
+		UI::Tip( "Then click a thing in the view: this one will trigger it (adds a target key)" );
+
+		// what links here
+		if( myName.Length() > 0 )
+		{
+			bool header = false;
+			for( int i = 1; i < map->GetNumEntities(); i++ )
+			{
+				const idMapEntity* other = map->GetEntity( i );
+				for( int k = 0; k < other->epairs.GetNumKeyVals(); k++ )
+				{
+					const idKeyValue* kv = other->epairs.GetKeyVal( k );
+					if( !IsLinkKey( kv->GetKey(), kv->GetValue() ) || myName.Icmp( kv->GetValue() ) != 0 )
+					{
+						continue;
+					}
+					if( !header )
+					{
+						ImGui::Spacing();
+						UI::SectionLabel( "Linked from" );
+						header = true;
+					}
+					ImGui::PushID( i * 64 + k );
+					if( ImGui::SmallButton( va( ICON_FOCUS "  %s", other->epairs.GetString( "name" ) ) ) )
+					{
+						document.selection.Set( Selection( i ) );
+						FocusSelection();
+					}
+					ImGui::SameLine();
+					ImGui::TextDisabled( "(%s)", kv->GetKey().c_str() );
+					ImGui::PopID();
+				}
+			}
+		}
+	}
+	UI::EndCard();
+}
+
 static void DrawEntityInspector( idMapEntity* ent )
 {
 	const char* classname = ent->epairs.GetString( "classname" );
@@ -3348,6 +3508,10 @@ static void DrawEntityInspector( idMapEntity* ent )
 	if( !isWorld && ent->GetNumPrimitives() == 0 && Import::IsModelFile( ent->epairs.GetString( "model" ) ) )
 	{
 		DrawModelCard( ent );
+	}
+	if( !isWorld )
+	{
+		DrawLinksCard( ent );
 	}
 	if( ent->GetNumPrimitives() > 0 && !isWorld )
 	{
@@ -4866,6 +5030,11 @@ static void FinishBrushDraw()
 static void ClickSelectInView( float x, float y )
 {
 	ImGuiIO& io = ImGui::GetIO();
+	if( linkPicking )
+	{
+		FinishLinkPick( view.Pick( document, x, y ) );
+		return;
+	}
 	if( io.KeyShift )
 	{
 		const Selection face = view.Pick( document, x, y, true );
@@ -10955,6 +11124,7 @@ void DrawMainMenuBar()
 		}
 		ImGui::Separator();
 		ImGui::MenuItem( ICON_WIREFRAME "  Brush outlines", NULL, &view.wireframe );
+		ImGui::MenuItem( ICON_DETACH "  Every link (target, bind)", NULL, &view.showLinks );
 		{
 			bool tools = editor_toolSurfaces.GetBool();
 			if( ImGui::MenuItem( ICON_EYE "  Tool surfaces (caulk, clip, portals)", NULL, &tools ) )

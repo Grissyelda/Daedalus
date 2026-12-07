@@ -1129,6 +1129,8 @@ void View::Draw( const Document& doc )
 
 
 
+		DrawLinks( doc );
+
 		// brush outlines: all of them in wireframe mode, otherwise just the selection
 		for( int i = 0; i < map->GetNumEntities(); i++ )
 		{
@@ -1252,6 +1254,77 @@ void View::Draw( const Document& doc )
 	BuildRenderView( rv );
 	CullLights( rv.vieworg );
 	world->RenderScene( &rv );
+}
+
+bool IsLinkKey( const char* key, const char* value )
+{
+	if( value == NULL || value[0] == '\0' )
+	{
+		return false;
+	}
+	const bool named = idStr::Icmpn( key, "target", 6 ) == 0 || idStr::Icmp( key, "bind" ) == 0 || idStr::Icmpn( key, "guitarget", 9 ) == 0;
+	if( !named )
+	{
+		return false;
+	}
+	float a, b, c;
+	return sscanf( value, "%f %f %f", &a, &b, &c ) != 3;
+}
+
+void View::DrawLinks( const Document& doc )
+{
+	const idMapFile* map = doc.Map();
+	if( map == NULL )
+	{
+		return;
+	}
+	if( map != linkNamesMap || doc.Revision() != linkNamesRevision )
+	{
+		linkNames.Clear();
+		for( int i = 0; i < map->GetNumEntities(); i++ )
+		{
+			const char* name = map->GetEntity( i )->epairs.GetString( "name" );
+			if( name[0] != '\0' )
+			{
+				linkNames.Set( name, i );
+			}
+		}
+		linkNamesMap = map;
+		linkNamesRevision = doc.Revision();
+	}
+
+	static const idVec4 COLOR_LINK_OUT( 1.0f, 0.85f, 0.2f, 1.0f );		// from the selection
+	static const idVec4 COLOR_LINK_IN( 1.0f, 0.5f, 0.1f, 1.0f );		// to the selection
+	static const idVec4 COLOR_LINK( 0.35f, 0.75f, 0.85f, 1.0f );		// the rest, with showLinks
+
+	idBounds from, to;
+	for( int i = 1; i < map->GetNumEntities(); i++ )
+	{
+		const idMapEntity* ent = map->GetEntity( i );
+		const bool sourceSelected = doc.selection.Contains( Selection( i ) );
+		for( int k = 0; k < ent->epairs.GetNumKeyVals(); k++ )
+		{
+			const idKeyValue* kv = ent->epairs.GetKeyVal( k );
+			if( !IsLinkKey( kv->GetKey(), kv->GetValue() ) )
+			{
+				continue;
+			}
+			int* target = NULL;
+			if( !linkNames.Get( kv->GetValue(), &target ) || *target == i )
+			{
+				continue;
+			}
+			const bool targetSelected = doc.selection.Contains( Selection( *target ) );
+			if( !showLinks && !sourceSelected && !targetSelected )
+			{
+				continue;
+			}
+			EntityBounds( ent, from );
+			EntityBounds( map->GetEntity( *target ), to );
+			const idVec4& color = sourceSelected ? COLOR_LINK_OUT : ( targetSelected ? COLOR_LINK_IN : COLOR_LINK );
+			world->DebugArrow( color, from.GetCenter(), to.GetCenter(), 8 );
+		}
+	}
 }
 
 void View::CullLights( const idVec3& eye )
