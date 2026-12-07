@@ -34,6 +34,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorImport.h"
 #include "EditorProblems.h"
 #include "EditorMaterials.h"
+#include "EditorSounds.h"
 #include "EditorHelp.h"
 #include "EditorView.h"
 #include "EditorShapes.h"
@@ -243,6 +244,8 @@ static bool DrawPieceInspector();
 static void DrawPartCard();
 static void PlacePiece( const char* name, const idVec3& point );
 static void PlaceModel( const char* name, const idVec3& point );
+static void PlaceSound( const char* name, const idVec3& point );
+static bool ImportSound( const char* osPath, bool place, bool atMouse, idMapEntity* forEntity = NULL );
 static void DrawModelCard( idMapEntity* ent );
 static void DrawContentModels();
 static void DrawModelTiles();
@@ -250,6 +253,9 @@ static int CountModelTiles();
 static void DrawImportDialog();
 static void ModelsUpdate();
 static void EditorImport_f( const idCmdArgs& args );
+static void EditorImportSound_f( const idCmdArgs& args );
+static void EditorSoundSetting_f( const idCmdArgs& args );
+static void EditorListSounds_f( const idCmdArgs& args );
 static void EditorImportSize_f( const idCmdArgs& args );
 static void EditorImportTurn_f( const idCmdArgs& args );
 static void EditorReimport_f( const idCmdArgs& args );
@@ -1944,6 +1950,9 @@ static void RegisterCommands()
 	cmdSystem->AddCommand( "editorReimport", EditorReimport_f, CMD_FL_SYSTEM, "brings a model in again from its file: editorReimport <model>" );
 	cmdSystem->AddCommand( "editorPlaceModel", EditorPlaceModel_f, CMD_FL_SYSTEM, "adds a model to the level: editorPlaceModel <model> [x y z]" );
 	cmdSystem->AddCommand( "editorListImports", EditorListImports_f, CMD_FL_SYSTEM, "lists the models brought in" );
+	cmdSystem->AddCommand( "editorImportSound", EditorImportSound_f, CMD_FL_SYSTEM, "brings a sound in (.wav, .ogg): editorImportSound <file> [place [x y z]]" );
+	cmdSystem->AddCommand( "editorSoundSetting", EditorSoundSetting_f, CMD_FL_SYSTEM, "changes a brought-in sound: editorSoundSetting <sound> subtitle <words...> | stereo <0|1>" );
+	cmdSystem->AddCommand( "editorListSounds", EditorListSounds_f, CMD_FL_SYSTEM, "lists the sounds brought in" );
 	cmdSystem->AddCommand( "editorDropFile", EditorDropFile_f, CMD_FL_SYSTEM, "acts as if a file was dropped on the window: editorDropFile <file>" );
 
 	// F10 always gets back to the editor while playing
@@ -3899,6 +3908,73 @@ static void SoundCheckbox( idMapEntity* ent, const char* key, const char* label,
 	UI::Tip( tip );
 }
 
+// change a brought-in sound's settings, as one undo step
+static void SaveSoundSettings( const Sounds::sound_t& snd, const char* label )
+{
+	idStr before, after, error;
+	bool existed = false;
+	const bool recordUndo = document.IsOpen() && !document.IsChangeOpen();
+	if( recordUndo )
+	{
+		document.BeginChange( label );
+	}
+	const bool ok = Sounds::Save( snd, error, existed, &before, &after );
+	if( recordUndo )
+	{
+		if( ok && before != after )
+		{
+			document.RecordFileWrite( Sounds::FilePath( snd.name ), existed, before, after );
+			document.EndChange();
+		}
+		else
+		{
+			document.CancelChange();
+		}
+	}
+	if( !ok )
+	{
+		Status( error );
+	}
+}
+
+static char soundSubtitle[256] = "";
+static idStr soundSubtitleFor;
+
+static void DrawImportedSound( const Sounds::sound_t* found )
+{
+	Sounds::sound_t snd = *found;
+	if( soundSubtitleFor != snd.name || !ImGui::IsAnyItemActive() )
+	{
+		idStr::Copynz( soundSubtitle, snd.subtitle.c_str(), sizeof( soundSubtitle ) );
+		soundSubtitleFor = snd.name;
+	}
+	UI::FieldLabel( "Words on screen" );
+	ImGui::SetNextItemWidth( -FLT_MIN );
+	ImGui::InputTextWithHint( "##subtitle", "What it says, or [what it sounds like]", soundSubtitle, sizeof( soundSubtitle ) );
+	if( ImGui::IsItemDeactivatedAfterEdit() )
+	{
+		snd.subtitle = soundSubtitle;
+		snd.subtitle.StripLeading( ' ' );
+		snd.subtitle.StripTrailingWhitespace();
+		SaveSoundSettings( snd, "Words on screen" );
+	}
+	UI::Tip( "Shown at the bottom of the screen while it plays, for players who can't hear it (Settings > Sound > Subtitles)" );
+	if( UI::Depth() >= 1 )
+	{
+		if( snd.channels > 1 )
+		{
+			bool stereo = snd.stereo;
+			if( ImGui::Checkbox( "Keep it stereo", &stereo ) )
+			{
+				snd.stereo = stereo;
+				SaveSoundSettings( snd, stereo ? "Keep stereo" : "Not stereo" );
+			}
+			UI::Tip( "For music: both sides play as they were made, but the sound no longer comes from where the speaker stands" );
+		}
+		ImGui::TextDisabled( "%.1f s, %s, brought in", snd.seconds, snd.channels > 1 ? "stereo" : "mono" );
+	}
+}
+
 static void DrawSoundCard( idMapEntity* ent )
 {
 	if( UI::BeginCard( "sound", ICON_PLAY, "Sound", "What this plays, how loud and how far it carries." ) )
@@ -3918,6 +3994,20 @@ static void DrawSoundCard( idMapEntity* ent )
 		}
 		if( ImGui::BeginPopup( "soundpick" ) )
 		{
+			if( ImGui::Button( ICON_OPEN "  Bring in a sound..." ) )
+			{
+				char path[MAX_OSPATH * 4];
+				if( Sys_OpenFileDialog( "Bring in a sound", "Sounds (.wav .ogg)|*.wav;*.ogg", path, sizeof( path ) ) )
+				{
+					ImportSound( path, false, false, ent );
+					ImGui::CloseCurrentPopup();
+				}
+				else
+				{
+					Status( "No file window is available here: drag the sound file onto the editor instead." );
+				}
+			}
+			UI::Tip( "A .wav or .ogg file from anywhere: this plays it. You can also drag sound files onto the editor." );
 			UI::SearchField( "##soundfilter", soundFilter, sizeof( soundFilter ), "Find a sound" );
 			ImGui::BeginChild( "sounds", ImVec2( 380.0f * UI::Scale(), 340.0f * UI::Scale() ) );
 			const int count = declManager->GetNumDecls( DECL_SOUND );
@@ -3955,6 +4045,12 @@ static void DrawSoundCard( idMapEntity* ent )
 			}
 			ImGui::EndChild();
 			ImGui::EndPopup();
+		}
+
+		const Sounds::sound_t* imported = Sounds::FindByShader( shader );
+		if( imported != NULL )
+		{
+			DrawImportedSound( imported );
 		}
 
 		float volume = ent->epairs.GetFloat( "s_volume" );
@@ -7061,6 +7157,7 @@ static void PieceFilesRestored()
 	ForgetAllPrefabs();
 	pieceListDirty = true;
 	MaterialFilesRestored();
+	Sounds::Refresh();
 }
 
 // "Show me" in a lesson: open the dock tab before the slash, make the control after it glow
@@ -7593,6 +7690,7 @@ static bool			modelImportPlace = true;
 static idStr		modelImportError;
 static int			modelViewRebuild = 0;			// frames left to rebuild the view after models reload
 static idStr		modelDropPending;				// a dropped file waiting for the mouse to be over the view
+static idStr		soundDropPending;
 
 // the size a model comes out at in the level
 static bool ModelBounds( const char* modelPath, idBounds& bounds )
@@ -7686,9 +7784,14 @@ static void ModelsUpdate()
 			AddGamesFolder( dropped );
 			continue;
 		}
+		if( Sounds::IsSoundFile( dropped ) )
+		{
+			soundDropPending = dropped;
+			continue;
+		}
 		if( !Import::IsModelFile( dropped ) )
 		{
-			Status( "Drop .glb, .gltf, .fbx or .obj models, or .png, .jpg or .tga pictures to make materials." );
+			Status( "Drop .glb, .gltf, .fbx or .obj models, .wav or .ogg sounds, or .png, .jpg or .tga pictures to make materials." );
 			continue;
 		}
 		// dropped on the view: place it where it landed (the mouse position arrives with the next events)
@@ -7699,6 +7802,13 @@ static void ModelsUpdate()
 		const bool overPanel = ImGui::IsWindowHovered( ImGuiHoveredFlags_AnyWindow );
 		ImportModel( modelDropPending, document.IsOpen(), !overPanel && !planView );
 		modelDropPending.Clear();
+	}
+	if( soundDropPending.Length() > 0 && !IsPlaying() )
+	{
+		// dropped on the view: a speaker where it landed; on a panel: just brought in
+		const bool overPanel = ImGui::IsWindowHovered( ImGuiHoveredFlags_AnyWindow );
+		ImportSound( soundDropPending, document.IsOpen() && !overPanel && !planView, true );
+		soundDropPending.Clear();
 	}
 }
 
@@ -7715,7 +7825,8 @@ static void DrawImportDialog()
 	{
 		return;
 	}
-	UI::Hint( "Bring in a .glb or .gltf (glTF 2), an .fbx or an .obj file: from Blender, an asset store or anywhere else. Its pictures and materials come with it." );
+	UI::Hint( "Bring in a model: a .glb or .gltf (glTF 2), an .fbx or an .obj file, from Blender, an asset store or anywhere else. Its pictures and materials come with it.\n"
+			  "Or a sound: a .wav or .ogg file. Placed, it gets a speaker that plays it." );
 	ImGui::Spacing();
 	UI::FieldLabel( "File" );
 	ImGui::SetNextItemWidth( -FLT_MIN - 90.0f * UI::Scale() );
@@ -7765,7 +7876,7 @@ static void DrawImportDialog()
 	ImGui::BeginDisabled( !ok );
 	if( ( UI::ColorButton( ICON_OK "  Bring it in", UI::Accent(), ImVec2( 140.0f * UI::Scale(), 0 ) ) || enter ) && ok )
 	{
-		if( ImportModel( path, modelImportPlace, false ) )
+		if( Sounds::IsSoundFile( path ) ? ImportSound( path, modelImportPlace, false ) : ImportModel( path, modelImportPlace, false ) )
 		{
 			modelImportPath[0] = '\0';
 			ImGui::CloseCurrentPopup();
@@ -7778,6 +7889,93 @@ static void DrawImportDialog()
 		ImGui::CloseCurrentPopup();
 	}
 	ImGui::EndPopup();
+}
+
+// a speaker playing the sound, standing on the point
+static void PlaceSound( const char* name, const idVec3& point )
+{
+	const Sounds::sound_t* snd = Sounds::Find( name );
+	if( snd == NULL || !document.IsOpen() )
+	{
+		return;
+	}
+	idDict keys;
+	keys.Set( "s_shader", Sounds::ShaderName( snd->name ) );
+	keys.Set( "name", document.Map()->GetUniqueEntityName( snd->name ) );
+	document.BeginChange( va( "Add %s", snd->name.c_str() ) );
+	document.AddEntity( "speaker", point + idVec3( 0.0f, 0.0f, 16.0f ), &keys );
+	Help::Event( "sound.placed" );
+}
+
+// a sound file brought in; with forEntity, that thing plays it
+static bool ImportSound( const char* osPath, bool place, bool atMouse, idMapEntity* forEntity )
+{
+	const idStr name = Sounds::NameFromFile( osPath );
+	idStr message, before, after;
+	bool existed = false;
+	const bool recordUndo = document.IsOpen() && !document.IsChangeOpen();
+	if( recordUndo )
+	{
+		document.BeginChange( va( "Bring in %s", name.c_str() ) );
+	}
+	if( !Sounds::Import( osPath, name, message, existed, &before, &after ) )
+	{
+		if( recordUndo )
+		{
+			document.CancelChange();
+		}
+		Status( message );
+		modelImportError = message;
+		return false;
+	}
+	if( recordUndo )
+	{
+		if( before != after )
+		{
+			document.RecordFileWrite( Sounds::FilePath( name ), existed, before, after );
+		}
+		if( forEntity != NULL )
+		{
+			forEntity->epairs.Set( "s_shader", Sounds::ShaderName( name ) );
+		}
+		document.EndChange();
+	}
+	else if( forEntity != NULL )
+	{
+		forEntity->epairs.Set( "s_shader", Sounds::ShaderName( name ) );
+	}
+	modelImportError.Clear();
+	Status( message );
+	Help::Event( existed ? "sound.updated" : "sound.imported" );
+	if( place && forEntity == NULL && document.IsOpen() )
+	{
+		const ImGuiIO& io = ImGui::GetIO();
+		PlaceSound( name, atMouse ? PlacementPointAt( io.MousePos.x, io.MousePos.y ) : PlacementPoint() );
+	}
+	return true;
+}
+
+static int CountSoundTiles()
+{
+	return Sounds::List().Num();
+}
+
+static void DrawSoundTiles()
+{
+	const idList<Sounds::sound_t>& list = Sounds::List();
+	for( int i = 0; i < list.Num(); i++ )
+	{
+		if( i > 0 )
+		{
+			ImGui::SameLine();
+		}
+		const idStr tip = va( "The sound \"%s\" (%.1f s).\nClick to add a speaker playing it in the middle of the view, or drag it in.", list[i].name.c_str(), list[i].seconds );
+		if( UI::ToolTile( va( "sound:%s", list[i].name.c_str() ), ICON_PLAY, list[i].name, false, tip, document.IsOpen(), dockTile ) )
+		{
+			PlaceSound( list[i].name, PlacementPoint() );
+		}
+		DragOut( -1, va( "sound:%s", list[i].name.c_str() ) );
+	}
 }
 
 static int CountModelTiles()
@@ -8077,6 +8275,64 @@ static void DrawContentModels()
 	model console commands (for tests and scripting)
 -------------------------------------------------------------------------------
 */
+
+static void EditorImportSound_f( const idCmdArgs& args )
+{
+	if( args.Argc() < 2 )
+	{
+		common->Printf( "usage: editorImportSound <file> [place [x y z]]\n" );
+		return;
+	}
+	const bool place = args.Argc() >= 3 && idStr::Icmp( args.Argv( 2 ), "place" ) == 0;
+	if( !ImportSound( args.Argv( 1 ), false, false ) )
+	{
+		return;
+	}
+	if( place )
+	{
+		const idVec3 point = args.Argc() >= 6 ? idVec3( atof( args.Argv( 3 ) ), atof( args.Argv( 4 ) ), atof( args.Argv( 5 ) ) ) : PlacementPoint();
+		PlaceSound( Sounds::NameFromFile( args.Argv( 1 ) ), point );
+	}
+}
+
+static void EditorSoundSetting_f( const idCmdArgs& args )
+{
+	const Sounds::sound_t* found = args.Argc() >= 3 ? Sounds::Find( args.Argv( 1 ) ) : NULL;
+	if( found == NULL )
+	{
+		common->Printf( "usage: editorSoundSetting <sound> subtitle <words...> | stereo <0|1>\n" );
+		return;
+	}
+	Sounds::sound_t snd = *found;
+	if( idStr::Icmp( args.Argv( 2 ), "subtitle" ) == 0 )
+	{
+		snd.subtitle = args.Argc() > 3 ? args.Args( 3, -1 ) : "";
+	}
+	else if( idStr::Icmp( args.Argv( 2 ), "stereo" ) == 0 && args.Argc() > 3 )
+	{
+		snd.stereo = atoi( args.Argv( 3 ) ) != 0;
+	}
+	else
+	{
+		common->Printf( "unknown sound setting %s\n", args.Argv( 2 ) );
+		return;
+	}
+	SaveSoundSettings( snd, "Sound setting" );
+	common->Printf( "sound %s: subtitle \"%s\" stereo %d\n", snd.name.c_str(), snd.subtitle.c_str(), snd.stereo ? 1 : 0 );
+}
+
+static void EditorListSounds_f( const idCmdArgs& args )
+{
+	Sounds::Refresh();
+	const idList<Sounds::sound_t>& list = Sounds::List();
+	for( int i = 0; i < list.Num(); i++ )
+	{
+		const idSoundShader* shader = declManager->FindSound( Sounds::ShaderName( list[i].name ), false );
+		common->Printf( "sound %s: %.2f s, %d channels, stereo %d, subtitle \"%s\", plays %s\n", list[i].name.c_str(), list[i].seconds, list[i].channels, list[i].stereo ? 1 : 0,
+						list[i].subtitle.c_str(), shader != NULL && shader->GetNumSounds() > 0 ? shader->GetSound( 0 ) : "nothing" );
+	}
+	common->Printf( "%d sounds brought in\n", list.Num() );
+}
 
 static void EditorImport_f( const idCmdArgs& args )
 {
@@ -8692,6 +8948,11 @@ static void DrawKitTiles()
 	DrawPieceTiles();
 	TileDivider();
 	DrawModelTiles();
+	if( CountSoundTiles() > 0 )
+	{
+		TileDivider();
+		DrawSoundTiles();
+	}
 }
 
 static ImVec2 dockTopCenter( 0, 0 );
@@ -8740,7 +9001,7 @@ static float ModeRowWidth( editMode_t mode )
 		case MODE_LIGHT:
 			return TileRowWidth( 5, 0 );
 		default:
-			return TileRowWidth( CountDefs( false ) + 1 + ( int )pieceNames.Num() + CountModelTiles(), 2 );
+			return TileRowWidth( CountDefs( false ) + 1 + ( int )pieceNames.Num() + CountModelTiles() + CountSoundTiles(), CountSoundTiles() > 0 ? 3 : 2 );
 	}
 }
 
@@ -9235,7 +9496,7 @@ static void HandleShapeDrag()
 	{
 		label = draggingThing.c_str() + 6;
 	}
-	else if( draggingThing.Cmpn( "model:", 6 ) == 0 )
+	else if( draggingThing.Cmpn( "model:", 6 ) == 0 || draggingThing.Cmpn( "sound:", 6 ) == 0 )
 	{
 		label = draggingThing.c_str() + 6;
 	}
@@ -9301,6 +9562,10 @@ static void HandleShapeDrag()
 			else if( draggingThing.Cmpn( "model:", 6 ) == 0 )
 			{
 				PlaceModel( draggingThing.c_str() + 6, point );
+			}
+			else if( draggingThing.Cmpn( "sound:", 6 ) == 0 )
+			{
+				PlaceSound( draggingThing.c_str() + 6, point );
 			}
 			else
 			{

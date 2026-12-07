@@ -1,0 +1,17 @@
+Brought in the sound hum: 1.0 s, stereo.
+Brought in the sound click_8:
+Brought in the sound tone24: 0.5 s, mono.
+Brought in the sound float: 0.5 s, stereo.
+Brought in the sound tone:
+adpcm.wav is a compressed (ADPCM) wave file
+notes.txt isn't a wave file the editor can read
+sound hum: subtitle "[A machine hums]" stereo 1
+sound hum: subtitle "[A machine hums]" stereo 0
+Updated the sound hum: 1.0 s, stereo.
+sound hum: 1.00 s, 2 channels, stereo 0, subtitle "[A machine hums]", plays sound/imported/hum_
+sound tone24: 0.50 s, 1 channels, stereo 0, subtitle "", plays sound/imported/tone24_
+5 sounds brought in
+missing_sound
+!LoadWav(
+!signal caught
+!Sys_Error

@@ -920,6 +920,18 @@ int idSoundEmitterLocal::StartSound( const idSoundShader* shader, const s_channe
 		// This channel will automatically end at this time
 		chan->endTime = chan->startTime + length + 100;
 	}
+	// Daedalus: subtitles for sounds the player can hear
+	if( shader->subtitle.Length() > 0 && soundWorld == soundSystemLocal.currentSoundWorld )
+	{
+		// sounds started as the level spawns come before the player's ears are placed: show them
+		const bool local = emitterId == soundWorld->listener.id || soundWorld->listener.id == -1;
+		const float distance = ( soundWorld->listener.pos - origin ).LengthFast() * DOOM_TO_METERS;
+		if( local || chanParms.maxDistance <= 0.0f || distance < chanParms.maxDistance )
+		{
+			soundSystemLocal.AddSubtitle( shader->subtitle, length );
+		}
+	}
+
 	if( showStartSound )
 	{
 		if( loopingSample == NULL || leadinSample == loopingSample )

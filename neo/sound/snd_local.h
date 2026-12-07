@@ -537,6 +537,17 @@ public:
 	// prints memory info
 	virtual void			PrintMemInfo( MemInfo_t* mi );
 
+	// Daedalus: subtitles
+	virtual int				GetSubtitles( idStrList& lines );
+	void					AddSubtitle( const char* text, int lengthMsec );
+	struct subtitle_t
+	{
+		idStr	text;
+		int		endTime;	// Sys_Milliseconds
+	};
+	idList<subtitle_t>		subtitles;
+	idSysMutex				subtitleLock;		// sounds start on the game thread; the screen is drawn on another
+
 	//-------------------------
 
 	// Before a sound is reloaded, any active voices using it must

@@ -195,6 +195,7 @@ bool idSoundShader::ParseShader( idLexer& src )
 
 	speakerMask = 0;
 	altSound = NULL;
+	subtitle.Clear();
 
 	entries.Clear();
 
@@ -218,6 +219,12 @@ bool idSoundShader::ParseShader( idLexer& src )
 		else if( !token.Icmp( "description" ) )
 		{
 			src.ReadTokenOnLine( &token );
+		}
+		// Daedalus: the words shown on screen while it plays
+		else if( !token.Icmp( "subtitle" ) )
+		{
+			src.ReadTokenOnLine( &token );
+			subtitle = token;
 		}
 		// mindistance
 		else if( !token.Icmp( "mindistance" ) )

@@ -260,6 +260,61 @@ void idCommonLocal::DrawLoadPacifierProgressbar()
 
 /*
 ===============
+DrawSubtitles
+
+Daedalus: the words of sounds playing near the player, centred low on the
+screen over a dark band, wrapped to fit (s_subtitles turns them off).
+===============
+*/
+static void DrawSubtitles( const idMaterial* whiteMaterial )
+{
+	if( soundSystem == NULL )
+	{
+		return;
+	}
+	idStrList lines;
+	if( soundSystem->GetSubtitles( lines ) == 0 )
+	{
+		return;
+	}
+	const int width = renderSystem->GetVirtualWidth();
+	const int maxChars = Max( 10, ( width - 64 ) / BIGCHAR_WIDTH );
+	idStrList rows;
+	for( int i = 0; i < lines.Num(); i++ )
+	{
+		idStr rest = lines[i];
+		while( rest.Length() > maxChars )
+		{
+			int cut = maxChars;
+			while( cut > 0 && rest[cut] != ' ' )
+			{
+				cut--;
+			}
+			if( cut == 0 )
+			{
+				cut = maxChars;
+			}
+			rows.Append( rest.Left( cut ) );
+			rest = rest.Right( rest.Length() - cut );
+			rest.StripLeading( ' ' );
+		}
+		rows.Append( rest );
+	}
+	const int rowHeight = BIGCHAR_HEIGHT + 4;
+	int y = renderSystem->GetVirtualHeight() - 72 - rows.Num() * rowHeight;
+	renderSystem->SetColor4( 0.0f, 0.0f, 0.0f, 0.55f );
+	renderSystem->DrawStretchPic( 0, y - 6, width, rows.Num() * rowHeight + 10, 0, 0, 1, 1, whiteMaterial );
+	for( int i = 0; i < rows.Num(); i++ )
+	{
+		const int x = ( width - rows[i].LengthWithoutColors() * BIGCHAR_WIDTH ) / 2;
+		renderSystem->DrawBigStringExt( x, y, rows[i], colorWhite, false );
+		y += rowHeight;
+	}
+	renderSystem->SetColor4( 1.0f, 1.0f, 1.0f, 1.0f );
+}
+
+/*
+===============
 idCommonLocal::Draw
 ===============
 */
@@ -401,6 +456,7 @@ void idCommonLocal::Draw()
 			renderSystem->SetColor( colorBlack );
 			renderSystem->DrawStretchPic( 0, 0, renderSystem->GetVirtualWidth(), renderSystem->GetVirtualHeight(), 0, 0, 1, 1, whiteMaterial );
 		}
+		DrawSubtitles( whiteMaterial );
 	}
 	else
 	{

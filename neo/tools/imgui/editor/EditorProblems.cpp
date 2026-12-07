@@ -454,6 +454,29 @@ void CheckLevel( const idMapFile* map, levelKind_t kind, idList<problem_t>& out 
 			p.fix = FIX_RENAME;
 		}
 
+		// a speaker's sound: a sound shader, or a sound file named directly
+		const char* soundShader = ent->epairs.GetString( "s_shader" );
+		if( soundShader[0] != '\0' )
+		{
+			idStr ext;
+			idStr( soundShader ).ExtractFileExtension( ext );
+			const bool isFile = ext.Icmp( "wav" ) == 0 || ext.Icmp( "ogg" ) == 0;
+			const bool found = isFile ? fileSystem->ReadFile( soundShader, NULL, NULL ) > 0 : declManager->FindType( DECL_SOUND, soundShader, false ) != NULL;
+			if( !found )
+			{
+				problem_t& p = Add( out, SEV_WARNING, "missing_sound", Selection( e ) );
+				p.text = va( "\"%s\" plays the sound \"%s\", which isn't there, so it stays silent.", label.c_str(), soundShader );
+				p.next = "Pick another sound on its Sound card, or bring the sound in again (drag the file onto the editor).";
+				p.subject = soundShader;
+			}
+		}
+		else if( idStr::Icmp( classname, "speaker" ) == 0 )
+		{
+			problem_t& p = Add( out, SEV_NOTE, "no_sound", Selection( e ) );
+			p.text = va( "The speaker \"%s\" has no sound to play.", label.c_str() );
+			p.next = "Pick one on its Sound card, or drag a .wav or .ogg file onto the editor.";
+		}
+
 		const char* model = ent->epairs.GetString( "model" );
 		if( ent->GetNumPrimitives() > 0 )
 		{

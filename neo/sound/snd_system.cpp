@@ -31,6 +31,8 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "snd_local.h"
 
+extern idCVar s_showStartSound;
+idCVar s_subtitles( "s_subtitles", "1", CVAR_SOUND | CVAR_BOOL | CVAR_ARCHIVE, "shows the words of sounds that have them (a subtitle line in their sound shader)" );
 idCVar s_noSound( "s_noSound", "0", CVAR_BOOL, "returns NULL for all sounds loaded and does not update the sound rendering" );
 
 #ifdef ID_RETAIL
@@ -445,6 +447,69 @@ idSoundSystemLocal::FreeVoice
 void idSoundSystemLocal::FreeVoice( idSoundVoice* voice )
 {
 	hardware.FreeVoice( voice );
+}
+
+/*
+========================
+idSoundSystemLocal::AddSubtitle
+
+Daedalus: a sound with words started near the listener. They stay up while it
+plays, at least two seconds and at most six (a loop shows them once).
+========================
+*/
+void idSoundSystemLocal::AddSubtitle( const char* text, int lengthMsec )
+{
+	if( text == NULL || text[0] == '\0' || !s_subtitles.GetBool() )
+	{
+		return;
+	}
+	idScopedCriticalSection lock( subtitleLock );
+	const int now = Sys_Milliseconds();
+	const int endTime = now + idMath::ClampInt( 2000, 6000, lengthMsec );
+	for( int i = 0; i < subtitles.Num(); i++ )
+	{
+		if( subtitles[i].text == text )
+		{
+			subtitles[i].endTime = Max( subtitles[i].endTime, endTime );
+			return;
+		}
+	}
+	if( subtitles.Num() >= 3 )
+	{
+		subtitles.RemoveIndex( 0 );
+	}
+	subtitle_t& s = subtitles.Alloc();
+	s.text = text;
+	s.endTime = endTime;
+	if( s_showStartSound.GetBool() )
+	{
+		idLib::Printf( "subtitle: %s
+", text );
+	}
+}
+
+/*
+========================
+idSoundSystemLocal::GetSubtitles
+========================
+*/
+int idSoundSystemLocal::GetSubtitles( idStrList& lines )
+{
+	lines.Clear();
+	idScopedCriticalSection lock( subtitleLock );
+	const int now = Sys_Milliseconds();
+	for( int i = subtitles.Num() - 1; i >= 0; i-- )
+	{
+		if( subtitles[i].endTime <= now || !s_subtitles.GetBool() )
+		{
+			subtitles.RemoveIndex( i );
+		}
+	}
+	for( int i = 0; i < subtitles.Num(); i++ )
+	{
+		lines.Append( subtitles[i].text );
+	}
+	return lines.Num();
 }
 
 /*

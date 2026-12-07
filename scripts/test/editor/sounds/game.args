@@ -1,0 +1,1 @@
++set s_showStartSound 1 +dmap testmaps/sounds_test +map testmaps/sounds_test +wait 60 +listEntities

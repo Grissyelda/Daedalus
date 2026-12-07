@@ -78,6 +78,22 @@ entityDef func_door
 	"triggersize"			"64"
 }
 
+// plays a sound shader where it stands (a game's own speaker definition wins over this one)
+entityDef speaker
+{
+	"editor_label"			"Speaker"
+	"editor_color"			"0 1 0"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"editor_usage"			"Plays a sound where it stands. 's_shader' is the sound; it plays when the level starts unless 's_waitfortrigger' is set, then each time it's set off."
+	"editor_var s_shader"	"The sound shader to play."
+	"editor_var s_looping"	"Plays over and over when set to 1."
+	"editor_var s_volume"	"Louder or quieter, in decibels."
+	"editor_var s_waitfortrigger"	"Silent until set off when set to 1."
+
+	"spawnclass"			"idSound"
+}
+
 // where a copy of a piece (prefab) sits in a level; the editor's handle on it. The game never spawns these.
 entityDef func_prefab
 {

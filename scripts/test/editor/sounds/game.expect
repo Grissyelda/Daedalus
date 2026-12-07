@@ -1,0 +1,8 @@
+# the level's speakers play the sounds brought in, and the hum shows its words
+seconds for dmap
+SpawnPlayer: 0
+subtitle: [A machine hums]
+Playing sound/imported/hum_
+!LoadWav(
+!signal caught
+!Sys_Error

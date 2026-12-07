@@ -555,6 +555,7 @@ static void DrawSettings()
 	if( ImGui::BeginTabItem( "Sound" ) )
 	{
 		CvarSliderFloat( "Volume (dB)", "s_volume_dB", -40.0f, 0.0f, "%.0f" );
+		CvarCheckbox( "Subtitles", "s_subtitles" );
 		ImGui::EndTabItem();
 	}
 	ImGui::EndTabBar();

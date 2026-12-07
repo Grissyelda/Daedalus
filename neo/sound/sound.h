@@ -105,6 +105,12 @@ public:
 	virtual int				GetNumSounds() const;
 	virtual const char* 	GetSound( int index ) const;
 
+	// Daedalus: the words shown on screen while it plays ("" for none)
+	const char*				GetSubtitle() const
+	{
+		return subtitle.c_str();
+	}
+
 private:
 	friend class idSoundWorldLocal;
 	friend class idSoundEmitterLocal;
@@ -120,6 +126,8 @@ private:
 	float					leadinVolume;	// allows light breaking leadin sounds to be much louder than the broken loop
 
 	idList<idSoundSample*, TAG_AUDIO>	entries;
+
+	idStr					subtitle;		// Daedalus
 
 private:
 	void					Init();
@@ -319,6 +327,9 @@ public:
 
 	// prints memory info
 	virtual void			PrintMemInfo( MemInfo_t* mi ) = 0;
+
+	// Daedalus: the subtitles of sounds playing near the listener now (s_subtitles), oldest first
+	virtual int				GetSubtitles( idStrList& lines ) = 0;
 };
 
 extern idSoundSystem*	soundSystem;
