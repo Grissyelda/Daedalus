@@ -47,7 +47,7 @@ static const char* TOOL_MATERIAL = "editor/toolsurface";
 
 idCVar editor_toolSurfaces( "editor_toolSurfaces", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "show surfaces that are invisible in the game (caulk, clip, portals, triggers) in the editor view" );
 idCVar editor_useAreas( "editor_useAreas", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "the editor view uses the areas and portals of the level's last build (its .proc) to draw only what the camera can see, as the game does" );
-idCVar editor_lightDistance( "editor_lightDistance", "2048", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NOCHEAT, "the editor view leaves out lights whose reach is further than this from the camera (0 shows every light); a big level has hundreds, and with no areas in the view each one lights and shadows everything it reaches", 0.0f, 100000.0f );
+idCVar editor_lightDistance( "editor_lightDistance", "2048", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NOCHEAT, "for a level with no build, the editor view leaves out lights whose reach is further than this from the camera (0 shows every light); with a build, its areas and portals decide", 0.0f, 100000.0f );
 idCVar editor_lookSensitivity( "editor_lookSensitivity", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NOCHEAT, "how fast the editor camera turns with the mouse", 0.1f, 10.0f );
 
 /*
@@ -1256,7 +1256,9 @@ void View::Draw( const Document& doc )
 
 void View::CullLights( const idVec3& eye )
 {
-	const float limit = editor_lightDistance.GetFloat();
+	// with a build's areas the renderer already leaves out lights the camera can't see
+	const bool hasAreas = static_cast<idRenderWorldLocal*>( world )->numPortalAreas > 1;
+	const float limit = hasAreas ? 0.0f : editor_lightDistance.GetFloat();
 	for( int i = 0; i < built.Num(); i++ )
 	{
 		Built& b = built[i];
