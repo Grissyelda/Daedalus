@@ -998,7 +998,7 @@ static void XformMul( const gltfXform_t& a, const gltfXform_t& b, gltfXform_t& o
 
 static float JsonFloat( const rapidjson::Value& v, int i, float fallback )
 {
-	return ( v.IsArray() && ( int )v.Size() > i && v[i].IsNumber() ) ? v[i].GetFloat() : fallback;
+	return ( v.IsArray() && ( int )v.Size() > i && v[i].IsNumber() ) ? ( float )v[i].GetDouble() : fallback;
 }
 
 // a node's local translation, rotation (x y z w) and scale

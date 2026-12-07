@@ -11781,8 +11781,7 @@ static void EditorRagdoll_f( const idCmdArgs& args )
 	const Import::model_t* m = ent != NULL ? Import::FindByModel( ent->epairs.GetString( "model" ) ) : NULL;
 	if( args.Argc() < 2 || m == NULL )
 	{
-		common->Printf( "usage: editorRagdoll on|off, with a brought-in model selected
-" );
+		common->Printf( "usage: editorRagdoll on|off, with a brought-in model selected\n" );
 		return;
 	}
 	SetRagdoll( ent, m, idStr::Icmp( args.Argv( 1 ), "off" ) != 0 );
@@ -11793,32 +11792,26 @@ static void EditorRagdollInfo_f( const idCmdArgs& args )
 {
 	if( args.Argc() < 2 )
 	{
-		common->Printf( "usage: editorRagdollInfo <model name>
-" );
+		common->Printf( "usage: editorRagdollInfo <model name>\n" );
 		return;
 	}
 	const idDeclAF* af = static_cast<const idDeclAF*>( declManager->FindType( DECL_AF, Import::RagdollName( args.Argv( 1 ) ), false ) );
 	if( af == NULL || af->GetState() == DS_DEFAULTED )
 	{
-		common->Printf( "ragdoll %s: none
-", args.Argv( 1 ) );
+		common->Printf( "ragdoll %s: none\n", args.Argv( 1 ) );
 		return;
 	}
-	common->Printf( "ragdoll %s: %d bodies, %d joints
-", args.Argv( 1 ), af->bodies.Num(), af->constraints.Num() );
+	common->Printf( "ragdoll %s: %d bodies, %d joints\n", args.Argv( 1 ), af->bodies.Num(), af->constraints.Num() );
 	for( int i = 0; i < af->bodies.Num(); i++ )
 	{
-		common->Printf( "ragdoll body %s: %s
-", af->bodies[i]->name.c_str(), af->bodies[i]->containedJoints.c_str() );
+		common->Printf( "ragdoll body %s: %s\n", af->bodies[i]->name.c_str(), af->bodies[i]->containedJoints.c_str() );
 	}
 	for( int i = 0; i < af->constraints.Num(); i++ )
 	{
-		common->Printf( "ragdoll joint %s: %s to %s
-", af->constraints[i]->name.c_str(), af->constraints[i]->body1.c_str(), af->constraints[i]->body2.c_str() );
+		common->Printf( "ragdoll joint %s: %s to %s\n", af->constraints[i]->name.c_str(), af->constraints[i]->body1.c_str(), af->constraints[i]->body2.c_str() );
 	}
 	const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->FindType( DECL_ENTITYDEF, Import::RagdollClass( args.Argv( 1 ) ), false ) );
-	common->Printf( "ragdoll thing %s: %s
-", Import::RagdollClass( args.Argv( 1 ) ).c_str(), def != NULL ? def->dict.GetString( "spawnclass" ) : "missing" );
+	common->Printf( "ragdoll thing %s: %s\n", Import::RagdollClass( args.Argv( 1 ) ).c_str(), def != NULL ? def->dict.GetString( "spawnclass" ) : "missing" );
 }
 
 static void RegisterProblemCommands()
