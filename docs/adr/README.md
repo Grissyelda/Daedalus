@@ -11,6 +11,7 @@ A record is never rewritten once accepted. If a decision changes, add a new reco
 | [0003](0003-undo-keeps-whole-map-snapshots.md) | Undo keeps whole-map snapshots, plus the text of files a change wrote | Accepted |
 | [0004](0004-editor-materials.md) | Materials made in the editor: one file each, with a settings line the editor reads | Accepted |
 | [0005](0005-games-read-in-place.md) | Games people own are read where they're installed; changes go in a mod folder | Accepted |
+| [0006](0006-behavior-rules.md) | Behavior: rules live on things as keys; cards and graphs are two views of them; script is made from them | Accepted |
 
 ## Template
 
