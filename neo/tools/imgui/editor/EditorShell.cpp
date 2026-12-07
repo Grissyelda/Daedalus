@@ -3379,6 +3379,20 @@ static void FinishLinkPick( const Selection& hit )
 	Status( va( "%s now links to %s (%s).", source->epairs.GetString( "name" ), targetName.c_str(), key.c_str() ) );
 }
 
+// what a link does, in plain words: Create shows these, Understand and up the key itself
+static const char* LinkVerb( const char* key )
+{
+	if( idStr::Icmp( key, "bind" ) == 0 )
+	{
+		return "Rides on";
+	}
+	if( idStr::Icmpn( key, "guitarget", 9 ) == 0 )
+	{
+		return "Its screen sets off";
+	}
+	return "Sets off";
+}
+
 static void DrawLinksCard( idMapEntity* ent )
 {
 	const idMapFile* map = document.Map();
@@ -3386,8 +3400,9 @@ static void DrawLinksCard( idMapEntity* ent )
 	{
 		return;
 	}
-	if( UI::BeginCard( "links", ICON_DETACH, "Links", "What this thing triggers, follows or is bound to (target, bind, guitarget keys), and what links to it. The view draws them as arrows: yellow from the selection, orange to it." ) )
+	if( UI::BeginCard( "links", ICON_DETACH, "Links", "What this thing sets off or rides on, and what sets it off. The view draws links as arrows: yellow from the selection, orange to it." ) )
 	{
+		const bool showKeys = UI::Depth() >= 1;
 		const idStr myName = ent->epairs.GetString( "name" );
 		idStr removeKey;
 		bool any = false;
@@ -3402,7 +3417,7 @@ static void DrawLinksCard( idMapEntity* ent )
 			ImGui::PushID( i );
 			const int index = EntityIndexByName( kv->GetValue() );
 			ImGui::AlignTextToFramePadding();
-			ImGui::TextDisabled( "%s", kv->GetKey().c_str() );
+			ImGui::TextDisabled( "%s", showKeys ? kv->GetKey().c_str() : LinkVerb( kv->GetKey() ) );
 			ImGui::SameLine();
 			if( index < 0 )
 			{
@@ -3445,7 +3460,7 @@ static void DrawLinksCard( idMapEntity* ent )
 			linkPicking = true;
 			linkSource = document.selection.Primary().entity;
 		}
-		UI::Tip( "Then click a thing in the view: this one will trigger it (adds a target key)" );
+		UI::Tip( showKeys ? "Then click a thing in the view: this one sets it off (adds a target key)" : "Then click a thing in the view: this one will set it off, as a switch opens a door" );
 
 		// what links here
 		if( myName.Length() > 0 )
@@ -3464,7 +3479,7 @@ static void DrawLinksCard( idMapEntity* ent )
 					if( !header )
 					{
 						ImGui::Spacing();
-						UI::SectionLabel( "Linked from" );
+						UI::SectionLabel( "Set off by" );
 						header = true;
 					}
 					ImGui::PushID( i * 64 + k );
@@ -3473,8 +3488,11 @@ static void DrawLinksCard( idMapEntity* ent )
 						document.selection.Set( Selection( i ) );
 						FocusSelection();
 					}
-					ImGui::SameLine();
-					ImGui::TextDisabled( "(%s)", kv->GetKey().c_str() );
+					if( showKeys )
+					{
+						ImGui::SameLine();
+						ImGui::TextDisabled( "(%s)", kv->GetKey().c_str() );
+					}
 					ImGui::PopID();
 				}
 			}
@@ -3776,6 +3794,109 @@ static void TileFlow( int index, float tile )
 	}
 }
 
+// the types meant for levels (they document themselves with editor_usage), grouped by the
+// prefix of their names: monster_, ammo_, func_... as id's editor grouped them
+struct ThingGroup
+{
+	idStr		prefix;
+	idStr		label;
+	idList<int>	defs;
+};
+
+static const char* ThingGroupLabel( const idStr& prefix )
+{
+	static const char* labels[][2] =
+	{
+		{ "monster", "Monsters" }, { "char", "Characters" }, { "ai", "AI helpers" },
+		{ "weapon", "Weapons" }, { "ammo", "Ammo" }, { "item", "Items" }, { "powerup", "Power-ups" },
+		{ "moveable", "Movable props" }, { "func", "Machinery (func)" }, { "trigger", "Triggers" },
+		{ "target", "Actions (target)" }, { "info", "Markers (info)" }, { "path", "Paths" },
+		{ "light", "Lights" }, { "speaker", "Sounds" }, { "env", "Effects (env)" }, { "text", "Text" },
+		{ "misc", "Misc" }, { "env", "Effects" }, { "obj", "Objectives" }, { "video", "Videos" },
+		{ "pda", "PDAs" }, { "debris", "Debris" }, { "damage", "Damage" }, { "fx", "FX" },
+	};
+	for( int i = 0; i < ( int )( sizeof( labels ) / sizeof( labels[0] ) ); i++ )
+	{
+		if( prefix.Icmp( labels[i][0] ) == 0 )
+		{
+			return labels[i][1];
+		}
+	}
+	return NULL;
+}
+
+class idSort_ThingGroup : public idSort_Quick< ThingGroup, idSort_ThingGroup >
+{
+public:
+	int Compare( const ThingGroup& a, const ThingGroup& b ) const
+	{
+		return a.label.Icmp( b.label );
+	}
+};
+
+static const idList<ThingGroup>& ThingGroups()
+{
+	static idList<ThingGroup> groups;
+	static int builtCount = -1;
+	const int count = declManager->GetNumDecls( DECL_ENTITYDEF );
+	if( count == builtCount )
+	{
+		return groups;
+	}
+	builtCount = count;
+	groups.Clear();
+	for( int i = 0; i < count; i++ )
+	{
+		const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->DeclByIndex( DECL_ENTITYDEF, i, true ) );
+		if( def == NULL || def->dict.GetString( "editor_usage" )[0] == '\0' || IsBrushThing( def ) ||
+				idStr::Icmp( def->GetName(), "worldspawn" ) == 0 || idStr::Icmp( def->GetName(), "player" ) == 0 )
+		{
+			continue;
+		}
+		idStr prefix = def->GetName();
+		const int underscore = prefix.Find( '_' );
+		if( underscore > 0 )
+		{
+			prefix = prefix.Left( underscore );
+		}
+		prefix.ToLower();
+		int g = 0;
+		for( ; g < groups.Num() && groups[g].prefix != prefix; g++ )
+		{
+		}
+		if( g == groups.Num() )
+		{
+			ThingGroup& group = groups.Alloc();
+			group.prefix = prefix;
+			const char* label = ThingGroupLabel( prefix );
+			group.label = label != NULL ? label : prefix.c_str();
+			if( label == NULL && group.label.Length() > 0 )
+			{
+				group.label[0] = idStr::ToUpper( group.label[0] );
+			}
+		}
+		groups[g].defs.Append( i );
+	}
+	// named groups first, alphabetically; one-off prefixes after them under Other
+	ThingGroup other;
+	other.prefix = "other";
+	other.label = "Other";
+	for( int g = groups.Num() - 1; g >= 0; g-- )
+	{
+		if( groups[g].defs.Num() < 3 && ThingGroupLabel( groups[g].prefix ) == NULL )
+		{
+			other.defs.Append( groups[g].defs );
+			groups.RemoveIndex( g );
+		}
+	}
+	groups.SortWithTemplate( idSort_Quick< ThingGroup, idSort_ThingGroup >() );
+	if( other.defs.Num() > 0 )
+	{
+		groups.Append( other );
+	}
+	return groups;
+}
+
 static void DrawContentBrowser()
 {
 	if( !ImGui::Begin( WINDOW_CONTENT_BROWSER, &showContentBrowser ) )
@@ -3937,31 +4058,40 @@ static void DrawContentBrowser()
 			UI::SectionLabel( "Things" );
 			UI::SearchField( "##entfilter", entityFilter, sizeof( entityFilter ), "Find a type" );
 			ImGui::BeginChild( "entities" );
-			const int count = declManager->GetNumDecls( DECL_ENTITYDEF );
-			int shown = 0;
-			for( int i = 0; i < count; i++ )
+			// a game has hundreds of types (DOOM 3 about 1,800): grouped by kind, as id's editor did,
+			// unless a search is typed
+			const idList<ThingGroup>& groups = ThingGroups();
+			for( int g = 0; g < groups.Num(); g++ )
 			{
-				const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->DeclByIndex( DECL_ENTITYDEF, i, true ) );
-				if( def == NULL )
+				const ThingGroup& group = groups[g];
+				const bool searching = entityFilter[0] != '\0';
+				if( !searching && !ImGui::TreeNodeEx( group.prefix.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth, "%s  (%d)", group.label.c_str(), group.defs.Num() ) )
 				{
 					continue;
 				}
-				// only types meant for levels: they document themselves for the editor
-				const char* usage = def->dict.GetString( "editor_usage" );
-				if( usage[0] == '\0' || IsBrushThing( def ) || idStr::Icmp( def->GetName(), "worldspawn" ) == 0 || idStr::Icmp( def->GetName(), "player" ) == 0 )
+				int shown = 0;
+				for( int j = 0; j < group.defs.Num(); j++ )
 				{
-					continue;
+					const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->DeclByIndex( DECL_ENTITYDEF, group.defs[j], false ) );
+					if( def == NULL )
+					{
+						continue;
+					}
+					if( searching && idStr::FindText( def->GetName(), entityFilter, false ) < 0 && idStr::FindText( ThingLabel( def ), entityFilter, false ) < 0 )
+					{
+						continue;
+					}
+					TileFlow( shown++, tile );
+					if( UI::ToolTile( def->GetName(), ThingIcon( def ), ThingLabel( def ), false, va( "%s\n%s", def->GetName(), def->dict.GetString( "editor_usage" ) ), canPlace, tile ) )
+					{
+						PlaceThing( def->GetName() );
+					}
+					DragOut( -1, def->GetName() );
 				}
-				if( entityFilter[0] != '\0' && idStr::FindText( def->GetName(), entityFilter, false ) < 0 && idStr::FindText( ThingLabel( def ), entityFilter, false ) < 0 )
+				if( !searching )
 				{
-					continue;
+					ImGui::TreePop();
 				}
-				TileFlow( shown++, tile );
-				if( UI::ToolTile( def->GetName(), ThingIcon( def ), ThingLabel( def ), false, va( "%s\n%s", def->GetName(), usage ), canPlace, tile ) )
-				{
-					PlaceThing( def->GetName() );
-				}
-				DragOut( -1, def->GetName() );
 			}
 			ImGui::EndChild();
 			ImGui::EndTabItem();
@@ -3977,6 +4107,7 @@ static void DrawContentBrowser()
 
 	ImGui::End();
 }
+
 
 // the areas and portals the last build made (maps/<level>.proc: interAreaPortals)
 static void LoadPortals( const char* mapName )
@@ -7744,7 +7875,16 @@ static void MakePortal()
 		}
 	}
 	document.EndChange();
-	Status( "Made a portal. Build (Ctrl+B), then turn on Areas in the view bar to see the areas it splits." );
+	// a portal is invisible in the game: show tool surfaces so it doesn't vanish from the view too
+	if( !editor_toolSurfaces.GetBool() )
+	{
+		editor_toolSurfaces.SetBool( true );
+		Status( "Made a portal. Tool surfaces are now shown (the eye in the view bar) so you can see it. Build (Ctrl+B), then turn on Areas to see the areas it splits." );
+	}
+	else
+	{
+		Status( "Made a portal. Build (Ctrl+B), then turn on Areas in the view bar to see the areas it splits." );
+	}
 	Help::Event( "portal.made" );
 }
 
@@ -8148,7 +8288,15 @@ static void DrawContextBar()
 	idStr hint;
 	bool clipOptions = false;
 	bool drawOptions = false;
-	if( gizmoMode == GIZMO_BRUSH )
+	if( linkPicking )
+	{
+		hint = "Click the thing this one should set off. Esc cancels.";
+		if( ImGui::IsKeyPressed( ImGuiKey_Escape ) )
+		{
+			linkPicking = false;
+		}
+	}
+	else if( gizmoMode == GIZMO_BRUSH )
 	{
 		hint = planView ? "Drag on empty space to draw. Drag things to move them." : "Drag a footprint on the floor, let go, move the mouse for height, click. Esc cancels.";
 		drawOptions = planView;
@@ -10855,6 +11003,25 @@ static void EditorCheckProject_f( const idCmdArgs& args )
 }
 
 // editorPlace <classname> <x> <y> <z> [key value]...: add a thing (selected)
+// links two things as Link to... does: editorLink <from name> <to name>
+static void EditorLink_f( const idCmdArgs& args )
+{
+	if( args.Argc() < 3 )
+	{
+		common->Printf( "usage: editorLink <from name> <to name>\n" );
+		return;
+	}
+	const int from = EntityIndexByName( args.Argv( 1 ) );
+	const int to = EntityIndexByName( args.Argv( 2 ) );
+	if( from <= 0 || to <= 0 )
+	{
+		common->Printf( "editorLink: no thing named %s\n", from <= 0 ? args.Argv( 1 ) : args.Argv( 2 ) );
+		return;
+	}
+	linkSource = from;
+	FinishLinkPick( Selection( to ) );
+}
+
 static void EditorPlace_f( const idCmdArgs& args )
 {
 	if( args.Argc() < 5 || ( args.Argc() - 5 ) % 2 != 0 || !document.IsOpen() )
@@ -10901,6 +11068,7 @@ static void RegisterProblemCommands()
 	cmdSystem->AddCommand( "editorProblems", EditorProblems_f, CMD_FL_SYSTEM, "lists the open level's problems" );
 	cmdSystem->AddCommand( "editorFixProblem", EditorFixProblem_f, CMD_FL_SYSTEM, "applies the fix of the first problem with the given code" );
 	cmdSystem->AddCommand( "editorCheckProject", EditorCheckProject_f, CMD_FL_SYSTEM, "checks every level in the project for problems" );
+	cmdSystem->AddCommand( "editorLink", EditorLink_f, CMD_FL_SYSTEM, "links one thing to another as the Links card's Link to... does: editorLink <from name> <to name>" );
 	cmdSystem->AddCommand( "editorPlace", EditorPlace_f, CMD_FL_SYSTEM, "adds a thing: editorPlace <classname> <x> <y> <z> [key value]..." );
 	cmdSystem->AddCommand( "editorSetKey", EditorSetKey_f, CMD_FL_SYSTEM, "changes a setting of the selected thing" );
 	cmdSystem->AddCommand( "editorLiveChanges", EditorLiveChanges_f, CMD_FL_SYSTEM, "lists what the changes made while paused did to the running game (show: open the list over the view)" );

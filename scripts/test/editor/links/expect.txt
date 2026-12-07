@@ -1,0 +1,6 @@
+# the first link goes in target, the next in target1, and a link twice is refused
+Editor: relay_a now links to start_b (target).
+Editor: relay_a already links to start_b.
+Editor: relay_a now links to null_c (target1).
+# the links name things that exist
+!linked: problem: warning broken_link
