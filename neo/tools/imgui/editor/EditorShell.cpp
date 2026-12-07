@@ -54,12 +54,12 @@ idCVar editor_gridSize( "editor_gridSize", "8", CVAR_SYSTEM | CVAR_ARCHIVE | CVA
 idCVar editor_showWelcome( "editor_showWelcome", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "show the Getting started window when the editor opens" );
 idCVar editor_snap( "editor_snap", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "snap moves to the editor grid" );
 idCVar editor_playFrom( "editor_playFrom", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_INTEGER | CVAR_NOCHEAT, "where Play puts you: 0 = the player start, 1 = where the editor camera is", 0, 1 );
-extern idCVar editor_toolSurfaces;
 
 extern idCVar r_materialPath;
 
 namespace DaedalusEditor
 {
+extern idCVar editor_toolSurfaces;	// EditorView.cpp
 
 /*
 ===============================================================================
