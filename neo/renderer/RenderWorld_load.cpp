@@ -764,7 +764,10 @@ bool idRenderWorldLocal::InitFromMap( const char* name )
 			common->Printf( "idRenderWorldLocal::InitFromMap: retaining existing map\n" );
 			FreeDefs();
 			TouchWorldModels();
-			AddWorldModelEntities();
+			if( !structureOnly )
+			{
+				AddWorldModelEntities();
+			}
 			ClearPortalStates();
 			SetupLightGrid();
 			return true;
@@ -948,7 +951,10 @@ bool idRenderWorldLocal::InitFromMap( const char* name )
 	// find the points where we can early-our of reference pushing into the BSP tree
 	CommonChildrenArea_r( &areaNodes[0] );
 
-	AddWorldModelEntities();
+	if( !structureOnly )
+	{
+		AddWorldModelEntities();
+	}
 	ClearPortalStates();
 	SetupLightGrid();
 

@@ -225,6 +225,11 @@ public:
 	//-----------------------
 
 	idStr					mapName;				// ie: maps/tim_dm2.proc, written to demoFile
+
+	// Daedalus: the editor's view takes only a built level's areas, portals and BSP nodes,
+	// so lights and models are culled by area as in the game; it draws its own brushes,
+	// and anything outside every area (new or moved since the build) is put in all of them
+	bool					structureOnly = false;
 	ID_TIME_T				mapTimeStamp;			// for fast reloads of the same level
 
 	areaNode_t* 			areaNodes;

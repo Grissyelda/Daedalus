@@ -46,6 +46,7 @@ static const idVec4 COLOR_DOOR( 0.72f, 0.55f, 1.0f, 1.0f );	// violet, apart fro
 static const char* TOOL_MATERIAL = "editor/toolsurface";
 
 idCVar editor_toolSurfaces( "editor_toolSurfaces", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "show surfaces that are invisible in the game (caulk, clip, portals, triggers) in the editor view" );
+idCVar editor_useAreas( "editor_useAreas", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "the editor view uses the areas and portals of the level's last build (its .proc) to draw only what the camera can see, as the game does" );
 idCVar editor_lightDistance( "editor_lightDistance", "2048", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NOCHEAT, "the editor view leaves out lights whose reach is further than this from the camera (0 shows every light); a big level has hundreds, and with no areas in the view each one lights and shadows everything it reaches", 0.0f, 100000.0f );
 idCVar editor_lookSensitivity( "editor_lookSensitivity", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NOCHEAT, "how fast the editor camera turns with the mouse", 0.1f, 10.0f );
 
@@ -463,8 +464,23 @@ void View::Sync( const Document& doc )
 	builtMap = doc.Map();
 	builtRevision = doc.Revision();
 
-	// start from an empty world each time: this also frees the light/entity interaction table
-	world->InitFromMap( NULL );
+	// start from an empty world each time: this also frees the light/entity interaction table.
+	// With the level's last build, the world takes its areas and portals (not its geometry, the
+	// view draws its own brushes), so lights and models are culled by area as in the game; a big
+	// level has hundreds of lights. Reloading the same build is cheap: only the defs are freed.
+	static_cast<idRenderWorldLocal*>( world )->structureOnly = true;
+	const idStr procName = va( "maps/%s", doc.Name() );
+	if( editor_useAreas.GetBool() && doc.Name()[0] != '\0' && fileSystem->GetFileLength( procName + ".proc" ) > 0 )
+	{
+		if( !world->InitFromMap( procName ) )
+		{
+			world->InitFromMap( NULL );
+		}
+	}
+	else
+	{
+		world->InitFromMap( NULL );
+	}
 
 	const idMapFile* map = doc.Map();
 	if( map == NULL )

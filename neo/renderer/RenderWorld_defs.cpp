@@ -193,6 +193,15 @@ void R_CreateEntityRefs( idRenderEntityLocal* entity )
 
 	// push the model frustum down the BSP tree into areas
 	entity->world->PushFrustumIntoTree( entity, NULL, entity->inverseBaseModelProject, bounds_unitCube );
+
+	// Daedalus: in the editor's view, something outside every built area is still drawn
+	if( entity->entityRefs == NULL && entity->world->structureOnly )
+	{
+		for( int i = 0; i < entity->world->numPortalAreas; i++ )
+		{
+			entity->world->AddEntityRefToArea( entity, &entity->world->portalAreas[i] );
+		}
+	}
 }
 
 /*
@@ -723,6 +732,15 @@ void R_CreateLightRefs( idRenderLightLocal* light )
 	{
 		// push the light frustum down the BSP tree into areas
 		light->world->PushFrustumIntoTree( NULL, light, light->inverseBaseLightProject, bounds_zeroOneCube );
+	}
+
+	// Daedalus: in the editor's view, a light outside every built area still lights
+	if( light->references == NULL && light->world->structureOnly )
+	{
+		for( int i = 0; i < light->world->numPortalAreas; i++ )
+		{
+			light->world->AddLightRefToArea( light, &light->world->portalAreas[i] );
+		}
 	}
 
 	R_CreateLightDefFogPortals( light );
