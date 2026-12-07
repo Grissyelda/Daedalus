@@ -1248,20 +1248,84 @@ static void AddSampler( rapidjson::Value& anim, rapidjson::Document::AllocatorTy
 	anim["channels"].PushBack( channel, alloc );
 }
 
-// for a skinned model: the skin's root when the file leaves it out, joints as
-// translation, rotation and scale (animations can't move a matrix), and the "af_pose"
-// animation a ragdoll is set up from
-static void PrepareSkeleton( gltfSource_t& src, idStrList& warnings )
+// does the skeleton have the "origin" joint DOOM 3's figures hang from?
+static bool HasOriginJoint( const skeleton_t& skel )
+{
+	for( int j = 0; j < skel.names.Num(); j++ )
+	{
+		if( skel.names[j] == "origin" )
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// for a skinned model: a node above the top bone and the skin's root when the file leaves
+// them out, joints as translation, rotation and scale (animations can't move a matrix), and
+// the "af_pose" animation a ragdoll is set up from. Returns true when the engine should add
+// an "origin" joint above the skeleton (the game's ragdolls hang from one).
+static bool PrepareSkeleton( gltfSource_t& src, idStrList& warnings )
 {
 	rapidjson::Document::AllocatorType& alloc = src.doc.GetAllocator();
 	skeleton_t skel;
 	idStr error;
 	if( !ReadSkeleton( src.doc, skel, error ) )
 	{
-		return;
+		return false;
 	}
 	rapidjson::Value& nodes = src.doc["nodes"];
+
+	// the engine puts its origin joint under the node holding the top bone, so there must be one
+	for( int j = 0; j < skel.nodes.Num(); j++ )
+	{
+		if( skel.parents[j] >= 0 )
+		{
+			continue;
+		}
+		const int top = skel.nodes[j];
+		bool held = false;
+		for( rapidjson::SizeType i = 0; i < nodes.Size() && !held; i++ )
+		{
+			if( nodes[i].HasMember( "children" ) && nodes[i]["children"].IsArray() )
+			{
+				for( rapidjson::SizeType k = 0; k < nodes[i]["children"].Size(); k++ )
+				{
+					held |= nodes[i]["children"][k].IsInt() && nodes[i]["children"][k].GetInt() == top;
+				}
+			}
+		}
+		if( held )
+		{
+			continue;
+		}
+		const int holder = ( int )nodes.Size();
+		rapidjson::Value node( rapidjson::kObjectType );
+		node.AddMember( "name", "Armature", alloc );
+		rapidjson::Value kids( rapidjson::kArrayType );
+		kids.PushBack( top, alloc );
+		node.AddMember( "children", kids, alloc );
+		nodes.PushBack( node, alloc );
+		if( src.doc.HasMember( "scenes" ) && src.doc["scenes"].IsArray() )
+		{
+			rapidjson::Value& scenes = src.doc["scenes"];
+			for( rapidjson::SizeType sc = 0; sc < scenes.Size(); sc++ )
+			{
+				if( scenes[sc].HasMember( "nodes" ) && scenes[sc]["nodes"].IsArray() )
+				{
+					for( rapidjson::SizeType k = 0; k < scenes[sc]["nodes"].Size(); k++ )
+					{
+						if( scenes[sc]["nodes"][k].IsInt() && scenes[sc]["nodes"][k].GetInt() == top )
+						{
+							scenes[sc]["nodes"][k].SetInt( holder );
+						}
+					}
+				}
+			}
+		}
+	}
 	rapidjson::Value& skin = src.doc["skins"][0];
+	const bool addOrigin = !HasOriginJoint( skel );
 
 	// the engine looks for the skeleton's root by the skin's name when it isn't given
 	if( !skin.HasMember( "skeleton" ) )
@@ -1336,7 +1400,7 @@ static void PrepareSkeleton( gltfSource_t& src, idStrList& warnings )
 		{
 			if( anims[i].HasMember( "name" ) && anims[i]["name"].IsString() && idStr::Cmp( anims[i]["name"].GetString(), RAGDOLL_POSE ) == 0 )
 			{
-				return;		// the model has its own
+				return addOrigin;		// the model has its own
 			}
 		}
 	}
@@ -1368,6 +1432,7 @@ static void PrepareSkeleton( gltfSource_t& src, idStrList& warnings )
 	src.doc["animations"].PushBack( anim, alloc );
 	Align4( src.bin, 0 );
 	src.doc["buffers"][0]["byteLength"].SetInt( src.bin.Num() );
+	return addOrigin;
 }
 
 // the bytes of a picture a material uses, by texture index
@@ -2326,7 +2391,7 @@ static bool WriteSettings( const model_t& m, const idStrList& cache )
 	if( m.sourceType != "obj" && m.sourceType != "fbx" )
 	{
 		// read by the engine when it loads the model (see Model_gltf.cpp)
-		text += va( "options - scale %g - rotate %g\n", scale, m.turn );	// the option reader wants "-" and the name apart
+		text += va( "options - scale %g - rotate %g%s\n", scale, m.turn, m.addOrigin ? " - addorigin" : "" );	// the option reader wants "-" and the name apart
 	}
 	for( int i = 0; i < cache.Num(); i++ )
 	{
@@ -2535,7 +2600,7 @@ static bool DoImport( model_t& m, idStr& message, bool isNew )
 		m.skinned = src.doc.HasMember( "skins" ) && src.doc["skins"].IsArray() && src.doc["skins"].Size() > 0;
 		if( m.skinned )
 		{
-			PrepareSkeleton( src, warnings );
+			m.addOrigin = PrepareSkeleton( src, warnings );
 		}
 		GltfMaterials( src, mats, warnings );
 		WriteGlb( src, modelBytes );
@@ -2810,11 +2875,15 @@ static bool BuildRagdoll( const model_t& m, const skeleton_t& skel, idStr& afTex
 	b.stepLength = 0.12f * b.height;
 	b.minLength = 0.04f * b.height;
 
-	// from the top bone; any other top bones hang from the first body
+	// from the top bone; any other top bones hang from the first body. The first body is
+	// fixed to the "origin" joint (the game's rule): the engine's own above the skeleton,
+	// unless the skeleton has one, which then isn't a bone of its own.
+	const bool hasOrigin = HasOriginJoint( skel );
 	idList<int> roots;
 	for( int j = 0; j < skel.names.Num(); j++ )
 	{
-		if( skel.parents[j] < 0 )
+		const int p = skel.parents[j];
+		if( p < 0 ? skel.names[j] != "origin" : ( skel.names[p] == "origin" && skel.parents[p] < 0 ) )
 		{
 			roots.Append( j );
 		}
@@ -2862,29 +2931,14 @@ static bool BuildRagdoll( const model_t& m, const skeleton_t& skel, idStr& afTex
 		// the body the others hang from (hips, chest) is wider than a limb
 		const float width = body.children.Num() >= 2 ? idMath::ClampFloat( 0.06f * b.height, 0.14f * b.height, 0.5f * length ) :
 							idMath::ClampFloat( 0.03f * b.height, 0.1f * b.height, 0.3f * length );
-		idStr contained = va( "*%s", s );
-		if( i == 0 )
-		{
-			// the first body also holds any short top bones that didn't get bodies of their own
-			for( int r = 1; r < roots.Num(); r++ )
-			{
-				bool hasBody = false;
-				for( int k = 0; k < b.bodies.Num(); k++ )
-				{
-					hasBody |= b.bodies[k].start == roots[r];
-				}
-				if( !hasBody )
-				{
-					contained += va( " *%s", skel.names[roots[r]].c_str() );
-				}
-			}
-		}
+		// the first body holds everything from the origin down that no other body does
+		idStr contained = va( "*%s", i == 0 ? "origin" : s );
 		for( int k = 0; k < body.children.Num(); k++ )
 		{
 			contained += va( " -*%s", skel.names[b.bodies[body.children[k]].start].c_str() );
 		}
 		afText += va( "\nbody \"%s\" {\n", s );
-		afText += va( "\tjoint \"%s\"\n", s );
+		afText += va( "\tjoint \"%s\"\n", i == 0 ? "origin" : s );
 		afText += "\tmod orientation\n";
 		afText += va( "\tmodel bone( joint( \"%s\" ), joint( \"%s\" ), %g )\n", s, e, width );
 		afText += va( "\torigin bonecenter( \"%s\", \"%s\" )\n", s, e );
@@ -2914,7 +2968,7 @@ static bool BuildRagdoll( const model_t& m, const skeleton_t& skel, idStr& afTex
 
 	defText = "// Written by Daedalus for the model's ragdoll. Daedalus writes it again when the model is updated.\n\n";
 	defText += va( "model %s {\n", afName.c_str() );
-	defText += va( "\toptions - scale %g - rotate %g\n", scale, m.turn );
+	defText += va( "\toptions - scale %g - rotate %g%s\n", scale, m.turn, hasOrigin ? "" : " - addorigin" );	// as the .import says
 	defText += va( "\tmesh %s\n", m.model.c_str() );
 	idStr pose = m.model;
 	pose.StripFileExtension();

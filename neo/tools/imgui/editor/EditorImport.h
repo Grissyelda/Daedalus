@@ -70,6 +70,7 @@ struct model_t
 	int			textures = 0;
 	int			meshes = 0;
 	bool		skinned = false;
+	bool		addOrigin = false;	// a skinned glTF without an "origin" joint: the engine adds one (set on import)
 	idStrList	warnings;		// things the import couldn't do, shown in Problems
 
 	// watching the source

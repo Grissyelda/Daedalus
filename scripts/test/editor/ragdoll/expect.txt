@@ -1,8 +1,8 @@
 # the ragdoll follows the skeleton: hips, chest and neck, two arms of two bodies, two legs of three
 Editor: Made a ragdoll of figure: 13 bodies from 19 bones
 ragdoll figure: 13 bodies, 12 joints
-# the hips body runs up the spine and holds the short joints; legs and chest hang from it
-ragdoll body Hips: *Hips -*L_Thigh -*R_Thigh -*Chest
+# the hips body runs up the spine; fixed to the origin joint (the game needs that), it holds the short joints. Legs and chest hang from it
+ragdoll body Hips: *origin -*L_Thigh -*R_Thigh -*Chest
 ragdoll body Chest: *Chest -*L_Arm -*R_Arm -*Neck
 ragdoll body L_Foot: *L_Foot
 ragdoll joint L_Shin: L_Shin to L_Thigh
