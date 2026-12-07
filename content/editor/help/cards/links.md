@@ -1,6 +1,8 @@
 @order 7
 # Links card
 
+> The Links card shows at **Understand** and above. At **Create** it is a quiet **More: Links** line you can click to open it.
+
 Things in a level set each other off: a switch opens a door, a trigger starts a monster, a speaker plays when a relay fires. The **Links** card shows what the selected thing sets off, what it rides on (it moves with), and what sets it off.
 
 - **Link to...** then click the other thing in the view: this one now sets it off. The other thing gets a name if it has none.

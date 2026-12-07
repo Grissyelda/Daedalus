@@ -3766,9 +3766,11 @@ static void DrawLinksCard( idMapEntity* ent )
 	{
 		return;
 	}
-	if( UI::BeginCard( "links", ICON_DETACH, "Links", "What this thing sets off or rides on, and what sets it off. The view draws links as arrows: yellow from the selection, orange to it." ) )
+	// Links are wiring, not making: at Create they stay a quiet "More: Links" line, so a new
+	// level maker isn't asked to understand targets before the When/Do cards give them a friendlier way
+	if( UI::BeginCardAt( 1, "links", ICON_DETACH, "Links", "What this thing sets off or rides on, and what sets it off. The view draws links as arrows: yellow from the selection, orange to it.", true ) )
 	{
-		const bool showKeys = UI::Depth() >= 1;
+		const bool showKeys = UI::Depth() >= 2;
 		const idStr myName = ent->epairs.GetString( "name" );
 		idStr removeKey;
 		bool any = false;
@@ -3966,11 +3968,11 @@ static void DrawSoundCard( idMapEntity* ent )
 		UI::Tip( "Louder or quieter than the sound was made; 0 leaves it as it is" );
 
 		SoundCheckbox( ent, "s_looping", "Loops", "Plays over and over, like a machine's hum" );
-		SoundCheckbox( ent, "s_waitfortrigger", "Waits until set off", "Silent until something linked to it sets it off (see Links)" );
 		SoundCheckbox( ent, "s_omni", "Same from every side", "Sounds the same whichever way the player faces, like a room's hum" );
 
 		if( UI::Depth() >= 1 )
 		{
+			SoundCheckbox( ent, "s_waitfortrigger", "Waits until set off", "Silent until something linked to it sets it off (see Links)" );
 			float range[2] = { ent->epairs.GetFloat( "s_mindistance" ), ent->epairs.GetFloat( "s_maxdistance" ) };
 			UI::FieldLabel( "Range" );
 			if( ImGui::DragFloat2( "##range", range, 0.25f, 0.0f, 200.0f, "%.1f" ) )
