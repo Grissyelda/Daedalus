@@ -3657,6 +3657,125 @@ static void DrawLinksCard( idMapEntity* ent )
 	UI::EndCard();
 }
 
+// sounds: DOOM 3's speakers (and anything with a sound set) play a sound shader
+static char soundFilter[64] = "";
+
+static void PreviewSound( const char* shader )
+{
+	if( shader != NULL && shader[0] != '\0' && common->MenuSW() != NULL )
+	{
+		common->MenuSW()->PlayShaderDirectly( shader );
+	}
+}
+
+static void SoundCheckbox( idMapEntity* ent, const char* key, const char* label, const char* tip )
+{
+	bool value = ent->epairs.GetBool( key );
+	if( ImGui::Checkbox( label, &value ) )
+	{
+		document.BeginChange( label );
+		if( value )
+		{
+			ent->epairs.SetBool( key, true );
+		}
+		else
+		{
+			ent->epairs.Delete( key );
+		}
+		document.EndChange();
+	}
+	UI::Tip( tip );
+}
+
+static void DrawSoundCard( idMapEntity* ent )
+{
+	if( UI::BeginCard( "sound", ICON_PLAY, "Sound", "What this plays, how loud and how far it carries." ) )
+	{
+		const char* shader = ent->epairs.GetString( "s_shader" );
+		UI::FieldLabel( "Sound" );
+		const float playWidth = ImGui::GetFrameHeight();
+		if( ImGui::Button( va( "%s##soundpick", shader[0] != '\0' ? shader : "None" ), ImVec2( ImGui::GetContentRegionAvail().x - playWidth - ImGui::GetStyle().ItemSpacing.x, 0 ) ) )
+		{
+			soundFilter[0] = '\0';
+			ImGui::OpenPopup( "soundpick" );
+		}
+		ImGui::SameLine();
+		if( UI::IconButton( "preview", ICON_PLAY, "Listen", false, shader[0] != '\0' ) )
+		{
+			PreviewSound( shader );
+		}
+		if( ImGui::BeginPopup( "soundpick" ) )
+		{
+			UI::SearchField( "##soundfilter", soundFilter, sizeof( soundFilter ), "Find a sound" );
+			ImGui::BeginChild( "sounds", ImVec2( 380.0f * UI::Scale(), 340.0f * UI::Scale() ) );
+			const int count = declManager->GetNumDecls( DECL_SOUND );
+			int shown = 0;
+			for( int i = 0; i < count && shown < 400; i++ )
+			{
+				const idDecl* decl = declManager->DeclByIndex( DECL_SOUND, i, false );
+				if( decl == NULL || ( soundFilter[0] != '\0' && idStr::FindText( decl->GetName(), soundFilter, false ) < 0 ) )
+				{
+					continue;
+				}
+				shown++;
+				ImGui::PushID( i );
+				if( UI::IconButton( "listen", ICON_PLAY, "Listen" ) )
+				{
+					PreviewSound( decl->GetName() );
+				}
+				ImGui::SameLine();
+				if( ImGui::Selectable( decl->GetName(), idStr::Icmp( decl->GetName(), shader ) == 0 ) )
+				{
+					document.BeginChange( "Sound" );
+					ent->epairs.Set( "s_shader", decl->GetName() );
+					document.EndChange();
+					ImGui::CloseCurrentPopup();
+				}
+				ImGui::PopID();
+			}
+			if( shown >= 400 )
+			{
+				ImGui::TextDisabled( "Type to narrow the list down." );
+			}
+			else if( shown == 0 )
+			{
+				ImGui::TextDisabled( count == 0 ? "This project has no sounds." : "No sound has that in its name." );
+			}
+			ImGui::EndChild();
+			ImGui::EndPopup();
+		}
+
+		float volume = ent->epairs.GetFloat( "s_volume" );
+		UI::FieldLabel( "Volume" );
+		if( ImGui::SliderFloat( "##volume", &volume, -40.0f, 20.0f, "%+.0f dB" ) )
+		{
+			ent->epairs.SetFloat( "s_volume", idMath::Rint( volume ) );
+			document.EndChange();
+		}
+		UndoBracket( "Sound volume" );
+		UI::Tip( "Louder or quieter than the sound was made; 0 leaves it as it is" );
+
+		SoundCheckbox( ent, "s_looping", "Loops", "Plays over and over, like a machine's hum" );
+		SoundCheckbox( ent, "s_waitfortrigger", "Waits until set off", "Silent until something linked to it sets it off (see Links)" );
+		SoundCheckbox( ent, "s_omni", "Same from every side", "Sounds the same whichever way the player faces, like a room's hum" );
+
+		if( UI::Depth() >= 1 )
+		{
+			float range[2] = { ent->epairs.GetFloat( "s_mindistance" ), ent->epairs.GetFloat( "s_maxdistance" ) };
+			UI::FieldLabel( "Range" );
+			if( ImGui::DragFloat2( "##range", range, 0.25f, 0.0f, 200.0f, "%.1f" ) )
+			{
+				ent->epairs.SetFloat( "s_mindistance", range[0] );
+				ent->epairs.SetFloat( "s_maxdistance", range[1] );
+				document.EndChange();
+			}
+			UndoBracket( "Sound range" );
+			UI::Tip( "Full volume within the first distance, silent beyond the second (s_mindistance, s_maxdistance); 0 uses the sound's own" );
+		}
+	}
+	UI::EndCard();
+}
+
 static void DrawEntityInspector( idMapEntity* ent )
 {
 	const char* classname = ent->epairs.GetString( "classname" );
@@ -3682,6 +3801,10 @@ static void DrawEntityInspector( idMapEntity* ent )
 	if( !isWorld && ent->GetNumPrimitives() == 0 && Import::IsModelFile( ent->epairs.GetString( "model" ) ) )
 	{
 		DrawModelCard( ent );
+	}
+	if( !isWorld && ( idStr::Icmp( classname, "speaker" ) == 0 || ent->epairs.FindKey( "s_shader" ) != NULL ) )
+	{
+		DrawSoundCard( ent );
 	}
 	if( !isWorld )
 	{
