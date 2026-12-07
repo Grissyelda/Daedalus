@@ -138,7 +138,8 @@ void idGuiModel::EmitSurfaces( float modelMatrix[16], float modelViewMatrix[16],
 		drawSurf_t* drawSurf = ( drawSurf_t* )R_FrameAlloc( sizeof( *drawSurf ), FRAME_ALLOC_DRAW_SURFACE );
 
 		drawSurf->numIndexes = guiSurf.numIndexes;
-		drawSurf->ambientCache = vertexBlock;
+		// each surface's indexes count from its own first vertex
+		drawSurf->ambientCache = vertexBlock + ( ( int64 )( guiSurf.firstVert * sizeof( idDrawVert ) ) << VERTCACHE_OFFSET_SHIFT );
 		// build a vertCacheHandle_t that points inside the allocated block
 		drawSurf->indexCache = indexBlock + ( ( int64 )( guiSurf.firstIndex * sizeof( triIndex_t ) ) << VERTCACHE_OFFSET_SHIFT );
 		drawSurf->jointCache = 0;
@@ -352,19 +353,43 @@ void idGuiModel::EmitImGui( ImDrawData* drawData )
 	idVec2 scaleToVirtual( ( float )renderSystem->GetVirtualWidth() / sysWidth, ( float )renderSystem->GetVirtualHeight() / sysHeight );
 
 	ImGuiIO& io = ImGui::GetIO();
+	static idList<triIndex_t> cmdIndexBuffer;
 
 	for( int a = 0; a < drawData->CmdListsCount; a++ )
 	{
 		const ImDrawList* cmd_list = drawData->CmdLists[a];
-		const ImDrawIdx* indexBufferOffset = &cmd_list->IdxBuffer.front();
-
-		int numVerts = cmd_list->VtxBuffer.size();
 
 		for( int b = 0; b < cmd_list->CmdBuffer.size(); b++ )
 		{
 			const ImDrawCmd* pcmd = &cmd_list->CmdBuffer[b];
 
-			int numIndexes = pcmd->ElemCount;
+			const int numIndexes = pcmd->ElemCount;
+			if( numIndexes == 0 || pcmd->UserCallback )
+			{
+				if( pcmd->UserCallback )
+				{
+					pcmd->UserCallback( cmd_list, pcmd );
+				}
+				continue;
+			}
+
+			// Daedalus: copy only the vertices this command uses (every command used to copy
+			// the whole list again, so a busy window filled the GUI buffer and the UI vanished)
+			const ImDrawIdx* cmdIndexes = &cmd_list->IdxBuffer[pcmd->IdxOffset];
+			int lowest = 0x7fffffff;
+			int highest = -1;
+			for( int k = 0; k < numIndexes; k++ )
+			{
+				lowest = Min( lowest, ( int )cmdIndexes[k] );
+				highest = Max( highest, ( int )cmdIndexes[k] );
+			}
+			const int numVerts = highest - lowest + 1;
+			const int firstVert = pcmd->VtxOffset + lowest;
+			cmdIndexBuffer.SetNum( numIndexes );
+			for( int k = 0; k < numIndexes; k++ )
+			{
+				cmdIndexBuffer[k] = ( triIndex_t )( cmdIndexes[k] - lowest );
+			}
 
 			// support more than just the imGui Font texture
 			const idMaterial* mat = tr.imgGuiMaterial;
@@ -384,21 +409,16 @@ void idGuiModel::EmitImGui( ImDrawData* drawData )
 				1.0f
 			};
 
-			idDrawVert* verts = AllocTris( numVerts, indexBufferOffset, numIndexes, mat, tr.currentGLState, STEREO_DEPTH_TYPE_NONE, clipRect );
+			idDrawVert* verts = AllocTris( numVerts, cmdIndexBuffer.Ptr(), numIndexes, mat, tr.currentGLState, STEREO_DEPTH_TYPE_NONE, clipRect );
 			if( verts == NULL )
 			{
 				continue;
 			}
 
-			if( pcmd->UserCallback )
-			{
-				pcmd->UserCallback( cmd_list, pcmd );
-			}
-			else
 			{
 				for( int j = 0; j < numVerts; j++ )
 				{
-					const ImDrawVert* imVert = &cmd_list->VtxBuffer[j];
+					const ImDrawVert* imVert = &cmd_list->VtxBuffer[firstVert + j];
 
 					ALIGNTYPE16 idDrawVert tempVert;
 
@@ -411,8 +431,6 @@ void idGuiModel::EmitImGui( ImDrawData* drawData )
 					WriteDrawVerts16( &verts[j], &tempVert, 1 );
 				}
 			}
-
-			indexBufferOffset += pcmd->ElemCount;
 		}
 	}
 }
@@ -443,6 +461,7 @@ void idGuiModel::AdvanceSurf()
 
 	s.numIndexes = 0;
 	s.firstIndex = numIndexes;
+	s.firstVert = numVerts;
 
 	surfaces.Append( s );
 	surf = &surfaces[ surfaces.Num() - 1 ];
@@ -494,19 +513,23 @@ idDrawVert* idGuiModel::AllocTris( int vertCount, const triIndex_t* tempIndexes,
 
 	// break the current surface if we are changing to a new material or we can't
 	// fit the data into our allocated block
-	if( material != surf->material || glState != surf->glState || stereoType != surf->stereoType || !clipRect.Equals( surf->clipRect ) )
+	// Daedalus: indexes are 16 bits and count from the surface's first vertex; a surface that
+	// would pass 65,535 vertices starts a new one instead of wrapping (a smear across the screen)
+	const bool surfFull = numVerts + vertCount - surf->firstVert > 0x10000;
+	if( material != surf->material || glState != surf->glState || stereoType != surf->stereoType || !clipRect.Equals( surf->clipRect ) || surfFull )
 	{
 		if( surf->numIndexes )
 		{
 			AdvanceSurf();
 		}
+		surf->firstVert = numVerts;
 		surf->material = material;
 		surf->glState = glState;
 		surf->stereoType = stereoType;
 		surf->clipRect = clipRect;
 	}
 
-	int startVert = numVerts;
+	int startVert = numVerts - surf->firstVert;
 	int startIndex = numIndexes;
 
 	numVerts += vertCount;
@@ -531,5 +554,5 @@ idDrawVert* idGuiModel::AllocTris( int vertCount, const triIndex_t* tempIndexes,
 		}
 	}
 
-	return vertexPointer + startVert;
+	return vertexPointer + surf->firstVert + startVert;
 }

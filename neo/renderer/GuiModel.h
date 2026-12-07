@@ -36,6 +36,7 @@ struct guiModelSurface_t
 	uint64				glState;
 	int					firstIndex;
 	int					numIndexes;
+	int					firstVert;		// the surface's indexes count from here, so 16-bit indexes never wrap
 	stereoDepthType_t	stereoType;
 	idScreenRect		clipRect;
 };
@@ -82,8 +83,9 @@ private:
 	static const float STEREO_DEPTH_FAR;
 
 	// if we exceed these limits we stop rendering GUI surfaces
-	static const int MAX_INDEXES = ( 20000 * 6 );
-	static const int MAX_VERTS	 = ( 20000 * 4 );
+	// Daedalus: the editor's whole UI goes through here, so room for a big level's labels and icons
+	static const int MAX_INDEXES = ( 32000 * 6 );
+	static const int MAX_VERTS	 = ( 32000 * 4 );
 
 	vertCacheHandle_t			vertexBlock;
 	vertCacheHandle_t			indexBlock;

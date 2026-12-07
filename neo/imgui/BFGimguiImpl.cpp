@@ -709,6 +709,10 @@ bool Init( int windowWidth, int windowHeight )
 
 	io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 
+	// Daedalus: idGuiModel::EmitImGui honours VtxOffset, so a window with more than 65,535
+	// vertices (a big level's labels) is split by ImGui instead of wrapping its 16-bit indexes
+	io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
+
 	// Keyboard mapping. ImGui will use those indices to peek into the io.KeyDown[] array.
 	io.KeyMap[ImGuiKey_Tab] = K_TAB;
 	io.KeyMap[ImGuiKey_LeftArrow] = K_LEFTARROW;
