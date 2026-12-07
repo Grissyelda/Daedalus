@@ -578,6 +578,27 @@ void View::Sync( const Document& doc )
 				const int numJoints = re.hModel->NumJoints();
 				b.joints = ( idJointMat* )Mem_Alloc16( SIMD_ROUND_JOINTS( numJoints ) * sizeof( idJointMat ), TAG_JOINTMAT );
 				SIMDProcessor->ConvertJointQuatsToJointMats( b.joints, re.hModel->GetDefaultPose(), numJoints );
+				// a glTF model keeps each joint's pose relative to its parent (an md5 model's are
+				// already in the model's space), so put them together as the game's animator does
+				idStr ext;
+				idStr( re.hModel->Name() ).ExtractFileExtension( ext );
+				if( ( ext.Icmp( "glb" ) == 0 || ext.Icmp( "gltf" ) == 0 ) && re.hModel->GetJoints() != NULL )
+				{
+					const idMD5Joint* modelJoints = re.hModel->GetJoints();
+					idList<int> parents;
+					parents.SetNum( numJoints );
+					for( int j = 0; j < numJoints; j++ )
+					{
+						parents[j] = modelJoints[j].parent != NULL ? ( int )( modelJoints[j].parent - modelJoints ) : -1;
+					}
+					for( int j = 1; j < numJoints; j++ )
+					{
+						if( parents[j] >= 0 && parents[j] < j )
+						{
+							b.joints[j] *= b.joints[parents[j]];
+						}
+					}
+				}
 				re.numJoints = numJoints;
 				re.joints = b.joints;
 				re.bounds = re.hModel->Bounds( &re );

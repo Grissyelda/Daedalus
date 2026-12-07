@@ -1248,6 +1248,168 @@ static void AddSampler( rapidjson::Value& anim, rapidjson::Document::AllocatorTy
 	anim["channels"].PushBack( channel, alloc );
 }
 
+// the engine applies a model's size inside its skeleton's rotations, which only works at
+// size 1, so a skinned model is made the right size here and loaded at size 1: every node's
+// position, the mesh positions, the skin's bind matrices and animated positions
+static void ScaleFloats( gltfSource_t& src, int accessor, const int* components, int numComponents, float scale )
+{
+	const rapidjson::Value& accs = src.doc["accessors"];
+	if( accessor < 0 || accessor >= ( int )accs.Size() )
+	{
+		return;
+	}
+	rapidjson::Value& acc = src.doc["accessors"][accessor];
+	if( !acc.HasMember( "bufferView" ) || !acc["bufferView"].IsInt() || acc.HasMember( "sparse" ) ||
+			!acc.HasMember( "componentType" ) || acc["componentType"].GetInt() != 5126 || !acc.HasMember( "count" ) )
+	{
+		return;
+	}
+	const rapidjson::Value& view = src.doc["bufferViews"][acc["bufferView"].GetInt()];
+	const char* type = acc.HasMember( "type" ) && acc["type"].IsString() ? acc["type"].GetString() : "SCALAR";
+	const int width = !idStr::Cmp( type, "VEC2" ) ? 2 : !idStr::Cmp( type, "VEC3" ) ? 3 : !idStr::Cmp( type, "VEC4" ) ? 4 : !idStr::Cmp( type, "MAT4" ) ? 16 : 1;
+	const int stride = view.HasMember( "byteStride" ) && view["byteStride"].IsInt() ? view["byteStride"].GetInt() : width * 4;
+	const int start = ( view.HasMember( "byteOffset" ) ? view["byteOffset"].GetInt() : 0 ) + ( acc.HasMember( "byteOffset" ) ? acc["byteOffset"].GetInt() : 0 );
+	const int count = acc["count"].GetInt();
+	for( int i = 0; i < count; i++ )
+	{
+		for( int c = 0; c < numComponents; c++ )
+		{
+			const int at = start + i * stride + components[c] * 4;
+			if( at + 4 > src.bin.Num() )
+			{
+				return;
+			}
+			float v;
+			memcpy( &v, src.bin.Ptr() + at, 4 );
+			v *= scale;
+			memcpy( src.bin.Ptr() + at, &v, 4 );
+		}
+	}
+	const char* bounds[2] = { "min", "max" };
+	for( int b = 0; b < 2; b++ )
+	{
+		if( acc.HasMember( bounds[b] ) && acc[bounds[b]].IsArray() )
+		{
+			rapidjson::Value& m = acc[bounds[b]];
+			for( int c = 0; c < numComponents; c++ )
+			{
+				if( components[c] < ( int )m.Size() && m[components[c]].IsNumber() )
+				{
+					m[components[c]].SetDouble( m[components[c]].GetDouble() * scale );
+				}
+			}
+		}
+	}
+}
+
+static void BakeSkinnedScale( gltfSource_t& src, float scale )
+{
+	if( scale == 1.0f )
+	{
+		return;
+	}
+	static const int xyz[3] = { 0, 1, 2 };
+	static const int matrixTranslation[3] = { 12, 13, 14 };
+	rapidjson::Document::AllocatorType& alloc = src.doc.GetAllocator();
+	if( src.doc.HasMember( "nodes" ) && src.doc["nodes"].IsArray() )
+	{
+		rapidjson::Value& nodes = src.doc["nodes"];
+		for( rapidjson::SizeType i = 0; i < nodes.Size(); i++ )
+		{
+			if( nodes[i].HasMember( "translation" ) && nodes[i]["translation"].IsArray() )
+			{
+				for( rapidjson::SizeType k = 0; k < nodes[i]["translation"].Size(); k++ )
+				{
+					nodes[i]["translation"][k].SetDouble( nodes[i]["translation"][k].GetDouble() * scale );
+				}
+			}
+			if( nodes[i].HasMember( "matrix" ) && nodes[i]["matrix"].IsArray() && nodes[i]["matrix"].Size() == 16 )
+			{
+				for( int k = 12; k < 15; k++ )
+				{
+					nodes[i]["matrix"][k].SetDouble( nodes[i]["matrix"][k].GetDouble() * scale );
+				}
+			}
+		}
+	}
+	idList<int> done;
+	if( src.doc.HasMember( "meshes" ) && src.doc["meshes"].IsArray() )
+	{
+		const rapidjson::Value& meshes = src.doc["meshes"];
+		for( rapidjson::SizeType i = 0; i < meshes.Size(); i++ )
+		{
+			if( !meshes[i].HasMember( "primitives" ) || !meshes[i]["primitives"].IsArray() )
+			{
+				continue;
+			}
+			const rapidjson::Value& prims = meshes[i]["primitives"];
+			for( rapidjson::SizeType k = 0; k < prims.Size(); k++ )
+			{
+				if( prims[k].HasMember( "attributes" ) && prims[k]["attributes"].HasMember( "POSITION" ) && prims[k]["attributes"]["POSITION"].IsInt() )
+				{
+					const int a = prims[k]["attributes"]["POSITION"].GetInt();
+					if( done.FindIndex( a ) < 0 && done.Append( a ) >= 0 )
+					{
+						ScaleFloats( src, a, xyz, 3, scale );
+					}
+				}
+			}
+		}
+	}
+	if( src.doc.HasMember( "skins" ) && src.doc["skins"].IsArray() )
+	{
+		const rapidjson::Value& skins = src.doc["skins"];
+		for( rapidjson::SizeType i = 0; i < skins.Size(); i++ )
+		{
+			if( skins[i].HasMember( "inverseBindMatrices" ) && skins[i]["inverseBindMatrices"].IsInt() )
+			{
+				const int a = skins[i]["inverseBindMatrices"].GetInt();
+				if( done.FindIndex( a ) < 0 && done.Append( a ) >= 0 )
+				{
+					ScaleFloats( src, a, matrixTranslation, 3, scale );
+				}
+			}
+		}
+	}
+	if( src.doc.HasMember( "animations" ) && src.doc["animations"].IsArray() )
+	{
+		const rapidjson::Value& anims = src.doc["animations"];
+		for( rapidjson::SizeType i = 0; i < anims.Size(); i++ )
+		{
+			if( !anims[i].HasMember( "channels" ) || !anims[i].HasMember( "samplers" ) )
+			{
+				continue;
+			}
+			const rapidjson::Value& channels = anims[i]["channels"];
+			const rapidjson::Value& samplers = anims[i]["samplers"];
+			for( rapidjson::SizeType c = 0; c < channels.Size(); c++ )
+			{
+				const rapidjson::Value& target = channels[c]["target"];
+				if( !target.HasMember( "path" ) || !target["path"].IsString() || idStr::Cmp( target["path"].GetString(), "translation" ) != 0 )
+				{
+					continue;
+				}
+				const int sampler = channels[c]["sampler"].GetInt();
+				if( sampler >= 0 && sampler < ( int )samplers.Size() && samplers[sampler]["output"].IsInt() )
+				{
+					const int a = samplers[sampler]["output"].GetInt();
+					if( done.FindIndex( a ) < 0 && done.Append( a ) >= 0 )
+					{
+						ScaleFloats( src, a, xyz, 3, scale );
+					}
+				}
+			}
+		}
+	}
+	( void )alloc;
+}
+
+// the size a model is loaded at: skinned glTF models are made the right size when brought in
+static float LoadScale( const model_t& m )
+{
+	return m.skinned && m.sourceType != "fbx" && m.sourceType != "obj" ? 1.0f : MadeInScale( m.madeIn, m.customScale );
+}
+
 // does the skeleton have the "origin" joint DOOM 3's figures hang from?
 static bool HasOriginJoint( const skeleton_t& skel )
 {
@@ -2376,7 +2538,7 @@ static idStr Quote( const idStr& s )
 
 static bool WriteSettings( const model_t& m, const idStrList& cache )
 {
-	const float scale = MadeInScale( m.madeIn, m.customScale );
+	const float scale = LoadScale( m );
 	idStr text;
 	text += "// Daedalus import settings, written by the editor. Change them on the model's card in the Inspector.\n";
 	text += va( "source %s\n", Quote( m.source ).c_str() );
@@ -2600,6 +2762,7 @@ static bool DoImport( model_t& m, idStr& message, bool isNew )
 		m.skinned = src.doc.HasMember( "skins" ) && src.doc["skins"].IsArray() && src.doc["skins"].Size() > 0;
 		if( m.skinned )
 		{
+			BakeSkinnedScale( src, MadeInScale( m.madeIn, m.customScale ) );
 			m.addOrigin = PrepareSkeleton( src, warnings );
 		}
 		GltfMaterials( src, mats, warnings );
@@ -2838,7 +3001,7 @@ static bool BuildRagdoll( const model_t& m, const skeleton_t& skel, idStr& afTex
 
 	ragdollBuilder_t b;
 	b.skel = &skel;
-	const float scale = MadeInScale( m.madeIn, m.customScale );
+	const float scale = LoadScale( m );	// the stored model is already its size
 	idBounds bounds;
 	bounds.Clear();
 	for( int j = 0; j < skel.positions.Num(); j++ )
