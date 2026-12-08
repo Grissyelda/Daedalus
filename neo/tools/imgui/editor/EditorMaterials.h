@@ -82,6 +82,7 @@ struct settings_t
 	bool		solid = true;			// the player bumps into it
 	idStr		surface = "none";		// for footsteps and impacts: stone, metal, wood ...
 	idStr		pictures[SLOT_COUNT];	// project paths (textures/<name>/color.png), empty for none
+	idStr		id;						// its identity (decision record 0007); kept from the file when empty
 };
 
 struct preset_t

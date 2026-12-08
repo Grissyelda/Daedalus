@@ -20,6 +20,7 @@ or (at your option) any later version.
 #if defined( DAEDALUS_EDITOR )
 
 #include "EditorMaterials.h"
+#include "EditorAssets.h"
 #include "renderer/RenderCommon.h"
 
 #include "../../../libs/stb/stb_image.h"
@@ -393,7 +394,11 @@ bool Load( const char* name, settings_t& s )
 			src.ReadToken( &number );
 			value = "-" + number;
 		}
-		if( key.Icmp( "preset" ) == 0 )
+		if( key.Icmp( "id" ) == 0 )
+		{
+			s.id = value;
+		}
+		else if( key.Icmp( "preset" ) == 0 )
 		{
 			s.preset = value;
 		}
@@ -760,6 +765,10 @@ static idStr SettingsLine( const settings_t& s )
 	{
 		line += va( " %s_picture \"%s\"", slotKeys[i], s.pictures[i].c_str() );
 	}
+	if( s.id.Length() > 0 )
+	{
+		line.Insert( va( " id \"%s\"", s.id.c_str() ), idStr::Length( SETTINGS_MARK ) );
+	}
 	return line;
 }
 
@@ -833,10 +842,20 @@ static idStr MaterialText( const char* name, const settings_t& s, const idStr& r
 	return t;
 }
 
-bool Save( const char* name, const settings_t& s, idStr& error, idStr* before, idStr* after )
+bool Save( const char* name, const settings_t& given, idStr& error, idStr* before, idStr* after )
 {
 	idStr old;
 	const bool existed = ReadText( FilePath( name ), old );
+	// it keeps its identity across changes; a new material gets one
+	settings_t s = given;
+	if( s.id.Length() == 0 )
+	{
+		s.id = existed ? Assets::IdOnLine( old, SETTINGS_MARK ) : idStr();
+		if( s.id.Length() == 0 )
+		{
+			s.id = Assets::NewId();
+		}
+	}
 	if( before != NULL )
 	{
 		*before = existed ? old : idStr();

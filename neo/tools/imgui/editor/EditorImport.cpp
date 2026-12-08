@@ -18,6 +18,7 @@ or (at your option) any later version.
 #pragma hdrstop
 
 #include "EditorImport.h"
+#include "EditorAssets.h"
 
 #include "rapidjson/document.h"
 #include "rapidjson/writer.h"
@@ -2541,6 +2542,14 @@ static bool WriteSettings( const model_t& m, const idStrList& cache )
 	const float scale = LoadScale( m );
 	idStr text;
 	text += "// Daedalus import settings, written by the editor. Change them on the model's card in the Inspector.\n";
+	if( m.id.Length() > 0 )
+	{
+		text += va( "id \"%s\"\n", m.id.c_str() );
+	}
+	if( m.importedTime > 0 )
+	{
+		text += va( "imported %lld\n", ( long long )m.importedTime );
+	}
 	text += va( "source %s\n", Quote( m.source ).c_str() );
 	text += va( "type %s\n", m.sourceType.c_str() );
 	text += va( "madeIn %s\n", MadeInKey( m.madeIn ) );
@@ -2584,6 +2593,17 @@ static bool ReadSettings( const char* name, model_t& m, idStrList* cache )
 		if( token == "source" && src.ReadToken( &value ) )
 		{
 			m.source = value;
+		}
+		else if( token == "id" && src.ReadToken( &value ) )
+		{
+			m.id = value;
+		}
+		else if( token == "imported" )
+		{
+			idStr line;
+			src.ReadRestOfLine( line );
+			line.StripLeading( ' ' );
+			m.importedTime = ( ID_TIME_T )atoll( line.c_str() );
 		}
 		else if( token == "type" && src.ReadToken( &value ) )
 		{
@@ -2717,6 +2737,11 @@ static bool DoImport( model_t& m, idStr& message, bool isNew )
 	idStrList cacheIn, cacheOut;
 	model_t previous;
 	const bool hadSettings = ReadSettings( m.name, previous, &cacheIn );
+	// it keeps its identity across imports; a new model gets one
+	if( m.id.Length() == 0 )
+	{
+		m.id = ( hadSettings && previous.id.Length() > 0 ) ? previous.id : Assets::NewId();
+	}
 	// the size and turn are applied when the model loads, so a change to them reloads it
 	const bool settingsChanged = !hadSettings || previous.madeIn != m.madeIn || previous.customScale != m.customScale || previous.turn != m.turn;
 
@@ -2785,6 +2810,10 @@ static bool DoImport( model_t& m, idStr& message, bool isNew )
 		return false;
 	}
 	m.warnings = warnings;
+	{
+		int sourceLength = 0;
+		StatOSFile( osPath, m.importedTime, sourceLength );
+	}
 	if( !WriteSettings( m, cacheOut ) )
 	{
 		message = va( "Couldn't write the settings for %s.", m.name.c_str() );

@@ -23,6 +23,7 @@ or (at your option) any later version.
 #include "EditorPrefabs.h"
 #include "EditorImport.h"
 #include "EditorRules.h"
+#include "EditorAssets.h"
 #include "EditorIcons.h"
 #include "renderer/RenderCommon.h"
 
@@ -363,6 +364,13 @@ static void CheckMaterials( const idMapFile* map, idList<problem_t>& out )
 			p.text = va( "The material \"%s\" doesn't exist, so %s using it %s as a checkerboard.", troubled[i].c_str(), shapes.c_str(), uses[i] == 1 ? "shows" : "show" );
 			p.next = "Paint over it with a material that exists, or add the material (a .mtr file in materials/, or a picture of that name in textures/).";
 			p.fix = FIX_USE_MATERIAL;
+			const idStr renamed = Assets::RenamedTo( Assets::ASSET_MATERIAL, troubled[i] );
+			if( renamed.Length() > 0 )
+			{
+				p.text = va( "The material \"%s\" was renamed \"%s\", so %s using the old name %s as a checkerboard.", troubled[i].c_str(), renamed.c_str(), shapes.c_str(), uses[i] == 1 ? "shows" : "show" );
+				p.next = "Use the new name on every face in this level.";
+				p.fix = FIX_USE_RENAMED;
+			}
 		}
 		else
 		{
@@ -469,6 +477,13 @@ void CheckLevel( const idMapFile* map, levelKind_t kind, idList<problem_t>& out 
 				p.text = va( "\"%s\" plays the sound \"%s\", which isn't there, so it stays silent.", label.c_str(), soundShader );
 				p.next = "Pick another sound on its Sound card, or bring the sound in again (drag the file onto the editor).";
 				p.subject = soundShader;
+				const idStr renamed = Assets::RenamedTo( Assets::ASSET_SOUND, soundShader );
+				if( renamed.Length() > 0 )
+				{
+					p.text = va( "\"%s\" plays the sound \"%s\", which was renamed \"%s\".", label.c_str(), soundShader, renamed.c_str() );
+					p.next = "Use the new name, here and everywhere in this level.";
+					p.fix = FIX_USE_RENAMED;
+				}
 			}
 		}
 		else if( idStr::Icmp( classname, "speaker" ) == 0 )
@@ -497,6 +512,13 @@ void CheckLevel( const idMapFile* map, levelKind_t kind, idList<problem_t>& out 
 				p.text = va( "\"%s\" uses the model \"%s\", which isn't there, so the game shows a box instead.", label.c_str(), model );
 				p.next = "Bring the model in again (Kits > Bring in), or pick another model in the Inspector.";
 				p.subject = model;
+				const idStr renamed = Assets::RenamedTo( Assets::ASSET_MODEL, model );
+				if( renamed.Length() > 0 )
+				{
+					p.text = va( "\"%s\" uses the model \"%s\", which was renamed \"%s\".", label.c_str(), model, renamed.c_str() );
+					p.next = "Use the new name, here and everywhere in this level.";
+					p.fix = FIX_USE_RENAMED;
+				}
 			}
 			const Import::model_t* imported = Import::FindByModel( model );
 			if( imported != NULL && importsSeen.FindIndex( imported->name ) < 0 )

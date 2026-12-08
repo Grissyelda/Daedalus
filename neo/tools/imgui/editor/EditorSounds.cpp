@@ -20,6 +20,7 @@ or (at your option) any later version.
 #if defined( DAEDALUS_EDITOR )
 
 #include "EditorSounds.h"
+#include "EditorAssets.h"
 
 #include "../../../libs/oggvorbis/ogg/ogg.h"
 #include "../../../libs/oggvorbis/vorbis/vorbisfile.h"
@@ -372,7 +373,8 @@ static idStr ShaderText( const sound_t& s )
 	text += "\twith another name.\n";
 	text += "*/\n\n";
 	text += ShaderName( s.name ) + "\n{\n";
-	text += va( "\t// %s file \"%s\" channels %d stereo %d seconds %.2f subtitle \"%s\"\n", SETTINGS_MARK, s.file.c_str(), s.channels, s.stereo ? 1 : 0, s.seconds, Quoted( s.subtitle ).c_str() );
+	const idStr id = s.id.Length() > 0 ? idStr( va( " id \"%s\"", s.id.c_str() ) ) : idStr();
+	text += va( "\t// %s%s file \"%s\" channels %d stereo %d seconds %.2f subtitle \"%s\"\n", SETTINGS_MARK, id.c_str(), s.file.c_str(), s.channels, s.stereo ? 1 : 0, s.seconds, Quoted( s.subtitle ).c_str() );
 	if( s.subtitle.Length() > 0 )
 	{
 		text += va( "\tsubtitle \"%s\"\n", Quoted( s.subtitle ).c_str() );
@@ -398,7 +400,7 @@ static bool ParseSettings( const idStr& text, sound_t& s )
 		end++;
 	}
 	const idStr line = text.Mid( at + mark.Length(), end - at - mark.Length() );
-	idLexer src( line.c_str(), line.Length(), "sound settings", LEXFL_NOERRORS | LEXFL_NOWARNINGS | LEXFL_ALLOWPATHNAMES );
+	idLexer src( line.c_str(), line.Length(), "sound settings", LEXFL_NOERRORS | LEXFL_NOWARNINGS | LEXFL_ALLOWPATHNAMES | LEXFL_NOSTRINGCONCAT );
 	idToken key, value;
 	while( src.ReadToken( &key ) )
 	{
@@ -406,7 +408,11 @@ static bool ParseSettings( const idStr& text, sound_t& s )
 		{
 			break;
 		}
-		if( key == "file" )
+		if( key == "id" )
+		{
+			s.id = value;
+		}
+		else if( key == "file" )
 		{
 			s.file = value;
 		}
@@ -494,7 +500,17 @@ bool Save( const sound_t& s, idStr& error, bool& existedBefore, idStr* before, i
 {
 	idStr old;
 	existedBefore = ReadText( FilePath( s.name ), old );
-	const idStr text = ShaderText( s );
+	// it keeps its identity across changes; a new sound gets one
+	sound_t withId = s;
+	if( withId.id.Length() == 0 )
+	{
+		withId.id = existedBefore ? Assets::IdOnLine( old, SETTINGS_MARK ) : idStr();
+		if( withId.id.Length() == 0 )
+		{
+			withId.id = Assets::NewId();
+		}
+	}
+	const idStr text = ShaderText( withId );
 	if( before != NULL )
 	{
 		*before = existedBefore ? old : idStr();

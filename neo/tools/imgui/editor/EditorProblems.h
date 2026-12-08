@@ -62,7 +62,10 @@ enum fix_t
 	FIX_USE_MATERIAL,		// repaint every face using subject with the paint material
 	FIX_UNLINK_PIECE,		// turn a copy of a missing piece into ordinary things
 	FIX_SHOW_LEAK,			// draw the build's leak line and look along it
-	FIX_BUILD_LOG			// open the build log
+	FIX_BUILD_LOG,			// open the build log
+	FIX_NEW_ASSET_ID,		// give the asset whose file is subject an id of its own
+	FIX_REIMPORT,			// bring the model named subject in again
+	FIX_USE_RENAMED			// point every use of subject (a model, sound or material) at its new name
 };
 
 struct problem_t

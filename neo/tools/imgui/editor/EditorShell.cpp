@@ -36,6 +36,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorMaterials.h"
 #include "EditorSounds.h"
 #include "EditorRules.h"
+#include "EditorAssets.h"
 #include "EditorHelp.h"
 #include "EditorView.h"
 #include "EditorShapes.h"
@@ -2137,6 +2138,7 @@ static bool CreateProject( const char* name, int look, idStr& result )
 	f->Printf( "name \"%s\"\n", name );
 	f->Printf( "look \"%s\"\n", lookName );
 	f->Printf( "engine \"%s\"\n", ENGINE_VERSION );
+	f->Printf( "format %d\n", Assets::CurrentFormat() );
 	fileSystem->CloseFile( f );
 
 	// settings applied whenever the project is opened
@@ -12034,6 +12036,7 @@ struct levelCheck_t
 	idList<Problems::problem_t>		problems;
 };
 static idList<levelCheck_t>	projectCheck;
+static idList<Problems::problem_t>	projectAssetCheck;	// unused assets and the like (decision record 0007)
 static bool			projectChecked = false;
 static bool			playErrorsAsk = false;			// open the "Play with errors?" question
 static bool			playErrorsFromCamera = false;
@@ -12126,6 +12129,8 @@ static void RefreshProblems( bool force )
 		p.text = modelImportError;
 		p.next = "Check that the file opens in Blender (or another viewer), then bring it in again.";
 	}
+	// the project's assets: unused, copied, changed at the source (decision record 0007)
+	Assets::Check( problems, false );
 	Problems::Sort( problems );
 	Problems::Count( problems, problemErrors, problemWarnings, problemNotes );
 
@@ -12296,6 +12301,12 @@ static idStr FixLabel( const Problems::problem_t& p )
 			return ICON_FOCUS "  Show the leak";
 		case Problems::FIX_BUILD_LOG:
 			return ICON_BOOK "  Build log";
+		case Problems::FIX_NEW_ASSET_ID:
+			return ICON_OK "  Give it its own";
+		case Problems::FIX_REIMPORT:
+			return ICON_OK "  Bring in again";
+		case Problems::FIX_USE_RENAMED:
+			return ICON_OK "  Use the new name";
 		default:
 			return "";
 	}
@@ -12306,6 +12317,92 @@ static bool ProblemEntityValid( const Problems::problem_t& p )
 	const idMapFile* map = document.Map();
 	return map != NULL && p.where.entity >= 0 && p.where.entity < map->GetNumEntities() &&
 		   ( p.where.primitive < 0 || p.where.primitive < map->GetEntity( p.where.entity )->GetNumPrimitives() );
+}
+
+// a model, sound or material renamed outside the editor: every use of its old name in the
+// level gets the new one (decision record 0007); how many uses changed
+static int UseRenamed( idMapFile* map, const idStr& old )
+{
+	const idStr newModel = Assets::RenamedTo( Assets::ASSET_MODEL, old );
+	const idStr newSound = Assets::RenamedTo( Assets::ASSET_SOUND, old );
+	const idStr newMaterial = Assets::RenamedTo( Assets::ASSET_MATERIAL, old );
+	if( newModel.Length() == 0 && newSound.Length() == 0 && newMaterial.Length() == 0 )
+	{
+		return 0;
+	}
+	int changed = 0;
+	document.BeginChange( "Use the new name" );
+	const idStr soundTail = va( " : %s", old.c_str() );
+	for( int e = 0; e < map->GetNumEntities(); e++ )
+	{
+		idMapEntity* ent = map->GetEntity( e );
+		if( newModel.Length() > 0 && idStr::Icmp( ent->epairs.GetString( "model" ), old ) == 0 )
+		{
+			ent->epairs.Set( "model", newModel );
+			changed++;
+		}
+		if( newSound.Length() > 0 )
+		{
+			if( idStr::Icmp( ent->epairs.GetString( "s_shader" ), old ) == 0 )
+			{
+				ent->epairs.Set( "s_shader", newSound );
+				changed++;
+			}
+			// rules that play it: "... : <sound>"
+			idStrList keys;
+			for( int k = 0; k < ent->epairs.GetNumKeyVals(); k++ )
+			{
+				if( Rules::IsRuleKey( ent->epairs.GetKeyVal( k )->GetKey() ) )
+				{
+					keys.Append( ent->epairs.GetKeyVal( k )->GetKey() );
+				}
+			}
+			for( int k = 0; k < keys.Num(); k++ )
+			{
+				idStr value = ent->epairs.GetString( keys[k] );
+				if( value.Length() > soundTail.Length() && value.Right( soundTail.Length() ).Icmp( soundTail ) == 0 )
+				{
+					value = value.Left( value.Length() - soundTail.Length() ) + " : " + newSound;
+					ent->epairs.Set( keys[k], value );
+					changed++;
+				}
+			}
+		}
+		if( newMaterial.Length() > 0 )
+		{
+			for( int p = 0; p < ent->GetNumPrimitives(); p++ )
+			{
+				idMapPrimitive* prim = ent->GetPrimitive( p );
+				if( prim->GetType() == idMapPrimitive::TYPE_BRUSH )
+				{
+					idMapBrush* brush = static_cast<idMapBrush*>( prim );
+					for( int f = 0; f < brush->GetNumSides(); f++ )
+					{
+						if( idStr::Icmp( brush->GetSide( f )->GetMaterial(), old ) == 0 )
+						{
+							brush->GetSide( f )->SetMaterial( newMaterial );
+							changed++;
+						}
+					}
+				}
+				else if( prim->GetType() == idMapPrimitive::TYPE_PATCH && idStr::Icmp( static_cast<idMapPatch*>( prim )->GetMaterial(), old ) == 0 )
+				{
+					static_cast<idMapPatch*>( prim )->SetMaterial( newMaterial );
+					changed++;
+				}
+			}
+		}
+	}
+	if( changed == 0 )
+	{
+		document.CancelChange();
+		return 0;
+	}
+	document.EndChange();
+	const idStr now = newModel.Length() > 0 ? newModel : newSound.Length() > 0 ? newSound : newMaterial;
+	Status( va( "%s is now %s in %d place%s.", old.c_str(), now.c_str(), changed, changed == 1 ? "" : "s" ) );
+	common->Printf( "Editor: %s is now %s in %d place%s.\n", old.c_str(), now.c_str(), changed, changed == 1 ? "" : "s" );
+	return changed;
 }
 
 // carry out a problem's fix; true when the level changed
@@ -12413,6 +12510,31 @@ static bool ApplyFix( const Problems::problem_t problem )		// a copy: fixing cha
 		case Problems::FIX_BUILD_LOG:
 			showBuildLog = true;
 			return false;
+		case Problems::FIX_NEW_ASSET_ID:
+		{
+			idStr message;
+			Assets::GiveNewId( problem.subject, message );
+			Status( message );
+			common->Printf( "Editor: %s\n", message.c_str() );
+			RefreshProblems( true );
+			return false;
+		}
+		case Problems::FIX_REIMPORT:
+		{
+			idStr message;
+			Import::Reimport( problem.subject, message );
+			Status( message );
+			Assets::Invalidate();
+			RefreshProblems( true );
+			return false;
+		}
+		case Problems::FIX_USE_RENAMED:
+			if( UseRenamed( map, problem.subject ) == 0 )
+			{
+				return false;
+			}
+			view.Rebuild();
+			break;
 		default:
 			return false;
 	}
@@ -12569,7 +12691,15 @@ static void CheckEveryLevel()
 		notes += n;
 	}
 	projectChecked = true;
+	projectAssetCheck.Clear();
+	Assets::Check( projectAssetCheck, true );
 	common->Printf( "Problems: checked %d levels: %d errors, %d warnings, %d notes\n", projectCheck.Num(), errors, warnings, notes );
+	common->Printf( "  assets: %s\n", Problems::Summary( projectAssetCheck ).c_str() );
+	for( int j = 0; j < projectAssetCheck.Num(); j++ )
+	{
+		const Problems::problem_t& p = projectAssetCheck[j];
+		common->Printf( "    %s %s: %s\n", Problems::SeverityName( p.severity ), p.code.c_str(), p.text.c_str() );
+	}
 	for( int i = 0; i < projectCheck.Num(); i++ )
 	{
 		common->Printf( "  level %s: %s\n", projectCheck[i].map.c_str(), Problems::Summary( projectCheck[i].problems ).c_str() );
@@ -12654,6 +12784,27 @@ static void DrawProjectCheck()
 		ImGui::TextColored( UI::Good(), ICON_OK );
 		ImGui::SameLine();
 		ImGui::TextDisabled( "%s", clean == projectCheck.Num() ? "Every level is fine." : ( clean == 1 ? "1 other level is fine." : va( "%d other levels are fine.", clean ) ) );
+	}
+	// what nothing uses, and models brought in twice: worth a look before sharing
+	if( projectAssetCheck.Num() > 0 )
+	{
+		const bool open = ImGui::TreeNodeEx( "assets", ImGuiTreeNodeFlags_SpanAvailWidth, ICON_PROJECT "  Project assets" );
+		ImGui::SameLine();
+		ImGui::TextColored( SeverityColor( Problems::SEV_NOTE ), "%s", Problems::Summary( projectAssetCheck ).c_str() );
+		if( open )
+		{
+			if( ImGui::BeginTable( "assetproblems", 2, ImGuiTableFlags_PadOuterX ) )
+			{
+				ImGui::TableSetupColumn( "icon", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight() );
+				ImGui::TableSetupColumn( "text", ImGuiTableColumnFlags_WidthStretch );
+				for( int j = 0; j < projectAssetCheck.Num(); j++ )
+				{
+					DrawProblemRow( j, projectAssetCheck[j], false );
+				}
+				ImGui::EndTable();
+			}
+			ImGui::TreePop();
+		}
 	}
 }
 
@@ -12867,6 +13018,69 @@ static void RequestPlayWithErrors( bool fromCamera )
 	common->Printf( "Editor: Play is waiting: the level has %d error%s\n", errors, errors == 1 ? "" : "s" );
 }
 
+// a project from an older Daedalus: say what upgrading changes, and do it only when asked
+static void DrawUpgradeDialog()
+{
+	static bool asked = false;
+	static idStrList plan;
+	static int format = 0;
+	if( !asked )
+	{
+		asked = true;
+		format = Assets::ProjectFormat();
+		if( format >= 0 && format < Assets::CurrentFormat() )
+		{
+			Assets::UpgradePlan( plan );
+			ImGui::OpenPopup( "Upgrade this project?" );
+		}
+		else if( format > Assets::CurrentFormat() )
+		{
+			ImGui::OpenPopup( "Made with a newer Daedalus" );
+		}
+	}
+	ImGui::SetNextWindowSize( ImVec2( 520.0f * UI::Scale(), 0.0f ) );
+	if( ImGui::BeginPopupModal( "Upgrade this project?", NULL, ImGuiWindowFlags_NoResize ) )
+	{
+		if( Assets::ProjectFormat() >= Assets::CurrentFormat() )
+		{
+			ImGui::CloseCurrentPopup();		// upgraded meanwhile (editorUpgradeProject)
+		}
+		ImGui::TextWrapped( "This project was made with an older Daedalus. Upgrading it changes:" );
+		ImGui::Spacing();
+		for( int i = 0; i < plan.Num(); i++ )
+		{
+			ImGui::Bullet();
+			ImGui::SameLine();
+			ImGui::TextWrapped( "%s", plan[i].c_str() );
+		}
+		ImGui::Spacing();
+		Hint( "Every file it changes is copied to the project's backups folder first. Not now leaves it as it is; you'll be asked again next time." );
+		ImGui::Spacing();
+		if( UI::ColorButton( ICON_OK "  Upgrade", UI::Good() ) )
+		{
+			ImGui::CloseCurrentPopup();
+			UpgradeProjectNow();
+		}
+		ImGui::SameLine();
+		if( ImGui::Button( "Not now" ) )
+		{
+			ImGui::CloseCurrentPopup();
+		}
+		ImGui::EndPopup();
+	}
+	ImGui::SetNextWindowSize( ImVec2( 480.0f * UI::Scale(), 0.0f ) );
+	if( ImGui::BeginPopupModal( "Made with a newer Daedalus", NULL, ImGuiWindowFlags_NoResize ) )
+	{
+		ImGui::TextWrapped( "This project was made with a newer Daedalus (format %d; this one knows %d). It opens, but saving here may lose what the newer version added.", format, Assets::CurrentFormat() );
+		ImGui::Spacing();
+		if( ImGui::Button( "I understand" ) )
+		{
+			ImGui::CloseCurrentPopup();
+		}
+		ImGui::EndPopup();
+	}
+}
+
 static void DrawPlayErrorsDialog()
 {
 	if( playErrorsAsk )
@@ -12936,6 +13150,97 @@ static void DrawPlayErrorsDialog()
 	problem console commands (for tests and scripting)
 -------------------------------------------------------------------------------
 */
+
+// editorAssets: the project's assets, and what uses each (decision record 0007)
+static void EditorAssets_f( const idCmdArgs& args )
+{
+	Assets::Refresh( true );
+	const idList<Assets::asset_t>& all = Assets::All();
+	for( int i = 0; i < all.Num(); i++ )
+	{
+		const Assets::asset_t& a = all[i];
+		idList<const Assets::asset_t*> users;
+		Assets::UsedBy( a, users );
+		idStr names;
+		for( int u = 0; u < users.Num(); u++ )
+		{
+			names += va( "%s%s", u > 0 ? ", " : "", users[u]->name.c_str() );
+		}
+		common->Printf( "asset %s %s %s used by %d%s%s\n", Assets::KindName( a.kind ), a.name.c_str(), a.id.Length() > 0 ? "[id]" : "[no id]",
+						users.Num(), users.Num() > 0 ? ": " : "", names.c_str() );
+	}
+	common->Printf( "assets: %d\n", all.Num() );
+}
+
+// editorUses <asset>: what it uses, and what uses it
+static void EditorUses_f( const idCmdArgs& args )
+{
+	if( args.Argc() < 2 )
+	{
+		common->Printf( "usage: editorUses <asset name>\n" );
+		return;
+	}
+	Assets::Refresh( true );
+	const Assets::asset_t* a = Assets::Find( args.Argv( 1 ) );
+	if( a == NULL )
+	{
+		common->Printf( "editorUses: no asset named %s\n", args.Argv( 1 ) );
+		return;
+	}
+	idList<const Assets::asset_t*> list;
+	Assets::Uses( *a, list );
+	for( int i = 0; i < list.Num(); i++ )
+	{
+		common->Printf( "%s uses %s %s\n", a->name.c_str(), Assets::KindName( list[i]->kind ), list[i]->name.c_str() );
+	}
+	Assets::UsedBy( *a, list );
+	for( int i = 0; i < list.Num(); i++ )
+	{
+		common->Printf( "%s is used by %s %s\n", a->name.c_str(), Assets::KindName( list[i]->kind ), list[i]->name.c_str() );
+	}
+	for( int i = 0; i < a->madeFrom.Num(); i++ )
+	{
+		common->Printf( "%s is made from %s\n", a->name.c_str(), a->madeFrom[i].c_str() );
+	}
+}
+
+// editorProjectFormat: the project's format, and what an upgrade would change
+static void EditorProjectFormat_f( const idCmdArgs& args )
+{
+	const int format = Assets::ProjectFormat();
+	if( format < 0 )
+	{
+		common->Printf( "project format: none (engine content)\n" );
+		return;
+	}
+	common->Printf( "project format: %d (this editor writes %d)\n", format, Assets::CurrentFormat() );
+	idStrList plan;
+	Assets::UpgradePlan( plan );
+	for( int i = 0; i < plan.Num(); i++ )
+	{
+		common->Printf( "upgrade: %s\n", plan[i].c_str() );
+	}
+}
+
+static void UpgradeProjectNow()
+{
+	idStr message;
+	const bool ok = Assets::Upgrade( message );
+	Status( message );
+	common->Printf( "Editor: %s\n", message.c_str() );
+	// the open level may be one that changed: read it again, unless it has changes of its own
+	if( ok && document.IsOpen() && !document.IsDirty() )
+	{
+		const idStr name = document.Name();
+		OpenMap( name );
+	}
+}
+
+// editorUpgradeProject: back up and upgrade an older project (what Upgrade does in the dialog)
+static void EditorUpgradeProject_f( const idCmdArgs& args )
+{
+	UpgradeProjectNow();
+}
 
 // editorProblems [label]: list the open level's problems
 static void EditorProblems_f( const idCmdArgs& args )
@@ -13204,6 +13509,10 @@ static void EditorRagdollInfo_f( const idCmdArgs& args )
 static void RegisterProblemCommands()
 {
 	cmdSystem->AddCommand( "editorProblems", EditorProblems_f, CMD_FL_SYSTEM, "lists the open level's problems" );
+	cmdSystem->AddCommand( "editorAssets", EditorAssets_f, CMD_FL_SYSTEM, "lists the project's assets and what uses each" );
+	cmdSystem->AddCommand( "editorUses", EditorUses_f, CMD_FL_SYSTEM, "what an asset uses and what uses it: editorUses <name>" );
+	cmdSystem->AddCommand( "editorProjectFormat", EditorProjectFormat_f, CMD_FL_SYSTEM, "the project's format and what an upgrade would change" );
+	cmdSystem->AddCommand( "editorUpgradeProject", EditorUpgradeProject_f, CMD_FL_SYSTEM, "backs up and upgrades an older project" );
 	cmdSystem->AddCommand( "editorFixProblem", EditorFixProblem_f, CMD_FL_SYSTEM, "applies the fix of the first problem with the given code" );
 	cmdSystem->AddCommand( "editorCheckProject", EditorCheckProject_f, CMD_FL_SYSTEM, "checks every level in the project for problems" );
 	cmdSystem->AddCommand( "editorLightKind", EditorLightKind_f, CMD_FL_SYSTEM, "makes a light a point or a spot light: editorLightKind <light name> point|spot" );
@@ -13810,6 +14119,7 @@ void Draw( unsigned int mainDockSpaceId )
 	DrawImportDialog();
 	DrawNewMaterialDialog();
 	DrawPlayErrorsDialog();
+	DrawUpgradeDialog();
 	UI::DrawHighlights();
 	DrawOpenProjectDialog();
 	DrawMapNameDialog( "Save Map As", openSaveAsPopup, false );

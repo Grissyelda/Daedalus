@@ -30,6 +30,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "EditorDocument.h"
 #include "EditorRules.h"
+#include "EditorAssets.h"
 
 namespace DaedalusEditor
 {
@@ -672,6 +673,7 @@ idMapFile* ReadMapForEditing( const char* mapName )
 
 bool WriteMapForEditing( const idMapFile* map, const char* mapName )
 {
+	Assets::EnsureMapId( const_cast<idMapFile*>( map ), mapName );
 	idFile* fp = fileSystem->OpenFileWrite( va( "maps/%s.map", mapName ), "fs_basepath" );
 	if( fp == NULL )
 	{
@@ -850,6 +852,7 @@ bool Document::Save()
 		return false;
 	}
 
+	Assets::EnsureMapId( map, name );
 	idFile* fp = fileSystem->OpenFileWrite( va( "maps/%s.map", name.c_str() ), "fs_basepath" );
 	if( fp == NULL )
 	{

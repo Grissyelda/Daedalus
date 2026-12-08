@@ -12,6 +12,7 @@ A record is never rewritten once accepted. If a decision changes, add a new reco
 | [0004](0004-editor-materials.md) | Materials made in the editor: one file each, with a settings line the editor reads | Accepted |
 | [0005](0005-games-read-in-place.md) | Games people own are read where they're installed; changes go in a mod folder | Accepted |
 | [0006](0006-behavior-rules.md) | Behavior: rules live on things as keys; cards and graphs are two views of them; script is made from them | Accepted |
+| [0007](0007-asset-registry-and-project-versions.md) | Assets keep an identity in their own file; what uses what is worked out; projects carry a format and upgrade only when asked, after a backup | Proposed |
 
 ## Template
 

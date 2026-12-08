@@ -72,6 +72,8 @@ struct model_t
 	bool		skinned = false;
 	bool		addOrigin = false;	// a skinned glTF without an "origin" joint: the engine adds one (set on import)
 	idStrList	warnings;		// things the import couldn't do, shown in Problems
+	idStr		id;				// its identity (decision record 0007)
+	ID_TIME_T	importedTime = 0;	// the source's time when it was last brought in (0: not known)
 
 	// watching the source
 	ID_TIME_T	sourceTime = 0;

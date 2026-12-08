@@ -593,6 +593,7 @@ bool GameLibrary::MakeModProject( const installedGame_t& game, idStr& project, i
 	f->Printf( "// the game's own files are read from where it's installed and never changed.\n" );
 	f->Printf( "name \"%s\"\n", Name( game.kind ) );
 	f->Printf( "game \"%s\"\n", Id( game.kind ) );
+	f->Printf( "format 1\n" );		// the project format the editor writes (decision record 0007)
 	for( int i = 0; i < data.Num(); i++ )
 	{
 		f->Printf( "gameData \"%s\"\n", data[i].c_str() );
@@ -616,7 +617,7 @@ bool GameLibrary::MakeModProject( const installedGame_t& game, idStr& project, i
 
 static bool ShareLeftOut( const idStr& rel, idStr& why )
 {
-	static const char* folders[] = { "generated/", "build/", "savegames/", "screenshots/", "import/", "shared/", "demos/", "maps/autosave/" };
+	static const char* folders[] = { "generated/", "build/", "savegames/", "screenshots/", "import/", "shared/", "demos/", "maps/autosave/", "backups/" };
 	for( int i = 0; i < sizeof( folders ) / sizeof( folders[0] ); i++ )
 	{
 		if( rel.Icmpn( folders[i], ( int )strlen( folders[i] ) ) == 0 )

@@ -57,6 +57,7 @@ struct sound_t
 	bool		stereo = false;	// play both channels (music, nothing placed in the level); else the mono mix
 	float		seconds = 0.0f;
 	idStr		subtitle;		// the words on screen while it plays
+	idStr		id;				// its identity (decision record 0007)
 };
 
 bool			IsSoundFile( const char* path );		// .wav or .ogg

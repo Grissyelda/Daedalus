@@ -1,0 +1,30 @@
+# before: what an upgrade would change
+project format: 0 (this editor writes 1)
+upgrade: Give 1 material, 2 levels an identity, so renaming one doesn't lose it.
+upgrade: Write the When/Do rules in 1 level the way this version reads them.
+upgrade: Mark the project as format 1 (it says 0).
+# the upgrade: each file backed up, then changed
+upgraded materials/oldmat.mtr (an identity)
+upgraded maps/testmaps/old_level.map (an identity, rules)
+upgraded maps/testmaps/test_room.map (an identity)
+upgraded project.daedalus (format)
+Editor: Upgraded the project to format 1: 4 files changed, each backed up first in backups/
+project format: 1 (this editor writes 1)
+# the old rule reads again
+rule info_player_start_1: Show words: "Welcome" [rule1]
+# what uses what
+oldmat is used by level testmaps/old_level
+asset material oldmat [id] used by 1: testmaps/old_level
+asset level testmaps/old_level [id]
+# a copy that kept its original's identity, and the fix
+ids: problem: warning same_id
+has its own identity now.
+!fixed: problem: warning same_id
+# clean-up, in the check of every level
+note unused: Nothing in the project's levels uses the material "idmat".
+# a new level gets an identity when it's saved
+asset level testmaps/new_level [id]
+Editor: The project is up to date (format 1).
+!asset material oldmat [no id]
+!signal caught
+!Sys_Error
