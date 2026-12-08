@@ -457,9 +457,14 @@ Daedalus: a sound with words started near the listener. They stay up while it
 plays, at least two seconds and at most six (a loop shows them once).
 ========================
 */
-void idSoundSystemLocal::AddSubtitle( const char* text, int lengthMsec )
+void idSoundSystemLocal::ShowMessage( const char* text, int lengthMsec )
 {
-	if( text == NULL || text[0] == '\0' || !s_subtitles.GetBool() )
+	AddSubtitle( text, lengthMsec, true );
+}
+
+void idSoundSystemLocal::AddSubtitle( const char* text, int lengthMsec, bool always )
+{
+	if( text == NULL || text[0] == '\0' || ( !always && !s_subtitles.GetBool() ) )
 	{
 		return;
 	}

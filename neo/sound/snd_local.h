@@ -375,6 +375,11 @@ public:
 	listener_t			listener;
 	idList<idSoundEmitterLocal*, TAG_AUDIO>	emitters;
 
+	// Daedalus: subtitles of sounds started before the listener was placed (as a level spawns,
+	// before its world is the one playing); shown when it's placed
+	idStrList			pendingSubtitles;
+	idList<int>			pendingSubtitleLengths;
+
 	idSoundEmitter* 	localSound;			// for PlayShaderDirectly()
 
 	idBlockAlloc<idSoundEmitterLocal, 16>	emitterAllocator;
@@ -539,7 +544,8 @@ public:
 
 	// Daedalus: subtitles
 	virtual int				GetSubtitles( idStrList& lines );
-	void					AddSubtitle( const char* text, int lengthMsec );
+	virtual void			ShowMessage( const char* text, int lengthMsec );
+	void					AddSubtitle( const char* text, int lengthMsec, bool always = false );
 	struct subtitle_t
 	{
 		idStr	text;

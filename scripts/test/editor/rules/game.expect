@@ -1,4 +1,4 @@
-# the player starts in the zone: it sets off the light and its rules' helpers
+# the player starts in the zone: its lines' helpers go off, plain links set things off directly
 seconds for dmap
 SpawnPlayer: 0
 'lamp_c' activated by
@@ -6,6 +6,17 @@ SpawnPlayer: 0
 'zone_a_rule1' activated by
 'zone_a_rule2' activated by
 'zone_a_rule3' activated by
+message: Find the exit
+'zone_a_rule5' activated by
+# the second time the player is in the zone
+'zone_a_rule6_count' activated by
+message: Second time
+# the mover gets to the other end
+'lift_a' move done
+message: Arrived
+# the timer counts twice, then the counter sends the player away
+'count_a' activated by
+'count_a_rule1' activated by
 idTarget_Remove
 idTarget_LightFadeOut
 !signal caught

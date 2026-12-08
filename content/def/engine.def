@@ -111,6 +111,7 @@ entityDef daedalus_mover
 
 	"spawnclass"			"idDoor"
 	"no_touch"				"1"
+	"targets_on_arrival"	"1"
 	"movedir"				"-1"
 	"move_distance"			"128"
 	"time"					"2"
@@ -135,6 +136,41 @@ entityDef daedalus_button
 	"gui"					"guis/daedalus/button.gui"
 	"gui_parm1"				"Press"
 	"solid"					"1"
+}
+
+// logic you place: sets things off every few seconds
+entityDef trigger_timer
+{
+	"editor_label"			"Timer"
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"editor_logic"			"1"
+	"editor_usage"			"Goes off every few seconds and sets off what it's linked to. Setting it off turns it on, or off again."
+	"editor_var wait"		"Seconds between goes."
+	"editor_var random"		"Up to this many seconds more or less each time."
+	"editor_var start_on"	"Starts going when the level starts, when set to 1."
+
+	"spawnclass"			"idTrigger_Timer"
+	"wait"					"5"
+	"random"				"0"
+	"start_on"				"1"
+}
+
+// logic you place: counts, and goes off at a number
+entityDef trigger_count
+{
+	"editor_label"			"Counter"
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"editor_logic"			"1"
+	"editor_usage"			"Counts each time it's set off. When it gets to its number it goes off and sets off what it's linked to: three monsters dead, five switches pressed."
+	"editor_var count"		"How many times it has to be set off."
+	"editor_var repeat"		"Starts counting again afterwards, when set to 1."
+
+	"spawnclass"			"idTrigger_Count"
+	"count"					"3"
 }
 
 // plays a sound shader where it stands (a game's own speaker definition wins over this one)
@@ -204,6 +240,75 @@ entityDef target_lightfadeout
 	"editor_mins"			"-8 -8 -8"
 	"editor_maxs"			"8 8 8"
 	"spawnclass"			"idTarget_LightFadeOut"
+}
+
+entityDef target_message
+{
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"spawnclass"			"idTarget_Message"
+	"seconds"				"4"
+}
+
+entityDef target_damage
+{
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"spawnclass"			"idTarget_Damage"
+}
+
+entityDef target_checkpoint
+{
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"spawnclass"			"idTarget_Checkpoint"
+}
+
+entityDef target_endlevel
+{
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"spawnclass"			"idTarget_EndLevel"
+}
+
+entityDef target_setkeyval
+{
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"spawnclass"			"idTarget_SetKeyVal"
+}
+
+entityDef info_player_teleport
+{
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-16 -16 0"
+	"editor_maxs"			"16 16 64"
+	"spawnclass"			"idPlayerStart"
+}
+
+// how hard a rule's "Hurt the player" hurts
+entityDef damage_daedalus_little
+{
+	"damage"				"10"
+	"kickDir"				"0 0 0"
+}
+
+entityDef damage_daedalus_lot
+{
+	"damage"				"50"
+	"kickDir"				"0 0 0"
+}
+
+entityDef damage_daedalus_death
+{
+	"damage"				"10000"
+	"kickDir"				"0 0 0"
+	"noArmor"				"1"
 }
 
 // where a copy of a piece (prefab) sits in a level; the editor's handle on it. The game never spawns these.

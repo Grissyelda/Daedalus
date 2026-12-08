@@ -555,7 +555,15 @@ void CheckLevel( const idMapFile* map, levelKind_t kind, idList<problem_t>& out 
 				p.subject = kv->GetKey();
 				p.fix = FIX_REMOVE_KEY;
 			}
-			else if( findName( d.thing ) < 0 )
+			else if( Rules::DoArg( d.kind ) != Rules::ARG_NONE && Rules::DoArg( d.kind ) != Rules::ARG_AMOUNT && d.arg.Length() == 0 )
+			{
+				problem_t& p = Add( out, SEV_NOTE, "empty_rule", Selection( e ) );
+				p.text = va( "\"%s\" has a line that does nothing yet: %s.", label.c_str(), Rules::Sentence( d ).c_str() );
+				p.next = "Pick what it plays, says or goes to on its card, or remove that line.";
+				p.subject = kv->GetKey();
+				p.fix = FIX_REMOVE_KEY;
+			}
+			else if( Rules::DoNeedsThing( d.kind ) && findName( d.thing ) < 0 )
 			{
 				idStr verb = Rules::DoWord( d.kind );
 				verb.ToLower();

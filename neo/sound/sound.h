@@ -330,6 +330,10 @@ public:
 
 	// Daedalus: the subtitles of sounds playing near the listener now (s_subtitles), oldest first
 	virtual int				GetSubtitles( idStrList& lines ) = 0;
+
+	// Daedalus: words on screen the level shows (a rule's "Show words on screen"), drawn with the
+	// subtitles but shown whether or not subtitles are on
+	virtual void			ShowMessage( const char* text, int lengthMsec ) = 0;
 };
 
 extern idSoundSystem*	soundSystem;

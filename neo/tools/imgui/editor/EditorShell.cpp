@@ -1487,9 +1487,23 @@ static void EditorRedo_f( const idCmdArgs& args )
 	document.Redo();
 }
 
+// an entity by its number, or by its name
 static Selection SelectionFromArgs( const idCmdArgs& args )
 {
-	return Selection( atoi( args.Argv( 1 ) ), args.Argc() > 2 ? atoi( args.Argv( 2 ) ) : -1, args.Argc() > 3 ? atoi( args.Argv( 3 ) ) : -1 );
+	int entity = atoi( args.Argv( 1 ) );
+	const idMapFile* map = document.Map();
+	if( map != NULL && !idStr::IsNumeric( args.Argv( 1 ) ) )
+	{
+		entity = -1;
+		for( int i = 0; i < map->GetNumEntities(); i++ )
+		{
+			if( idStr::Icmp( map->GetEntity( i )->epairs.GetString( "name" ), args.Argv( 1 ) ) == 0 )
+			{
+				entity = i;
+			}
+		}
+	}
+	return Selection( entity, args.Argc() > 2 ? atoi( args.Argv( 2 ) ) : -1, args.Argc() > 3 ? atoi( args.Argv( 3 ) ) : -1 );
 }
 
 // lets tests and scripts drive the editor: editorSelect <entity> [primitive] [face]
@@ -3725,6 +3739,15 @@ static int EntityIndexByName( const char* name )
 	return -1;
 }
 
+// rules and links name things; call inside a change
+static void EnsureName( idMapEntity* ent )
+{
+	if( ent->epairs.GetString( "name" )[0] == '\0' )
+	{
+		ent->epairs.Set( "name", document.Map()->GetUniqueEntityName( ent->epairs.GetString( "classname" ) ) );
+	}
+}
+
 // links the source to what was clicked, under the first free target key
 static void FinishLinkPick( const Selection& hit )
 {
@@ -3749,6 +3772,7 @@ static void FinishLinkPick( const Selection& hit )
 		Rules::do_t d;
 		d.kind = ( Rules::doKind_t )linkRuleKind;
 		d.thing = targetName;
+		d.arg = Rules::DoDefaultArg( d.kind );
 		linkRuleKind = -1;
 		idList<Rules::do_t> dos;
 		Rules::Read( source, dos );
@@ -3761,6 +3785,7 @@ static void FinishLinkPick( const Selection& hit )
 				return;
 			}
 		}
+		EnsureName( source );
 		const idStr ruleKey = Rules::Add( source, d );
 		document.EndChange();
 		document.selection.Set( Selection( linkSource ) );
@@ -4115,69 +4140,269 @@ static void DrawSoundCard( idMapEntity* ent )
 	UI::EndCard();
 }
 
-// a thing's rules, at Create: When it goes off, Do these (decision record 0006). Plain links show
-// as "Set off"; the other Dos and any wait go in rule keys, made into DOOM 3 helpers when saved
+// the value of one Do: a sound, words, how much, a level, a setting, a function
+static bool DrawDoValue( Rules::do_t& d, int line )
+{
+	bool changed = false;
+	ImGui::SetNextItemWidth( -FLT_MIN );
+	switch( Rules::DoArg( d.kind ) )
+	{
+		case Rules::ARG_SOUND:
+		{
+			const idList<Sounds::sound_t>& sounds = Sounds::List();
+			idStr shown = d.arg;
+			if( shown.IcmpPrefix( "imported/" ) == 0 )
+			{
+				shown = shown.Right( shown.Length() - 9 );
+			}
+			if( ImGui::BeginCombo( "##sound", shown.Length() > 0 ? shown.c_str() : "Pick a sound..." ) )
+			{
+				for( int i = 0; i < sounds.Num(); i++ )
+				{
+					const idStr shader = Sounds::ShaderName( sounds[i].name );
+					if( ImGui::Selectable( sounds[i].name.c_str(), shader.Icmp( d.arg ) == 0 ) )
+					{
+						d.arg = shader;
+						changed = true;
+					}
+				}
+				if( sounds.Num() == 0 )
+				{
+					ImGui::TextDisabled( "No sounds brought in yet: drop a .wav or .ogg on the editor." );
+				}
+				ImGui::EndCombo();
+			}
+			break;
+		}
+		case Rules::ARG_AMOUNT:
+		{
+			static const char* amounts[] = { "a little", "a lot", "to death" };
+			static const char* names[] = { "little", "lot", "death" };
+			int index = 0;
+			for( int i = 0; i < 3; i++ )
+			{
+				if( d.arg.Icmp( names[i] ) == 0 )
+				{
+					index = i;
+				}
+			}
+			if( ImGui::Combo( "##amount", &index, amounts, 3 ) )
+			{
+				d.arg = names[index];
+				changed = true;
+			}
+			break;
+		}
+		case Rules::ARG_TEXT:
+		case Rules::ARG_LEVEL:
+		case Rules::ARG_KEYVAL:
+		case Rules::ARG_FUNCTION:
+		{
+			// typed text is kept per line while it's typed, and goes in when the field is left
+			static char buffer[256];
+			static int editing = -1;
+			const char* hints[] = { "", "", "Find the red key", "", "level name, as in maps/", "key;value", "map_mylevel::my_function" };
+			if( editing != line || !ImGui::IsAnyItemActive() )
+			{
+				idStr::Copynz( buffer, d.arg.c_str(), sizeof( buffer ) );
+			}
+			ImGui::InputTextWithHint( "##value", hints[Rules::DoArg( d.kind )], buffer, sizeof( buffer ) );
+			if( ImGui::IsItemActive() )
+			{
+				editing = line;
+			}
+			if( ImGui::IsItemDeactivatedAfterEdit() )
+			{
+				d.arg = buffer;
+				changed = true;
+				editing = -1;
+			}
+			break;
+		}
+		default:
+			break;
+	}
+	return changed;
+}
+
+// a thing's rules (decision record 0006, Docs/Daedalus_Rules_Vocabulary.md): When it goes off, Do
+// these. Create picks what, to what, a wait and the Nth time; Understand adds the Fade Dos; Control
+// shows and edits each line's rule key and what saving makes of it, and adds settings and script
 static void DrawRules( idMapEntity* ent, const char* when )
 {
-	UI::FieldLabel( va( "%s:", when ) );
+	const int depth = UI::Depth();
 	const int self = document.selection.Primary().entity;
+	UI::FieldLabel( va( "%s:", when ) );
 	idList<Rules::do_t> dos;
 	Rules::Read( ent, dos );
 	int removeIndex = -1;
 	int changeIndex = -1;
 	Rules::do_t changed;
-	static const char* words[Rules::DO_NUM];
-	for( int k = 0; k < Rules::DO_NUM; k++ )
-	{
-		words[k] = Rules::DoWord( ( Rules::doKind_t )k );
-	}
 	for( int i = 0; i < dos.Num(); i++ )
 	{
 		const Rules::do_t& d = dos[i];
+		Rules::do_t edit = d;
+		bool lineChanged = false;
 		ImGui::PushID( i );
-		int kind = d.kind;
-		ImGui::SetNextItemWidth( ImGui::GetFontSize() * 6.0f );
-		if( ImGui::Combo( "##do", &kind, words, Rules::DO_NUM ) && kind != d.kind )
+
+		// what: the Dos offered at this depth (a line's own Do stays, whatever the depth)
+		ImGui::SetNextItemWidth( ImGui::GetFontSize() * 8.5f );
+		if( ImGui::BeginCombo( "##do", Rules::DoWord( d.kind ) ) )
 		{
-			changeIndex = i;
-			changed = d;
-			changed.kind = ( Rules::doKind_t )kind;
+			for( int k = 0; k < Rules::DO_NUM; k++ )
+			{
+				const Rules::doKind_t kind = ( Rules::doKind_t )k;
+				if( Rules::DoDepth( kind ) > depth && kind != d.kind )
+				{
+					continue;
+				}
+				// a line keeps what it acts on only when the new Do acts on a thing too
+				if( Rules::DoNeedsThing( kind ) && d.thing.Length() == 0 )
+				{
+					continue;
+				}
+				if( ImGui::Selectable( Rules::DoWord( kind ), kind == d.kind ) && kind != d.kind )
+				{
+					edit.kind = kind;
+					if( !Rules::DoNeedsThing( kind ) )
+					{
+						edit.thing.Clear();
+					}
+					if( Rules::DoArg( kind ) != Rules::DoArg( d.kind ) )
+					{
+						edit.arg = Rules::DoDefaultArg( kind );
+					}
+					lineChanged = true;
+				}
+				if( ImGui::IsItemHovered() )
+				{
+					ImGui::SetTooltip( "%s", Rules::DoHelp( kind ) );
+				}
+			}
+			ImGui::EndCombo();
 		}
 		UI::Tip( Rules::DoHelp( d.kind ) );
-		ImGui::SameLine();
-		const int index = EntityIndexByName( d.thing );
-		if( index < 0 )
+
+		// to what
+		if( Rules::DoNeedsThing( d.kind ) )
 		{
-			ImGui::TextColored( ImVec4( 1.0f, 0.7f, 0.2f, 1.0f ), "%s (nothing has that name)", d.thing.c_str() );
+			ImGui::SameLine();
+			const int index = EntityIndexByName( d.thing );
+			if( index < 0 )
+			{
+				ImGui::TextColored( ImVec4( 1.0f, 0.7f, 0.2f, 1.0f ), "%s (nothing has that name)", d.thing.c_str() );
+			}
+			else if( ImGui::SmallButton( va( ICON_FOCUS "  %s", d.thing.c_str() ) ) )
+			{
+				document.selection.Set( Selection( index ) );
+				FocusSelection();
+			}
+			// Show needs something hidden at the start
+			if( d.kind == Rules::DO_SHOW && index > 0 && !document.Map()->GetEntity( index )->epairs.GetBool( "hide" ) )
+			{
+				ImGui::SameLine();
+				if( ImGui::SmallButton( "Hide it at the start" ) )
+				{
+					document.BeginChange( "Starts hidden" );
+					document.Map()->GetEntity( index )->epairs.SetBool( "hide", true );
+					document.EndChange();
+				}
+				UI::Tip( "It's there from the start, so showing it does nothing. This hides it until the rule shows it" );
+			}
 		}
-		else if( ImGui::SmallButton( va( ICON_FOCUS "  %s", d.thing.c_str() ) ) )
-		{
-			document.selection.Set( Selection( index ) );
-			FocusSelection();
-		}
-		ImGui::SameLine();
-		float after = d.after;
-		ImGui::SetNextItemWidth( ImGui::GetFontSize() * 5.0f );
-		if( ImGui::DragFloat( "##after", &after, 0.1f, 0.0f, 600.0f, after > 0.0f ? "after %.1f s" : "at once" ) )
-		{
-			changeIndex = i;
-			changed = d;
-			changed.after = idMath::Rint( Max( 0.0f, after ) * 10.0f ) / 10.0f;
-		}
-		UndoBracket( "Rule wait" );
-		UI::Tip( "Drag to wait before doing it" );
-		ImGui::SameLine();
-		if( UI::IconButton( "remove", ICON_CLOSE, "Stop doing this" ) )
+		ImGui::SameLine( ImGui::GetContentRegionMax().x - ImGui::GetFrameHeight() );
+		if( UI::IconButton( "remove", ICON_CLOSE, "Take this line away" ) )
 		{
 			removeIndex = i;
+		}
+
+		// its value
+		if( Rules::DoArg( d.kind ) != Rules::ARG_NONE )
+		{
+			ImGui::Indent();
+			lineChanged |= DrawDoValue( edit, i );
+			ImGui::Unindent();
+		}
+
+		// when: a wait, and the Nth time
+		ImGui::Indent();
+		float after = d.after;
+		ImGui::SetNextItemWidth( ImGui::GetFontSize() * 6.0f );
+		if( ImGui::DragFloat( "##after", &after, 0.1f, 0.0f, 600.0f, after > 0.0f ? "after %.1f s" : "at once" ) )
+		{
+			edit.after = idMath::Rint( Max( 0.0f, after ) * 10.0f ) / 10.0f;
+			lineChanged = true;
+		}
+		UndoBracket( "Rule wait" );
+		UI::Tip( "Drag to wait some seconds before doing it" );
+		ImGui::SameLine();
+		int times = Max( 1, d.times );
+		ImGui::SetNextItemWidth( ImGui::GetFontSize() * 7.5f );
+		if( ImGui::DragInt( "##times", &times, 0.05f, 1, 99, times > 1 ? "only time %d" : "every time" ) )
+		{
+			edit.times = times > 1 ? times : 0;
+			lineChanged = true;
+		}
+		UndoBracket( "Rule count" );
+		UI::Tip( "Drag to do it only the 2nd, 3rd... time this goes off" );
+
+		// Control: the line as it's stored, and what saving makes of it
+		if( depth >= 2 )
+		{
+			static char raw[512];
+			static int rawFor = -1;
+			const bool native = d.key.IcmpPrefix( "target" ) == 0;
+			if( rawFor != i || !ImGui::IsAnyItemActive() )
+			{
+				idStr::Copynz( raw, native ? d.thing.c_str() : Rules::Format( d ).c_str(), sizeof( raw ) );
+			}
+			ImGui::SetNextItemWidth( -FLT_MIN );
+			ImGui::InputText( va( "##raw%d", i ), raw, sizeof( raw ) );
+			if( ImGui::IsItemActive() )
+			{
+				rawFor = i;
+			}
+			if( ImGui::IsItemDeactivatedAfterEdit() )
+			{
+				rawFor = -1;
+				if( native )
+				{
+					document.BeginChange( "Edit link" );
+					ent->epairs.Set( d.key, raw );
+					document.EndChange();
+				}
+				else
+				{
+					Rules::do_t parsed;
+					if( Rules::Parse( raw, parsed ) )
+					{
+						document.BeginChange( "Edit rule" );
+						ent->epairs.Set( d.key, raw );
+						document.EndChange();
+					}
+					else
+					{
+						Status( "That isn't a rule the editor can read: it's left as it was." );
+					}
+				}
+			}
+			UI::Tip( va( "The %s key, as saved in the level", d.key.c_str() ) );
+			ImGui::TextDisabled( "%s builds into %s", d.key.c_str(), Rules::BuildsInto( ent->epairs.GetString( "name" ), d ).c_str() );
+		}
+		ImGui::Unindent();
+		ImGui::Spacing();
+
+		if( lineChanged && changeIndex < 0 )
+		{
+			changeIndex = i;
+			changed = edit;
 		}
 		ImGui::PopID();
 	}
 	if( changeIndex >= 0 )
 	{
-		// a wait being dragged is already in a change; a new verb starts one
-		const bool dragging = ImGui::IsAnyItemActive();
-		if( !dragging )
+		// a wait being dragged is already in a change; anything else starts one
+		if( !ImGui::IsAnyItemActive() )
 		{
 			document.BeginChange( "Change rule" );
 		}
@@ -4206,21 +4431,90 @@ static void DrawRules( idMapEntity* ent, const char* when )
 	{
 		for( int k = 0; k < Rules::DO_NUM; k++ )
 		{
-			if( ImGui::Selectable( va( "%s...", Rules::DoWord( ( Rules::doKind_t )k ) ) ) )
+			const Rules::doKind_t kind = ( Rules::doKind_t )k;
+			if( Rules::DoDepth( kind ) > depth )
 			{
-				linkPicking = true;
-				linkSource = self;
-				linkRuleKind = k;
-				Status( va( "%s what? Click it in the view.", Rules::DoWord( ( Rules::doKind_t )k ) ) );
+				continue;
+			}
+			if( ImGui::Selectable( va( "%s%s", Rules::DoWord( kind ), Rules::DoNeedsThing( kind ) ? "..." : "" ) ) )
+			{
+				if( Rules::DoNeedsThing( kind ) )
+				{
+					linkPicking = true;
+					linkSource = self;
+					linkRuleKind = k;
+					Status( va( "%s: click the thing in the view.", Rules::DoWord( kind ) ) );
+				}
+				else
+				{
+					Rules::do_t d;
+					d.kind = kind;
+					d.arg = Rules::DoDefaultArg( kind );
+					document.BeginChange( "Add rule" );
+					EnsureName( ent );
+					Rules::Add( ent, d );
+					document.EndChange();
+				}
 			}
 			if( ImGui::IsItemHovered() )
 			{
-				ImGui::SetTooltip( "%s", Rules::DoHelp( ( Rules::doKind_t )k ) );
+				ImGui::SetTooltip( "%s", Rules::DoHelp( kind ) );
 			}
 		}
 		ImGui::EndCombo();
 	}
-	UI::Tip( "Pick what to do, then click the thing it's done to in the view" );
+	UI::Tip( depth == 0 ? "Pick what to do. Understand and Control offer more" : "Pick what to do" );
+}
+
+// every thing that notices something has a When/Do card
+static void DrawRulesCard( idMapEntity* ent, const idDeclEntityDef* def )
+{
+	idDict args;
+	if( def != NULL )
+	{
+		args.Copy( def->dict );
+	}
+	args.Copy( ent->epairs );
+	const idStr when = Rules::WhenWords( args );
+	if( when.Length() == 0 )
+	{
+		return;
+	}
+	if( UI::BeginCard( "rules", ICON_PLAY, "When / Do", "What happens when this goes off. Each line does one thing, at once or after a wait." ) )
+	{
+		DrawRules( ent, when );
+	}
+	UI::EndCard();
+}
+
+// Understand: the lines on other things that act on this one
+static void DrawActedOnCard( idMapEntity* ent )
+{
+	const char* name = ent->epairs.GetString( "name" );
+	idStrList lines;
+	Rules::ActingOn( document.Map(), name, lines );
+	if( lines.Num() == 0 )
+	{
+		return;
+	}
+	if( UI::BeginCardAt( 1, "actedon", ICON_PICK, "Set off by", "Lines on other things' When/Do cards that act on this one. Click one to go to it." ) )
+	{
+		for( int i = 0; i < lines.Num(); i++ )
+		{
+			const int colon = lines[i].Find( ':' );
+			const idStr owner = colon > 0 ? lines[i].Left( colon ) : lines[i];
+			if( ImGui::Selectable( va( "%s##acted%d", lines[i].c_str(), i ) ) )
+			{
+				const int index = EntityIndexByName( owner );
+				if( index >= 0 )
+				{
+					document.selection.Set( Selection( index ) );
+					FocusSelection();
+				}
+			}
+		}
+	}
+	UI::EndCard();
 }
 
 static bool IsTriggerZone( const idDeclEntityDef* def )
@@ -4239,13 +4533,6 @@ static void DrawTriggerZoneCard( idMapEntity* ent, const idDeclEntityDef* def )
 	args.Copy( def->dict );
 	args.Copy( ent->epairs );
 
-	{
-		idDict whenArgs;
-		whenArgs.Copy( def->dict );
-		whenArgs.Copy( ent->epairs );
-		DrawRules( ent, Rules::WhenWords( whenArgs ) );
-	}
-
 	bool once = args.GetFloat( "wait", "0.5" ) < 0.0f;
 	if( ImGui::Checkbox( "Only the first time", &once ) )
 	{
@@ -4254,24 +4541,72 @@ static void DrawTriggerZoneCard( idMapEntity* ent, const idDeclEntityDef* def )
 		document.EndChange();
 	}
 	UI::Tip( "Goes off once and never again, like a scare. Otherwise it goes off each time the player walks in" );
-	bool anything = args.GetBool( "anyTouch" );
-	if( ImGui::Checkbox( "Anything sets it off", &anything ) )
-	{
-		document.BeginChange( "Who sets it off" );
-		if( anything )
-		{
-			ent->epairs.SetBool( "anyTouch", true );
-		}
-		else
-		{
-			ent->epairs.Delete( "anyTouch" );
-		}
-		document.EndChange();
-	}
-	UI::Tip( "Monsters and moving things set it off too, not only the player" );
 
 	if( UI::Depth() >= 1 )
 	{
+		bool anything = args.GetBool( "anyTouch" );
+		if( ImGui::Checkbox( "Anything sets it off", &anything ) )
+		{
+			document.BeginChange( "Who sets it off" );
+			if( anything )
+			{
+				ent->epairs.SetBool( "anyTouch", true );
+			}
+			else
+			{
+				ent->epairs.Delete( "anyTouch" );
+			}
+			document.EndChange();
+		}
+		UI::Tip( "Monsters and moving things set it off too, not only the player" );
+
+		// a condition: what the player has to carry
+		static char needs[128];
+		static int needsFor = -1;
+		const int self = document.selection.Primary().entity;
+		if( needsFor != self || !ImGui::IsAnyItemActive() )
+		{
+			idStr::Copynz( needs, args.GetString( "requires" ), sizeof( needs ) );
+			needsFor = self;
+		}
+		UI::FieldLabel( "Only if the player has" );
+		ImGui::SetNextItemWidth( -FLT_MIN );
+		ImGui::InputTextWithHint( "##requires", "anything (an item's name, like a key card)", needs, sizeof( needs ) );
+		if( ImGui::IsItemDeactivatedAfterEdit() )
+		{
+			document.BeginChange( "Trigger needs" );
+			if( needs[0] != '\0' )
+			{
+				ent->epairs.Set( "requires", needs );
+			}
+			else
+			{
+				ent->epairs.Delete( "requires" );
+				ent->epairs.Delete( "removeItem" );
+			}
+			document.EndChange();
+		}
+		UI::Tip( "It goes off only when the player carries this item, as DOOM 3's key card doors do" );
+		if( args.GetString( "requires" )[0] != '\0' )
+		{
+			bool takes = args.GetBool( "removeItem" );
+			if( ImGui::Checkbox( "Takes it from them", &takes ) )
+			{
+				document.BeginChange( "Trigger takes item" );
+				ent->epairs.SetBool( "removeItem", takes );
+				document.EndChange();
+			}
+		}
+
+		float random = args.GetFloat( "random_delay" );
+		UI::FieldLabel( "Random extra wait, up to" );
+		if( ImGui::SliderFloat( "##random", &random, 0.0f, 10.0f, "%.1f s" ) )
+		{
+			ent->epairs.SetFloat( "random_delay", idMath::Rint( random * 10.0f ) / 10.0f );
+			document.EndChange();
+		}
+		UndoBracket( "Trigger random wait" );
+
 		float delay = args.GetFloat( "delay" );
 		UI::FieldLabel( "Waits before setting off" );
 		if( ImGui::SliderFloat( "##delay", &delay, 0.0f, 30.0f, "%.1f s" ) )
@@ -4395,7 +4730,93 @@ static void DrawButtonCard( idMapEntity* ent, const idDeclEntityDef* def )
 		document.EndChange();
 	}
 	UI::Tip( "The word on the button's screen" );
-	DrawRules( ent, "When it's pressed" );
+	UI::EndCard();
+}
+
+static void DrawTimerCard( idMapEntity* ent, const idDeclEntityDef* def )
+{
+	if( UI::BeginCard( "timer", ICON_PLAY, "Timer", "Goes off every few seconds and does what its When/Do card says. Setting it off from another rule turns it on, or off again." ) )
+	{
+		idDict args;
+		args.Copy( def->dict );
+		args.Copy( ent->epairs );
+		float wait = args.GetFloat( "wait", "5" );
+		UI::FieldLabel( "Every" );
+		if( ImGui::SliderFloat( "##every", &wait, 0.1f, 120.0f, "%.1f s", ImGuiSliderFlags_Logarithmic ) )
+		{
+			ent->epairs.SetFloat( "wait", idMath::Rint( Max( 0.1f, wait ) * 10.0f ) / 10.0f );
+			document.EndChange();
+		}
+		UndoBracket( "Timer time" );
+		bool on = args.GetBool( "start_on", "1" );
+		if( ImGui::Checkbox( "Starts when the level starts", &on ) )
+		{
+			document.BeginChange( "Timer starts" );
+			ent->epairs.SetBool( "start_on", on );
+			document.EndChange();
+		}
+		UI::Tip( "Otherwise it waits until a rule sets it off" );
+		if( UI::Depth() >= 1 )
+		{
+			float random = args.GetFloat( "random" );
+			UI::FieldLabel( "More or less, up to" );
+			if( ImGui::SliderFloat( "##random", &random, 0.0f, Max( 0.0f, wait - 0.1f ), "%.1f s" ) )
+			{
+				ent->epairs.SetFloat( "random", idMath::Rint( random * 10.0f ) / 10.0f );
+				document.EndChange();
+			}
+			UndoBracket( "Timer random" );
+			float delay = args.GetFloat( "delay" );
+			UI::FieldLabel( "First time after" );
+			if( ImGui::SliderFloat( "##delay", &delay, 0.0f, 120.0f, "%.1f s" ) )
+			{
+				ent->epairs.SetFloat( "delay", idMath::Rint( delay * 10.0f ) / 10.0f );
+				document.EndChange();
+			}
+			UndoBracket( "Timer first" );
+		}
+	}
+	UI::EndCard();
+}
+
+static void DrawCounterCard( idMapEntity* ent, const idDeclEntityDef* def )
+{
+	if( UI::BeginCard( "counter", ICON_PLAY, "Counter", "Counts each time a rule sets it off, and goes off at its number: three monsters dead, five switches pressed." ) )
+	{
+		idDict args;
+		args.Copy( def->dict );
+		args.Copy( ent->epairs );
+		int count = args.GetInt( "count", "3" );
+		UI::FieldLabel( "Goes off at" );
+		if( ImGui::DragInt( "##count", &count, 0.1f, 1, 999 ) )
+		{
+			ent->epairs.SetInt( "count", Max( 1, count ) );
+			document.EndChange();
+		}
+		UndoBracket( "Counter number" );
+		idStrList lines;
+		Rules::ActingOn( document.Map(), ent->epairs.GetString( "name" ), lines );
+		if( lines.Num() == 0 )
+		{
+			ImGui::TextColored( ImVec4( 1.0f, 0.85f, 0.2f, 1.0f ), "Nothing counts on it yet." );
+			UI::Tip( "Give the things it counts a line: Set off this counter" );
+		}
+		else
+		{
+			ImGui::TextDisabled( "%d %s set it off", lines.Num(), lines.Num() == 1 ? "line" : "lines" );
+		}
+		if( UI::Depth() >= 1 )
+		{
+			bool repeat = args.GetBool( "repeat" );
+			if( ImGui::Checkbox( "Counts again afterwards", &repeat ) )
+			{
+				document.BeginChange( "Counter repeats" );
+				ent->epairs.SetBool( "repeat", repeat );
+				document.EndChange();
+			}
+			UI::Tip( "Goes off again at every so many. Otherwise it's done after the first time" );
+		}
+	}
 	UI::EndCard();
 }
 
@@ -4432,6 +4853,19 @@ static void DrawEntityInspector( idMapEntity* ent )
 	if( def != NULL && idStr::Icmp( classname, "daedalus_button" ) == 0 )
 	{
 		DrawButtonCard( ent, def );
+	}
+	if( def != NULL && idStr::Icmp( def->dict.GetString( "spawnclass" ), "idTrigger_Timer" ) == 0 )
+	{
+		DrawTimerCard( ent, def );
+	}
+	if( def != NULL && idStr::Icmp( def->dict.GetString( "spawnclass" ), "idTrigger_Count" ) == 0 )
+	{
+		DrawCounterCard( ent, def );
+	}
+	if( !isWorld )
+	{
+		DrawRulesCard( ent, def );
+		DrawActedOnCard( ent );
 	}
 	if( !isWorld && ent->GetNumPrimitives() == 0 && ( Import::IsModelFile( ent->epairs.GetString( "model" ) ) || Import::FindByModel( ent->epairs.GetString( "model" ) ) != NULL ) )
 	{
@@ -9276,6 +9710,26 @@ static void DrawLogicTiles()
 		}
 	}
 
+	// logic you place (no brushes): timers and counters
+	for( int i = 0; i < count; i++ )
+	{
+		const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->DeclByIndex( DECL_ENTITYDEF, i, true ) );
+		if( def == NULL || !def->dict.GetBool( "editor_logic" ) )
+		{
+			continue;
+		}
+		if( shown++ > 0 )
+		{
+			ImGui::SameLine();
+		}
+		const char* label = ThingLabel( def );
+		if( UI::ToolTile( def->GetName(), ThingIcon( def ), label, false, va( "Add a %s in the middle of the view.\n%s", label, def->dict.GetString( "editor_usage" ) ), document.IsOpen(), dockTile ) )
+		{
+			PlaceThing( def->GetName() );
+			Status( va( "Added a %s.", label ) );
+		}
+	}
+
 	if( shown > 0 )
 	{
 		ImGui::SameLine();
@@ -12412,45 +12866,75 @@ static void EditorLink_f( const idCmdArgs& args )
 	FinishLinkPick( Selection( to ) );
 }
 
-// editorRule <from> <do> <to> [after <seconds>]: adds a Do to a thing's rule, as its card does
+// editorRule <from> <do> [<to>|-] [<value>] [after <seconds>] [times <n>]: adds a line to a thing's
+// When/Do card, as the card does
 static void EditorRule_f( const idCmdArgs& args )
 {
 	int kind = -1;
-	for( int k = 0; args.Argc() >= 4 && k < Rules::DO_NUM; k++ )
+	for( int k = 0; args.Argc() >= 3 && k < Rules::DO_NUM; k++ )
 	{
 		if( idStr::Icmp( args.Argv( 2 ), Rules::DoName( ( Rules::doKind_t )k ) ) == 0 )
 		{
 			kind = k;
 		}
 	}
-	const int from = args.Argc() >= 4 ? EntityIndexByName( args.Argv( 1 ) ) : -1;
-	const int to = args.Argc() >= 4 ? EntityIndexByName( args.Argv( 3 ) ) : -1;
-	if( kind < 0 || from <= 0 || to <= 0 )
+	const int from = args.Argc() >= 3 ? EntityIndexByName( args.Argv( 1 ) ) : -1;
+	if( kind < 0 || from < 0 )
 	{
-		common->Printf( "usage: editorRule <from name> setoff|hide|show|lock|unlock|fadeout|fadein <to name> [after <seconds>]\n" );
+		common->Printf( "usage: editorRule <from> <do> [<to>|-] [<value>] [after <seconds>] [times <n>]; do is one of" );
+		for( int k = 0; k < Rules::DO_NUM; k++ )
+		{
+			common->Printf( " %s", Rules::DoName( ( Rules::doKind_t )k ) );
+		}
+		common->Printf( "\n" );
 		return;
 	}
-	linkSource = from;
-	linkRuleKind = kind;
-	FinishLinkPick( Selection( to ) );
-	if( args.Argc() >= 6 && idStr::Icmp( args.Argv( 4 ), "after" ) == 0 )
+	Rules::do_t d;
+	d.kind = ( Rules::doKind_t )kind;
+	d.arg = Rules::DoDefaultArg( d.kind );
+	int at = 3;
+	if( Rules::DoNeedsThing( d.kind ) || ( args.Argc() > at && idStr::Cmp( args.Argv( at ), "-" ) == 0 ) )
 	{
-		idMapEntity* ent = document.Map()->GetEntity( from );
-		idList<Rules::do_t> dos;
-		Rules::Read( ent, dos );
-		for( int i = dos.Num() - 1; i >= 0; i-- )
+		d.thing = args.Argc() > at && idStr::Cmp( args.Argv( at ), "-" ) != 0 ? args.Argv( at ) : "";
+		at++;
+	}
+	if( Rules::DoArg( d.kind ) != Rules::ARG_NONE && args.Argc() > at && idStr::Icmp( args.Argv( at ), "after" ) != 0 && idStr::Icmp( args.Argv( at ), "times" ) != 0 )
+	{
+		d.arg = args.Argv( at++ );
+	}
+	while( args.Argc() > at + 1 )
+	{
+		if( idStr::Icmp( args.Argv( at ), "after" ) == 0 )
 		{
-			if( dos[i].kind == kind && dos[i].thing.Icmp( args.Argv( 3 ) ) == 0 )
-			{
-				Rules::do_t d = dos[i];
-				d.after = Max( 0.0f, ( float )atof( args.Argv( 5 ) ) );
-				document.BeginChange( "Rule wait" );
-				Rules::Replace( ent, dos[i], d );
-				document.EndChange();
-				break;
-			}
+			d.after = Max( 0.0f, ( float )atof( args.Argv( at + 1 ) ) );
+		}
+		else if( idStr::Icmp( args.Argv( at ), "times" ) == 0 )
+		{
+			d.times = Max( 0, atoi( args.Argv( at + 1 ) ) );
+		}
+		at += 2;
+	}
+	if( Rules::DoNeedsThing( d.kind ) && EntityIndexByName( d.thing ) <= 0 )
+	{
+		common->Printf( "editorRule: no thing named %s\n", d.thing.c_str() );
+		return;
+	}
+	idMapEntity* ent = document.Map()->GetEntity( from );
+	idList<Rules::do_t> dos;
+	Rules::Read( ent, dos );
+	for( int i = 0; i < dos.Num(); i++ )
+	{
+		if( Rules::Format( dos[i] ) == Rules::Format( d ) )
+		{
+			Status( va( "%s already does that.", ent->epairs.GetString( "name" ) ) );
+			return;
 		}
 	}
+	document.BeginChange( "Add rule" );
+	EnsureName( ent );
+	const idStr key = Rules::Add( ent, d );
+	document.EndChange();
+	Status( va( "%s: %s (%s).", ent->epairs.GetString( "name" ), Rules::Sentence( d ).c_str(), key.c_str() ) );
 }
 
 // editorListRules <name>: what a thing does when it goes off
@@ -12465,9 +12949,17 @@ static void EditorListRules_f( const idCmdArgs& args )
 	const idMapEntity* ent = document.Map()->GetEntity( index );
 	idList<Rules::do_t> dos;
 	Rules::Read( ent, dos );
+	idDict whenArgs;
+	const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->FindType( DECL_ENTITYDEF, ent->epairs.GetString( "classname" ), false ) );
+	if( def != NULL )
+	{
+		whenArgs.Copy( def->dict );
+	}
+	whenArgs.Copy( ent->epairs );
+	common->Printf( "rules %s: %s\n", args.Argv( 1 ), Rules::WhenWords( whenArgs ).c_str() );
 	for( int i = 0; i < dos.Num(); i++ )
 	{
-		common->Printf( "rule %s: %s [%s]\n", args.Argv( 1 ), Rules::Sentence( dos[i] ).c_str(), dos[i].key.c_str() );
+		common->Printf( "rule %s: %s [%s] builds into %s\n", args.Argv( 1 ), Rules::Sentence( dos[i] ).c_str(), dos[i].key.c_str(), Rules::BuildsInto( args.Argv( 1 ), dos[i] ).c_str() );
 	}
 	common->Printf( "%s does %d things\n", args.Argv( 1 ), dos.Num() );
 }
@@ -12561,7 +13053,7 @@ static void RegisterProblemCommands()
 	cmdSystem->AddCommand( "editorLightKind", EditorLightKind_f, CMD_FL_SYSTEM, "makes a light a point or a spot light: editorLightKind <light name> point|spot" );
 	cmdSystem->AddCommand( "editorRagdoll", EditorRagdoll_f, CMD_FL_SYSTEM, "makes the selected model's thing a ragdoll, as its Model card's Falls like a ragdoll does: editorRagdoll on|off" );
 	cmdSystem->AddCommand( "editorRagdollInfo", EditorRagdollInfo_f, CMD_FL_SYSTEM, "prints a model's ragdoll: editorRagdollInfo <model name>" );
-	cmdSystem->AddCommand( "editorRule", EditorRule_f, CMD_FL_SYSTEM, "adds a Do to a thing's rule, as its card does: editorRule <from> <do> <to> [after <seconds>]" );
+	cmdSystem->AddCommand( "editorRule", EditorRule_f, CMD_FL_SYSTEM, "adds a line to a thing's When/Do card, as the card does: editorRule <from> <do> [<to>|-] [<value>] [after <seconds>] [times <n>]" );
 	cmdSystem->AddCommand( "editorListRules", EditorListRules_f, CMD_FL_SYSTEM, "lists what a thing does when it goes off: editorListRules <name>" );
 	cmdSystem->AddCommand( "editorLink", EditorLink_f, CMD_FL_SYSTEM, "links one thing to another as the Links card's Link to... does: editorLink <from name> <to name>" );
 	cmdSystem->AddCommand( "editorPlace", EditorPlace_f, CMD_FL_SYSTEM, "adds a thing: editorPlace <classname> <x> <y> <z> [key value]..." );

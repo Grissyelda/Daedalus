@@ -921,10 +921,16 @@ int idSoundEmitterLocal::StartSound( const idSoundShader* shader, const s_channe
 		chan->endTime = chan->startTime + length + 100;
 	}
 	// Daedalus: subtitles for sounds the player can hear
-	if( shader->subtitle.Length() > 0 && soundWorld == soundSystemLocal.currentSoundWorld )
+	if( shader->subtitle.Length() > 0 && soundWorld->listener.id == -1 )
 	{
-		// sounds started as the level spawns come before the player's ears are placed: show them
-		const bool local = emitterId == soundWorld->listener.id || soundWorld->listener.id == -1;
+		// sounds started as the level spawns come before the player's ears are placed, and
+		// before the level's world is the one playing: shown once they are
+		soundWorld->pendingSubtitles.Append( shader->subtitle );
+		soundWorld->pendingSubtitleLengths.Append( length );
+	}
+	else if( shader->subtitle.Length() > 0 && soundWorld == soundSystemLocal.currentSoundWorld )
+	{
+		const bool local = emitterId == soundWorld->listener.id;
 		const float distance = ( soundWorld->listener.pos - origin ).LengthFast() * DOOM_TO_METERS;
 		if( local || chanParms.maxDistance <= 0.0f || distance < chanParms.maxDistance )
 		{

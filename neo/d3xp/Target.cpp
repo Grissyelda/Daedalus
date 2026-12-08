@@ -1827,6 +1827,21 @@ idTarget_Tip
 ===============================================================================
 */
 
+CLASS_DECLARATION( idTarget, idTarget_Message )
+EVENT( EV_Activate,		idTarget_Message::Event_Activate )
+END_CLASS
+
+void idTarget_Message::Event_Activate( idEntity* activator )
+{
+	const char* text = spawnArgs.GetString( "text" );
+	const float seconds = spawnArgs.GetFloat( "seconds", "4" );
+	if( g_debugTriggers.GetBool() )
+	{
+		gameLocal.Printf( "message: %s\n", text );
+	}
+	soundSystem->ShowMessage( text, SEC2MS( seconds ) );
+}
+
 const idEventDef EV_TipOff( "<TipOff>" );
 extern const idEventDef EV_GetPlayerPos( "<getplayerpos>" );
 

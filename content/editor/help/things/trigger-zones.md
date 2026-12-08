@@ -10,15 +10,12 @@ In the **Logic** tab, click **Trigger zone**. A box appears in the middle of the
 
 The amber shows only in the editor; the player never sees it. **View > Trigger zones** hides it.
 
+## What it does
+
+Its [When/Do card](things/rules) says what happens when the player walks in: set off a mover, hide a wall, show words, play a sound...
+
 ## The Trigger zone card
 
-- **Do...**: what happens when it goes off. Pick what to do, then click the thing in the view:
-  - **Set off**: a mover moves, a door opens or closes, a light switches, a speaker plays.
-  - **Hide** takes a thing out of the level; **Show** brings back one that starts hidden.
-  - **Lock** and **Unlock** a door; **Fade out** and **Fade in** a light.
-
-  Each line can wait first: drag **at once** to wait some seconds. Click a name to go to it, or the cross to take the line away. Change what a line does from its list.
 - **Only the first time**: goes off once and never again, like a scare. Otherwise it goes off each time the player walks in.
-- **Anything sets it off**: monsters and moving things set it off too, not only the player.
 
-> At **Understand** and above, **Waits before setting off** adds a delay, and **Ready again after** sets how soon it can go off again.
+> At **Understand** and above: **Anything sets it off** (monsters and moving things too, not only the player); **Only if the player has** an item, and whether it **takes it from them**; **Random extra wait**; **Waits before setting off**; and **Ready again after**, how soon it can go off again.

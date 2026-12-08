@@ -503,6 +503,16 @@ idTarget_Tip
 ===============================================================================
 */
 
+// Daedalus: shows words on screen (a rule's "Show words on screen"), drawn with the subtitles
+class idTarget_Message : public idTarget
+{
+public:
+	CLASS_PROTOTYPE( idTarget_Message );
+
+private:
+	void				Event_Activate( idEntity* activator );
+};
+
 class idTarget_Tip : public idTarget
 {
 public:

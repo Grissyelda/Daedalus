@@ -1,1 +1,1 @@
-+set g_debugTriggers 1 +dmap testmaps/rules_test +map testmaps/rules_test +wait 120 +listEntities
++set g_debugTriggers 1 +dmap testmaps/rules_test +map testmaps/rules_test +wait 150 +listEntities

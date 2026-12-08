@@ -4073,7 +4073,11 @@ void idDoor::Use( idEntity* other, idEntity* activator )
 				}
 			}
 		}
-		ActivateTargets( activator );
+		// Daedalus: a mover whose rule is "when it gets to the other end" fires only on arrival
+		if( !spawnArgs.GetBool( "targets_on_arrival" ) )
+		{
+			ActivateTargets( activator );
+		}
 		Use_BinaryMover( activator );
 	}
 }

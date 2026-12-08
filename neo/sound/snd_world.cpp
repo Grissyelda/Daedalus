@@ -173,6 +173,17 @@ void idSoundWorldLocal::PlaceListener( const idVec3& origin, const idMat3& axis,
 	listener.pos = origin;
 	listener.id = id;
 
+	// Daedalus: subtitles of sounds that started before the listener was here
+	if( pendingSubtitles.Num() > 0 && id != -1 && this == soundSystemLocal.currentSoundWorld )
+	{
+		for( int i = 0; i < pendingSubtitles.Num(); i++ )
+		{
+			soundSystemLocal.AddSubtitle( pendingSubtitles[i], pendingSubtitleLengths[i] );
+		}
+		pendingSubtitles.Clear();
+		pendingSubtitleLengths.Clear();
+	}
+
 	if( renderWorld )
 	{
 		listener.area = renderWorld->PointInArea( origin );	// where are we?
@@ -583,6 +594,11 @@ void idSoundWorldLocal::ClearAllSoundEmitters()
 	}
 	emitters.Clear();
 	localSound = AllocSoundEmitter();
+
+	// Daedalus: a new level: the listener isn't placed in it yet (subtitles wait for it)
+	listener.id = -1;
+	pendingSubtitles.Clear();
+	pendingSubtitleLengths.Clear();
 }
 
 /*

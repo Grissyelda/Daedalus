@@ -14,3 +14,5 @@ In the **Logic** tab, click **Mover** to add a flat platform in the middle of th
 - **How far**: the distance it moves, whatever its size.
 - **Takes**: how long the move takes.
 - **Each time it's set off**: **Goes to the other end** moves it there and leaves it, so setting it off again brings it back. **Goes, then comes back** returns it by itself after **Comes back after**.
+
+Its own [When/Do card](things/rules) says what happens **when it gets to the other end**: a lift arriving can open a door or show words.

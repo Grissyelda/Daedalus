@@ -42,17 +42,36 @@ struct doInfo_t
 	const char*	word;		// on the card
 	const char*	help;
 	const char*	helper;		// the DOOM 3 entity that does it; NULL for a plain link
+	int			depth;		// offered from Create (0), Understand (1) or Control (2)
+	bool		needsThing;
+	argKind_t	arg;
+	const char*	defaultArg;
 };
 
 static const doInfo_t doInfo[DO_NUM] =
 {
-	{ "setoff",		"Set off",		"Sets it off: a mover moves, a door opens or closes, a light switches, a speaker plays",	NULL },
-	{ "hide",		"Hide",			"Takes it out of the level",																"target_remove" },
-	{ "show",		"Show",			"Brings back something that starts hidden",												"target_show" },
-	{ "lock",		"Lock",			"Locks a door",																			"target_lockdoor" },
-	{ "unlock",		"Unlock",		"Unlocks a door",																		"target_lockdoor" },
-	{ "fadeout",	"Fade out",		"Fades a light out over a second",														"target_lightfadeout" },
-	{ "fadein",		"Fade in",		"Fades a light in over a second",														"target_lightfadein" },
+	{ "setoff",		"Set off",				"Sets it off: a mover moves, a door opens or closes, a light switches, a speaker plays, a timer starts or stops, a counter counts",	NULL,						0, true,	ARG_NONE,		"" },
+	{ "hide",		"Hide",					"Takes it out of the level",																	"target_remove",			0, true,	ARG_NONE,		"" },
+	{ "show",		"Show",					"Brings back something that starts hidden (its Placement card)",								"target_show",				0, true,	ARG_NONE,		"" },
+	{ "lock",		"Lock",					"Locks a door",																					"target_lockdoor",			0, true,	ARG_NONE,		"" },
+	{ "unlock",		"Unlock",				"Unlocks a door",																				"target_lockdoor",			0, true,	ARG_NONE,		"" },
+	{ "sound",		"Play a sound",			"Plays a sound where this thing is",															"speaker",					0, false,	ARG_SOUND,		"" },
+	{ "message",	"Show words",			"Shows words at the bottom of the screen for a few seconds",									"target_message",			0, false,	ARG_TEXT,		"" },
+	{ "teleport",	"Send the player to",	"Moves the player to where a thing is, facing its way",										"info_player_teleport",		0, true,	ARG_NONE,		"" },
+	{ "hurt",		"Hurt the player",		"Hurts the player a little, a lot, or to death",												"target_damage",			0, false,	ARG_AMOUNT,		"little" },
+	{ "checkpoint",	"Save a checkpoint",	"Saves the game here, so dying starts from this point",										"target_checkpoint",		0, false,	ARG_NONE,		"" },
+	{ "level",		"Go to level",			"Ends this level and starts another",															"target_endlevel",			0, false,	ARG_LEVEL,		"" },
+	{ "fadeout",	"Fade out",				"Fades a light out over a second",																"target_lightfadeout",		1, true,	ARG_NONE,		"" },
+	{ "fadein",		"Fade in",				"Fades a light in over a second",																"target_lightfadein",		1, true,	ARG_NONE,		"" },
+	{ "setkey",		"Change a setting",		"Changes one of a thing's settings while the game runs (key;value)",							"target_setkeyval",			2, true,	ARG_KEYVAL,		"" },
+	{ "script",		"Run my script",		"Runs a function from the level's script (maps/<level>.script)",								"trigger_relay",			2, false,	ARG_FUNCTION,	"" },
+};
+
+static const char* amountWords[3][2] =
+{
+	{ "little",	"a little" },
+	{ "lot",	"a lot" },
+	{ "death",	"to death" },
 };
 
 const char* DoWord( doKind_t kind )
@@ -70,17 +89,88 @@ const char* DoName( doKind_t kind )
 	return doInfo[kind].name;
 }
 
-const char* WhenWords( const idDict& args )
+int DoDepth( doKind_t kind )
 {
-	if( idStr::Icmp( args.GetString( "classname" ), "daedalus_button" ) == 0 )
+	return doInfo[kind].depth;
+}
+
+bool DoNeedsThing( doKind_t kind )
+{
+	return doInfo[kind].needsThing;
+}
+
+argKind_t DoArg( doKind_t kind )
+{
+	return doInfo[kind].arg;
+}
+
+const char* DoDefaultArg( doKind_t kind )
+{
+	return doInfo[kind].defaultArg;
+}
+
+const char* HelperClass( doKind_t kind )
+{
+	return doInfo[kind].helper;
+}
+
+static bool StartsWith( const char* text, const char* prefix )
+{
+	return idStr::Icmpn( text, prefix, idStr::Length( prefix ) ) == 0;
+}
+
+idStr WhenWords( const idDict& args )
+{
+	const char* classname = args.GetString( "classname" );
+	const char* spawnclass = args.GetString( "spawnclass" );
+	if( idStr::Icmp( classname, "daedalus_button" ) == 0 )
 	{
 		return "When it's pressed";
 	}
-	if( idStr::Icmp( args.GetString( "spawnclass" ), "idTrigger_Multi" ) == 0 )
+	if( idStr::Icmp( classname, "info_player_start" ) == 0 )
 	{
+		return "When the level starts";
+	}
+	if( idStr::Icmp( spawnclass, "idTrigger_Timer" ) == 0 )
+	{
+		idStr seconds = va( "%.1f", args.GetFloat( "wait", "1" ) );
+		seconds.StripTrailing( '0' );
+		seconds.StripTrailing( '.' );
+		return va( "Every %s seconds", seconds.c_str() );
+	}
+	if( idStr::Icmp( spawnclass, "idTrigger_Count" ) == 0 )
+	{
+		return va( "When it's been set off %d times", args.GetInt( "count", "1" ) );
+	}
+	if( idStr::Icmp( spawnclass, "idTrigger_Multi" ) == 0 )
+	{
+		if( idStr::Icmp( classname, "trigger_relay" ) == 0 )
+		{
+			return "When it's set off";
+		}
 		return args.GetBool( "anyTouch" ) ? "When something walks in" : "When the player walks in";
 	}
-	return NULL;
+	if( args.GetBool( "targets_on_arrival" ) )
+	{
+		return "When it gets to the other end";
+	}
+	if( idStr::Icmp( spawnclass, "idDoor" ) == 0 )
+	{
+		return "When it opens";
+	}
+	if( StartsWith( spawnclass, "idAI" ) )
+	{
+		return "When it dies";
+	}
+	if( StartsWith( spawnclass, "idItem" ) || StartsWith( spawnclass, "idObjective" ) || StartsWith( spawnclass, "idPDA" ) || StartsWith( spawnclass, "idVideoCDItem" ) )
+	{
+		return "When it's picked up";
+	}
+	if( StartsWith( spawnclass, "idMoveable" ) || StartsWith( spawnclass, "idBarrel" ) || StartsWith( spawnclass, "idExplodingBarrel" ) )
+	{
+		return "When it's destroyed";
+	}
+	return "";
 }
 
 bool IsRuleKey( const char* key )
@@ -160,19 +250,43 @@ static idStr Number( float seconds )
 	return s;
 }
 
+// quotes can't go in a key's value: words keep their apostrophes, double quotes become single
+static idStr Quoted( const idStr& text )
+{
+	idStr out = text;
+	out.Replace( "\"", "'" );
+	out.Replace( "\n", " " );
+	out.Replace( "\r", " " );
+	out.Replace( "\\", "/" );
+	return idStr( "\"" ) + out + "\"";
+}
+
 idStr Format( const do_t& d )
 {
-	idStr text = va( "when triggered do %s %s", doInfo[d.kind].name, d.thing.c_str() );
+	idStr text = "when triggered do ";
+	text += doInfo[d.kind].name;
+	text += " ";
+	text += Quoted( d.thing );
+	if( doInfo[d.kind].arg != ARG_NONE )
+	{
+		text += " ";
+		text += Quoted( d.arg );
+	}
 	if( d.after > 0.0f )
 	{
-		text += va( " after %s", Number( d.after ).c_str() );
+		text += " after ";
+		text += Number( d.after );
+	}
+	if( d.times > 1 )
+	{
+		text += va( " times %d", d.times );
 	}
 	return text;
 }
 
 bool Parse( const char* text, do_t& d )
 {
-	idLexer src( text, idStr::Length( text ), "rule", LEXFL_NOERRORS | LEXFL_NOWARNINGS | LEXFL_ALLOWPATHNAMES | LEXFL_ONLYSTRINGS );
+	idLexer src( text, idStr::Length( text ), "rule", LEXFL_NOERRORS | LEXFL_NOWARNINGS | LEXFL_ALLOWPATHNAMES | LEXFL_NOSTRINGESCAPECHARS );
 	idToken token;
 	if( !src.ReadToken( &token ) || token.Icmp( "when" ) != 0 || !src.ReadToken( &token ) || token.Icmp( "triggered" ) != 0 )
 	{
@@ -190,40 +304,177 @@ bool Parse( const char* text, do_t& d )
 			kind = i;
 		}
 	}
-	if( kind < 0 || !src.ReadToken( &token ) )
+	if( kind < 0 )
 	{
 		return false;
 	}
 	d.kind = ( doKind_t )kind;
-	d.thing = token;
+	d.thing.Clear();
+	d.arg = doInfo[kind].defaultArg;
 	d.after = 0.0f;
+	d.times = 0;
+	int values = 0;
 	while( src.ReadToken( &token ) )
 	{
-		if( token.Icmp( "after" ) == 0 && src.ReadToken( &token ) )
+		if( token.type == TT_NAME && token.Icmp( "after" ) == 0 && values > 0 )
 		{
-			d.after = Max( 0.0f, ( float )atof( token ) );
+			if( !src.ReadToken( &token ) || token.type != TT_NUMBER )
+			{
+				return false;
+			}
+			d.after = Max( 0.0f, ( float )atof( token.c_str() ) );
+		}
+		else if( token.type == TT_NAME && token.Icmp( "times" ) == 0 && values > 0 )
+		{
+			if( !src.ReadToken( &token ) || token.type != TT_NUMBER )
+			{
+				return false;
+			}
+			d.times = Max( 0, atoi( token.c_str() ) );
+		}
+		else if( ( token.type == TT_STRING || token.type == TT_NAME ) && values < 2 )
+		{
+			// the thing, then the value
+			if( values == 0 )
+			{
+				d.thing = token;
+			}
+			else
+			{
+				d.arg = token;
+			}
+			values++;
 		}
 		else
 		{
 			return false;
 		}
 	}
-	return true;
+	return values > 0 && ( !doInfo[kind].needsThing || d.thing.Length() > 0 );
+}
+
+static const char* AmountWords( const char* arg )
+{
+	for( int i = 0; i < 3; i++ )
+	{
+		if( idStr::Icmp( arg, amountWords[i][0] ) == 0 )
+		{
+			return amountWords[i][1];
+		}
+	}
+	return amountWords[0][1];
+}
+
+static const char* AmountName( const char* arg )
+{
+	for( int i = 0; i < 3; i++ )
+	{
+		if( idStr::Icmp( arg, amountWords[i][0] ) == 0 )
+		{
+			return amountWords[i][0];
+		}
+	}
+	return amountWords[0][0];
 }
 
 idStr Sentence( const do_t& d )
 {
-	idStr text = va( "%s %s", doInfo[d.kind].word, d.thing.c_str() );
+	idStr text = doInfo[d.kind].word;
+	switch( doInfo[d.kind].arg )
+	{
+		case ARG_SOUND:
+		{
+			idStr sound = d.arg;
+			if( sound.IcmpPrefix( "imported/" ) == 0 )
+			{
+				sound = sound.Right( sound.Length() - 9 );
+			}
+			text += ": ";
+			text += sound.Length() > 0 ? sound.c_str() : "(none picked)";
+			break;
+		}
+		case ARG_TEXT:
+			text += ": \"";
+			text += d.arg;
+			text += "\"";
+			break;
+		case ARG_AMOUNT:
+			text += " ";
+			text += AmountWords( d.arg );
+			break;
+		case ARG_LEVEL:
+			text += ": ";
+			text += d.arg.Length() > 0 ? d.arg.c_str() : "(none picked)";
+			break;
+		case ARG_KEYVAL:
+		{
+			text += " of ";
+			text += d.thing;
+			const int semi = d.arg.Find( ';' );
+			if( semi > 0 )
+			{
+				text += ": ";
+				text += d.arg.Left( semi );
+				text += " = ";
+				text += d.arg.Right( d.arg.Length() - semi - 1 );
+			}
+			break;
+		}
+		case ARG_FUNCTION:
+			text += ": ";
+			text += d.arg;
+			break;
+		default:
+			break;
+	}
+	if( doInfo[d.kind].needsThing && doInfo[d.kind].arg != ARG_KEYVAL )
+	{
+		text += " ";
+		text += d.thing;
+	}
 	if( d.after > 0.0f )
 	{
-		text += va( " after %s s", Number( d.after ).c_str() );
+		text += " after ";
+		text += Number( d.after );
+		text += " s";
+	}
+	if( d.times > 1 )
+	{
+		text += va( ", only the %d%s time", d.times, ( d.times % 10 == 2 && d.times % 100 != 12 ) ? "nd" : ( d.times % 10 == 3 && d.times % 100 != 13 ) ? "rd" : "th" );
 	}
 	return text;
 }
 
 static bool NativeForm( const do_t& d )
 {
-	return d.kind == DO_SET_OFF && d.after <= 0.0f;
+	return d.kind == DO_SET_OFF && d.after <= 0.0f && d.times <= 1;
+}
+
+idStr BuildsInto( const char* owner, const do_t& d )
+{
+	if( NativeForm( d ) )
+	{
+		return va( "%s, as DOOM 3 stores it", d.key.c_str() );
+	}
+	const idStr base = idStr( owner ) + "_" + d.key;
+	idStr text;
+	if( d.times > 1 )
+	{
+		text += va( "trigger_count %s_count (%d), then ", base.c_str(), d.times );
+	}
+	if( d.after > 0.0f )
+	{
+		text += va( "trigger_relay %s_after (%s s), then ", base.c_str(), Number( d.after ).c_str() );
+	}
+	if( doInfo[d.kind].helper != NULL )
+	{
+		text += va( "%s %s", doInfo[d.kind].helper, base.c_str() );
+	}
+	else
+	{
+		text += d.thing;
+	}
+	return text;
 }
 
 idStr Add( idMapEntity* ent, const do_t& d )
@@ -271,6 +522,40 @@ idStr Replace( idMapEntity* ent, const do_t& old, const do_t& d )
 	return Add( ent, d );
 }
 
+void ActingOn( const idMapFile* map, const char* name, idStrList& lines )
+{
+	lines.Clear();
+	if( name == NULL || name[0] == '\0' )
+	{
+		return;
+	}
+	idList<do_t> dos;
+	for( int e = 0; e < map->GetNumEntities(); e++ )
+	{
+		const idMapEntity* ent = map->GetEntity( e );
+		Read( ent, dos );
+		for( int i = 0; i < dos.Num(); i++ )
+		{
+			if( dos[i].thing.Icmp( name ) == 0 )
+			{
+				lines.Append( va( "%s: %s", ent->epairs.GetString( "name" ), Sentence( dos[i] ).c_str() ) );
+			}
+		}
+	}
+}
+
+static const idMapEntity* FindByName( const idMapFile* map, const char* name )
+{
+	for( int e = 0; e < map->GetNumEntities(); e++ )
+	{
+		if( idStr::Icmp( map->GetEntity( e )->epairs.GetString( "name" ), name ) == 0 )
+		{
+			return map->GetEntity( e );
+		}
+	}
+	return NULL;
+}
+
 static idMapEntity* NewHelper( idMapFile* map, const char* classname, const char* name, const idMapEntity* owner )
 {
 	idMapEntity* helper = new( TAG_SYSTEM ) idMapEntity();
@@ -280,6 +565,67 @@ static idMapEntity* NewHelper( idMapFile* map, const char* classname, const char
 	helper->epairs.Set( KEY_RULE_OWNER, owner->epairs.GetString( "name" ) );
 	map->AddEntity( helper );
 	return helper;
+}
+
+// the helper that does the Do; returns what the chain in front of it sets off
+static idStr MakeAction( idMapFile* map, const idMapEntity* owner, const idStr& base, const do_t& d, int& made )
+{
+	if( doInfo[d.kind].helper == NULL )
+	{
+		return d.thing;
+	}
+	idMapEntity* action = NewHelper( map, doInfo[d.kind].helper, base, owner );
+	made++;
+	switch( d.kind )
+	{
+		case DO_LOCK:
+		case DO_UNLOCK:
+			action->epairs.Set( "target", d.thing );
+			action->epairs.SetInt( "locked", d.kind == DO_LOCK ? 1 : 0 );
+			break;
+		case DO_FADE_IN:
+		case DO_FADE_OUT:
+			action->epairs.Set( "target", d.thing );
+			action->epairs.SetFloat( "fadetime", 1.0f );
+			break;
+		case DO_SOUND:
+			action->epairs.Set( "s_shader", d.arg );
+			action->epairs.SetBool( "s_waitfortrigger", true );
+			break;
+		case DO_MESSAGE:
+			action->epairs.Set( "text", d.arg );
+			break;
+		case DO_TELEPORT:
+		{
+			// the player goes where the thing is, standing on what it stands on
+			const idMapEntity* place = FindByName( map, d.thing );
+			if( place != NULL )
+			{
+				action->epairs.Set( "origin", place->epairs.GetString( "origin", "0 0 0" ) );
+				action->epairs.Set( "angle", place->epairs.GetString( "angle", "0" ) );
+			}
+			break;
+		}
+		case DO_HURT:
+			action->epairs.Set( "target", "player1" );
+			action->epairs.Set( "def_damage", va( "damage_daedalus_%s", AmountName( d.arg ) ) );
+			break;
+		case DO_LEVEL:
+			action->epairs.Set( "nextMap", d.arg );
+			break;
+		case DO_SET_KEY:
+			action->epairs.Set( "target", d.thing );
+			action->epairs.Set( "keyval", d.arg );
+			break;
+		case DO_SCRIPT:
+			action->epairs.Set( "call", d.arg );
+			action->epairs.SetFloat( "wait", 0.0f );
+			break;
+		default:
+			action->epairs.Set( "target", d.thing );
+			break;
+	}
+	return base;
 }
 
 int Expand( idMapFile* map )
@@ -310,23 +656,9 @@ int Expand( idMapFile* map )
 			{
 				continue;
 			}
-			const idStr base = va( "%s_%s", ownerName.c_str(), keys[i].c_str() );
-			idStr first = d.thing;	// what the owner sets off
-			if( doInfo[d.kind].helper != NULL )
-			{
-				idMapEntity* action = NewHelper( map, doInfo[d.kind].helper, base, owner );
-				action->epairs.Set( "target", d.thing );
-				if( d.kind == DO_LOCK || d.kind == DO_UNLOCK )
-				{
-					action->epairs.SetInt( "locked", d.kind == DO_LOCK ? 1 : 0 );
-				}
-				if( d.kind == DO_FADE_IN || d.kind == DO_FADE_OUT )
-				{
-					action->epairs.SetFloat( "fadetime", 1.0f );
-				}
-				first = base;
-				made++;
-			}
+			const idStr base = ownerName + "_" + keys[i];
+			// owner -> [counter] -> [wait] -> the Do
+			idStr first = MakeAction( map, owner, base, d, made );
 			if( d.after > 0.0f )
 			{
 				const idStr relayName = base + "_after";
@@ -337,7 +669,19 @@ int Expand( idMapFile* map )
 				first = relayName;
 				made++;
 			}
-			owner->epairs.Set( va( "target_%s", keys[i].c_str() ), first );
+			if( d.times > 1 )
+			{
+				const idStr countName = base + "_count";
+				idMapEntity* counter = NewHelper( map, "trigger_count", countName, owner );
+				counter->epairs.Set( "target", first );
+				counter->epairs.SetInt( "count", d.times );
+				first = countName;
+				made++;
+			}
+			if( first.Length() > 0 )
+			{
+				owner->epairs.Set( idStr( "target_" ) + keys[i], first );
+			}
 		}
 	}
 	return made;

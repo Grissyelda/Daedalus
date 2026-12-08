@@ -1,13 +1,30 @@
-# a plain Set off is a target key; the other Dos and waits are rule keys
-rule zone_a: Set off lamp_c [target]
-rule zone_a: Hide lamp_a after 0.2 s [rule1]
+# the When comes from the kind of thing
+rules zone_a: When the player walks in
+rules lift_a: When it gets to the other end
+rules tick_a: Every 0.5 seconds
+rules count_a: When it's been set off 2 times
+# a plain Set off is a target key; the other Dos, waits and Nth times are rule keys
+rule zone_a: Set off lamp_c [target] builds into target, as DOOM 3 stores it
+rule zone_a: Set off lift_a [target1]
+rule zone_a: Hide lamp_a after 0.2 s [rule1] builds into trigger_relay zone_a_rule1_after (0.2 s), then target_remove zone_a_rule1
 rule zone_a: Fade out lamp_b [rule2]
 rule zone_a: Hide lamp_a [rule3]
+rule zone_a: Show words: "Find the exit" [rule4] builds into target_message zone_a_rule4
+rule zone_a: Hurt the player a little [rule5] builds into target_damage zone_a_rule5
+rule zone_a: Show words: "Second time", only the 2nd time [rule6] builds into trigger_count zone_a_rule6_count (2), then target_message zone_a_rule6
+rule zone_a: Go to level: (none picked) [rule7]
 Editor: zone_a already does that.
-zone_a does 4 things
+editorRule: no thing named nothing_here
+zone_a does 9 things
+rule lift_a: Show words: "Arrived" [rule1]
+rule tick_a: Set off count_a [target]
+rule count_a: Send the player to lamp_c [rule1] builds into info_player_teleport count_a_rule1
+# a line with nothing picked is a note
+before: problem: note empty_rule [zone_a]
 before: problems: 0 errors, 0 warnings
 # the helpers saved for the game are gone when the level opens again
-opened rules_test (9 entities)
+opened rules_test (12 entities)
+zone_a does 8 things
 # a rule that names something gone is a problem
 after: problem: warning broken_rule [zone_a]
 !usage: editorRule
