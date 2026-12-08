@@ -88,6 +88,8 @@ for name in "${TESTS[@]}"; do
 		[ -n "${KEEP:-}" ] || rm -rf "$WORK"	# KEEP=1 keeps the logs of passing tests too
 	else
 		echo "FAIL $name (log: $LOG)"
+		echo "----- what the editor said (Editor:, problems, rules, opened) -----"
+		grep -E "^Editor: |problem|^rule|opened |WARNING|ERROR" "$WORK/editor.log" | head -n 80
 		echo "----- last 40 lines -----"
 		tail -n 40 "$LOG"
 		failed=1
