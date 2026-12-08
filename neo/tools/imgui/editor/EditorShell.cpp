@@ -37,6 +37,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorSounds.h"
 #include "EditorRules.h"
 #include "EditorGraph.h"
+#include "EditorGraphView.h"
 #include "EditorAssets.h"
 #include "EditorProfiler.h"
 
@@ -237,6 +238,9 @@ static const char* WINDOW_MATERIAL			= ICON_MATERIAL "  Material###Material";
 static const char* WINDOW_GAMES			= ICON_PLAY "  Your games###Your games";
 static const char* WINDOW_PLAY_LOG			= ICON_MODE_LOGIC "  Play log###Play log";
 static const char* WINDOW_PERFORMANCE		= ICON_SPARKLES "  Performance###Performance";
+static const char* WINDOW_GRAPH			= ICON_MODE_LOGIC "  Graph###Graph";
+
+static void OpenGraph( const char* owner );
 
 // pieces (see the Pieces section)
 static void SelectHit( const Selection& hit, bool toggle );
@@ -658,6 +662,7 @@ static bool		focusPlayLog = false;
 idCVar editor_playLogFeed( "editor_playLogFeed", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "while playing from the editor, show the play log's latest lines at the bottom left" );
 
 static bool		showPerformance = false;
+static bool		showGraph = false;
 static bool		focusPerformance = false;
 static idStr	heavyLevel;				// the level the Performance panel's heavy places are in
 
@@ -4630,6 +4635,39 @@ static void DrawRulesCard( idMapEntity* ent, const idDeclEntityDef* def )
 	if( UI::BeginCard( "rules", ICON_PLAY, "When / Do", "What happens when this goes off. Each line does one thing, at once or after a wait." ) )
 	{
 		DrawRules( ent, when );
+		// the graph: everything the cards show and more (decision record 0008)
+		if( Graph::HasNodes( ent ) )
+		{
+			Graph::graph_t graph;
+			Graph::Load( ent, graph );
+			ImGui::Spacing();
+			ImGui::PushTextWrapPos( 0.0f );
+			ImGui::TextColored( UI::Accent(), ICON_MODE_LOGIC "  Does more than a card shows: %s", Graph::Summary( graph, when ).c_str() );
+			ImGui::PopTextWrapPos();
+			if( ImGui::Button( ICON_MODE_LOGIC "  Open the graph" ) )
+			{
+				if( UI::Depth() < 1 )
+				{
+					UI::SetDepth( 1 );
+				}
+				OpenGraph( ent->epairs.GetString( "name" ) );
+			}
+			UI::Tip( "The graph shows choices, chance, repeats and numbers that a card can't. It's at Understand" );
+		}
+		else if( UI::Depth() >= 1 )
+		{
+			if( ImGui::SmallButton( ICON_MODE_LOGIC "  Open the graph" ) )
+			{
+				if( ent->epairs.GetString( "name" )[0] == '\0' )
+				{
+					document.BeginChange( "Name it" );
+					EnsureName( ent );
+					document.EndChange();
+				}
+				OpenGraph( ent->epairs.GetString( "name" ) );
+			}
+			UI::Tip( "The same rules as boxes and wires, with more: choices, chance, repeats, numbers" );
+		}
 	}
 	UI::EndCard();
 }
@@ -10707,6 +10745,10 @@ static void HandleShortcuts()
 		}
 		mapListDirty = true;
 	}
+	else if( GraphView::HasFocus() )
+	{
+		// the graph's canvas has Delete, Ctrl+D, F and Escape for its nodes
+	}
 	else if( io.KeyCtrl && ImGui::IsKeyPressed( ImGuiKey_D, false ) )
 	{
 		document.DuplicateSelection( idVec3( GridSize() * 4.0f, GridSize() * 4.0f, 0.0f ) );
@@ -13190,6 +13232,64 @@ static void PerformanceLook( const Profiler::heavy_t& h )
 	Status( va( "Where it was heavy: %s", h.over.c_str() ) );
 }
 
+// the Graph panel (EditorGraphView.cpp) and what it needs from the shell
+static void GraphSelectThing( const char* name )
+{
+	const int index = EntityIndexByName( name );
+	if( index >= 0 )
+	{
+		document.selection.Set( Selection( index ) );
+		FocusSelection();
+	}
+}
+
+static void GraphStatus( const char* text )
+{
+	Status( text );
+}
+
+static int GraphSelectedThing()
+{
+	return document.selection.Primary().entity;
+}
+
+static void DrawGraphPanel()
+{
+	static bool hooked = false;
+	if( !hooked )
+	{
+		GraphView::hooks_t hooks;
+		hooks.selectThing = GraphSelectThing;
+		hooks.status = GraphStatus;
+		hooks.ensureName = EnsureName;
+		hooks.doValue = DrawDoValue;
+		hooks.selectedThing = GraphSelectedThing;
+		GraphView::SetHooks( hooks );
+		hooked = true;
+	}
+	// the first time, it docks below the view, beside the Content browser
+	if( ImGui::FindWindowByName( WINDOW_GRAPH ) == NULL )
+	{
+		ImGuiWindow* content = ImGui::FindWindowByName( WINDOW_CONTENT_BROWSER );
+		if( content != NULL && content->DockId != 0 )
+		{
+			ImGui::SetNextWindowDockID( content->DockId, ImGuiCond_FirstUseEver );
+		}
+		else
+		{
+			ImGui::SetNextWindowSize( ImVec2( 900.0f, 520.0f ), ImGuiCond_FirstUseEver );
+		}
+	}
+	GraphView::Draw( WINDOW_GRAPH, &showGraph );
+}
+
+static void OpenGraph( const char* owner )
+{
+	showGraph = true;
+	GraphView::Open( owner );
+	ImGui::SetWindowFocus( WINDOW_GRAPH );
+}
+
 static void DrawPerformance()
 {
 	if( focusPerformance )
@@ -13998,6 +14098,25 @@ static void EditorGraphNumber_f( const idCmdArgs& args )
 	common->Printf( "number %s starts at %s\n", args.Argv( 1 ), args.Argv( 2 ) );
 }
 
+// editorGraph <owner>: shows a thing's graph in the Graph panel
+static void EditorGraph_f( const idCmdArgs& args )
+{
+	if( args.Argc() != 2 || EntityIndexByName( args.Argv( 1 ) ) < 0 )
+	{
+		common->Printf( "usage: editorGraph <owner>
+" );
+		return;
+	}
+	if( UI::Depth() < 1 )
+	{
+		UI::SetDepth( 1 );
+	}
+	showGraph = true;
+	GraphView::Open( args.Argv( 1 ) );
+	common->Printf( "graph panel: %s
+", args.Argv( 1 ) );
+}
+
 // editorListGraph <owner>: a thing's graph, node by node, and its keys
 static void EditorListGraph_f( const idCmdArgs& args )
 {
@@ -14167,6 +14286,7 @@ static void RegisterProblemCommands()
 	cmdSystem->AddCommand( "editorGraphNode", EditorGraphNode_f, CMD_FL_SYSTEM, "adds a node to a thing's graph: editorGraphNode <owner> <kind> [numbers] [ports] [: words]" );
 	cmdSystem->AddCommand( "editorGraphWire", EditorGraphWire_f, CMD_FL_SYSTEM, "wires two nodes of a thing's graph: editorGraphWire <owner> <from> then|yes|no|each|done <to>" );
 	cmdSystem->AddCommand( "editorGraphNumber", EditorGraphNumber_f, CMD_FL_SYSTEM, "adds a level-wide number: editorGraphNumber <name> <start value>" );
+	cmdSystem->AddCommand( "editorGraph", EditorGraph_f, CMD_FL_SYSTEM, "shows a thing's graph in the Graph panel: editorGraph <owner>" );
 	cmdSystem->AddCommand( "editorListGraph", EditorListGraph_f, CMD_FL_SYSTEM, "lists a thing's graph and its keys: editorListGraph <owner>" );
 	cmdSystem->AddCommand( "editorRulesScript", EditorRulesScript_f, CMD_FL_SYSTEM, "prints what saving writes in the level's rules script" );
 	cmdSystem->AddCommand( "editorLink", EditorLink_f, CMD_FL_SYSTEM, "links one thing to another as the Links card's Link to... does: editorLink <from name> <to name>" );
@@ -14384,6 +14504,7 @@ void DrawMainMenuBar()
 		ImGui::MenuItem( WINDOW_PROBLEMS, NULL, &showProblems );
 		ImGui::MenuItem( WINDOW_PLAY_LOG, NULL, &showPlayLog );
 		ImGui::MenuItem( WINDOW_PERFORMANCE, NULL, &showPerformance );
+		ImGui::MenuItem( WINDOW_GRAPH, NULL, &showGraph );
 		ImGui::MenuItem( WINDOW_MATERIAL, NULL, &showMaterialPanel );
 		ImGui::MenuItem( WINDOW_GAMES, NULL, &showGames );
 		{
@@ -14778,6 +14899,10 @@ void Draw( unsigned int mainDockSpaceId )
 	if( showPerformance )
 	{
 		DrawPerformance();
+	}
+	if( showGraph )
+	{
+		DrawGraphPanel();
 	}
 	if( showMaterialPanel )
 	{

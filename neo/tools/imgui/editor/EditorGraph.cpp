@@ -1347,7 +1347,8 @@ static void ScriptNode( idStr& script, idStr& globals, const graph_t& graph, con
 			{
 				script += va( "\t\t%s = %s + %s;\n", number.c_str(), number.c_str(), Number( node.a ).c_str() );
 			}
-			script += va( "\t\tsys.playLog( %s, %s + %s );\n", Quoted( graph.owner ).c_str(), Quoted( va( "%s: now ", said.c_str() ) ).c_str(), number.c_str() );
+			const idStr now = said + ": now ";
+			script += va( "\t\tsys.playLog( %s, %s + %s );\n", Quoted( graph.owner ).c_str(), Quoted( now ).c_str(), number.c_str() );
 			ScriptOut( script, graph, node.out[PORT_THEN], "\t\t" );
 			break;
 		}

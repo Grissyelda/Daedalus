@@ -52,6 +52,7 @@ float turn_zone_g_node16;
 saving makes
 # opened again, the graph is the same
 opened testmaps/graphs_test
+graph panel: zone_g
 !usage: editorGraph
 !signal caught
 !Sys_Error
