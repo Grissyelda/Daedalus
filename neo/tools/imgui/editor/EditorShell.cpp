@@ -13147,6 +13147,11 @@ static void EditorSetKey_f( const idCmdArgs& args )
 	document.BeginChange( "Change setting" );
 	if( args.Argc() >= 3 )
 	{
+		// a brush thing's model is named after it, as when renamed in the Inspector
+		if( idStr::Icmp( args.Argv( 1 ), "name" ) == 0 && ent->GetNumPrimitives() > 0 && idStr::Icmp( ent->epairs.GetString( "name" ), ent->epairs.GetString( "model" ) ) == 0 )
+		{
+			ent->epairs.Set( "model", args.Argv( 2 ) );
+		}
 		ent->epairs.Set( args.Argv( 1 ), args.Argv( 2 ) );
 	}
 	else

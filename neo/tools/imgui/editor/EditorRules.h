@@ -38,10 +38,12 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 
 		"target" "lift_a"						a plain link: Set off lift_a, as
 												DOOM 3 stores it (any target key)
-		"rule1" "when triggered do hide \"crate1\" after 2"
-		"rule2" "when triggered do message \"\" \"Find the key\" times 3"
+		"rule1" "when triggered do hide crate1 after 2"
+		"rule2" "when triggered do message - times 3 : Find the key"
 												anything else: one Do per key; the
-												thing, then the Do's value
+												thing ("-" for none), then its value
+												after " : " (a map file can't hold
+												double quotes in a value)
 
 	Saving the level writes plain DOOM 3 machinery for the rule keys, so the
 	game runs them without the editor: a helper entity per Do (a target_remove

@@ -251,15 +251,20 @@ static idStr Number( float seconds )
 	return s;
 }
 
-// quotes can't go in a key's value: words keep their apostrophes, double quotes become single
-static idStr Quoted( const idStr& text )
+// a map file can't hold a double quote inside a key's value: the value goes last,
+// after " : ", as it is (apostrophes kept, double quotes made single)
+#define VALUE_MARK " : "
+
+static idStr Plain( const idStr& text )
 {
 	idStr out = text;
 	out.Replace( "\"", "'" );
 	out.Replace( "\n", " " );
 	out.Replace( "\r", " " );
 	out.Replace( "\\", "/" );
-	return idStr( "\"" ) + out + "\"";
+	out.StripLeading( ' ' );
+	out.StripTrailing( ' ' );
+	return out;
 }
 
 idStr Format( const do_t& d )
@@ -267,12 +272,9 @@ idStr Format( const do_t& d )
 	idStr text = "when triggered do ";
 	text += doInfo[d.kind].name;
 	text += " ";
-	text += Quoted( d.thing );
-	if( doInfo[d.kind].arg != ARG_NONE )
-	{
-		text += " ";
-		text += Quoted( d.arg );
-	}
+	// names have no spaces; "-" when it acts on nothing
+	const idStr thing = Plain( d.thing );
+	text += thing.Length() > 0 && thing.Find( ' ' ) < 0 ? thing.c_str() : "-";
 	if( d.after > 0.0f )
 	{
 		text += " after ";
@@ -282,12 +284,31 @@ idStr Format( const do_t& d )
 	{
 		text += va( " times %d", d.times );
 	}
+	const idStr arg = Plain( d.arg );
+	if( doInfo[d.kind].arg != ARG_NONE && arg.Length() > 0 )
+	{
+		text += VALUE_MARK;
+		text += arg;
+	}
 	return text;
 }
 
-bool Parse( const char* text, do_t& d )
+bool Parse( const char* fullText, do_t& d )
 {
-	idLexer src( text, idStr::Length( text ), "rule", LEXFL_NOERRORS | LEXFL_NOWARNINGS | LEXFL_ALLOWPATHNAMES | LEXFL_NOSTRINGESCAPECHARS | LEXFL_NOSTRINGCONCAT );
+	// the value, if any, is everything after the first " : "
+	idStr text = fullText;
+	idStr value;
+	bool hasValue = false;
+	const int mark = text.Find( VALUE_MARK );
+	if( mark >= 0 )
+	{
+		value = text.Right( text.Length() - mark - idStr::Length( VALUE_MARK ) );
+		value.StripLeading( ' ' );
+		value.StripTrailing( ' ' );
+		text = text.Left( mark );
+		hasValue = true;
+	}
+	idLexer src( text.c_str(), text.Length(), "rule", LEXFL_NOERRORS | LEXFL_NOWARNINGS | LEXFL_ALLOWPATHNAMES | LEXFL_NOSTRINGESCAPECHARS | LEXFL_NOSTRINGCONCAT );
 	idToken token;
 	if( !src.ReadToken( &token ) || token.Icmp( "when" ) != 0 || !src.ReadToken( &token ) || token.Icmp( "triggered" ) != 0 )
 	{
@@ -333,9 +354,14 @@ bool Parse( const char* text, do_t& d )
 			}
 			d.times = Max( 0, atoi( token.c_str() ) );
 		}
-		else if( ( token.type == TT_STRING || token.type == TT_NAME ) && values < 2 )
+		else if( token == "-" && values == 0 )
 		{
-			// the thing, then the value
+			// acts on nothing
+			values++;
+		}
+		else if( ( token.type == TT_STRING || token.type == TT_NAME ) && values < ( hasValue ? 1 : 2 ) )
+		{
+			// the thing, then (in the older quoted form) the value
 			if( values == 0 )
 			{
 				d.thing = token;
@@ -350,6 +376,10 @@ bool Parse( const char* text, do_t& d )
 		{
 			return false;
 		}
+	}
+	if( hasValue )
+	{
+		d.arg = value;
 	}
 	return values > 0 && ( !doInfo[kind].needsThing || d.thing.Length() > 0 );
 }

@@ -128,7 +128,6 @@ textures/common/clip
 textures/common/trigger
 {
 	qer_editorimage	_cyan
-	nodraw
 	noshadows
 	nonsolid
 	trigger
