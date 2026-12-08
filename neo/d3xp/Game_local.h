@@ -477,8 +477,21 @@ public:
 
 	bool					RequirementMet( idEntity* activator, const idStr& requires, int removeItem );
 
+	// Daedalus: the play log, kept while g_playLog is on. Each line is "<ms since the level began>\t<who>\t<what>";
+	// the same line again within a few seconds is left out (a trigger zone the player stands in)
+	void					PlayLog( const char* who, VERIFY_FORMAT_STRING const char* fmt, ... );
+	void					PlayLogClear();
+	// the lines from 'from' on (counting every line written since the level began); returns that count
+	int						PlayLogLines( int from, idStrList& lines ) const;
+
 	void					AlertAI( idEntity* ent );
 	idActor* 				GetAlertEntity();
+
+	idStrList				playLog;			// Daedalus: the latest lines of the play log
+	int						playLogFirst;		// the number of the first line in it
+	int						playLogStart;		// the time the level began
+	idStr					playLogLast;		// the last line, to leave out repeats
+	int						playLogLastTime;
 
 	bool					InPlayerPVS( idEntity* ent ) const;
 	bool					InPlayerConnectedArea( idEntity* ent ) const;

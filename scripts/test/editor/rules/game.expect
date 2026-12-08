@@ -20,5 +20,16 @@ message: Arrived
 idTarget_Hide
 hide: lamp_a
 idTarget_LightFadeOut
+# the play log (g_playLog): each rule going off, in words, on the thing it's on
+s zone_a: Set off lamp_c
+s zone_a: Hide lamp_a in 0.2 s
+s zone_a: Hide lamp_a
+s zone_a: Fade out lamp_b
+s zone_a: Show words: 'Find the exit'
+s zone_a: Show words: 'Second time': 1 of 2 times
+s zone_a: Show words: 'Second time'
+s lift_a: Show words: 'Arrived'
+s tick_a: Set off count_a
+s count_a: Send the player to lamp_c
 !signal caught
 !Sys_Error

@@ -498,6 +498,7 @@ void idTrigger_Multi::Event_Trigger( idEntity* activator )
 	// see if this trigger requires an item
 	if( !gameLocal.RequirementMet( activator, requires, removeItem ) )
 	{
+		gameLocal.PlayLog( GetName(), "Didn't go off: needs %s", requires.c_str() );
 		return;
 	}
 
@@ -570,6 +571,7 @@ void idTrigger_Multi::Event_Touch( idEntity* other, trace_t* trace )
 	// see if this trigger requires an item
 	if( !gameLocal.RequirementMet( other, requires, removeItem ) )
 	{
+		gameLocal.PlayLog( GetName(), "Didn't go off: needs %s", requires.c_str() );
 		return;
 	}
 
@@ -1086,6 +1088,10 @@ void idTrigger_Count::Event_Trigger( idEntity* activator )
 	if( goal >= 0 )
 	{
 		count++;
+		if( count < goal && spawnArgs.GetString( "rule_owner" )[0] != '\0' )
+		{
+			gameLocal.PlayLog( spawnArgs.GetString( "rule_owner" ), "%s: %d of %d times", spawnArgs.GetString( "rule_does" ), count, goal );
+		}
 		if( count >= goal )
 		{
 			if( spawnArgs.GetBool( "repeat" ) )

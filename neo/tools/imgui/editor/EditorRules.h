@@ -66,6 +66,8 @@ namespace Rules
 {
 
 #define KEY_RULE_OWNER		"rule_owner"
+#define KEY_RULE_STEP		"rule_step"		// the play log: count, after or do
+#define KEY_RULE_DOES		"rule_does"		// the play log: the Do in words
 
 enum doKind_t
 {

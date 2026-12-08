@@ -610,6 +610,7 @@ static idStr MakeAction( idMapFile* map, const idMapEntity* owner, const idStr& 
 		return d.thing;
 	}
 	idMapEntity* action = NewHelper( map, doInfo[d.kind].helper, base, owner );
+	action->epairs.Set( KEY_RULE_STEP, "do" );
 	made++;
 	switch( d.kind )
 	{
@@ -704,6 +705,14 @@ int Expand( idMapFile* map )
 				continue;
 			}
 			const idStr base = ownerName + "_" + keys[i];
+			// what the play log says when it goes off: the Do alone, the wait and count said apart
+			do_t plain = d;
+			plain.after = 0.0f;
+			plain.times = 0;
+			// (a map value can't hold double quotes)
+			idStr does = Sentence( plain );
+			does.Replace( "\"", "'" );
+			const int firstHelper = map->GetNumEntities();
 			// owner -> [counter] -> [wait] -> the Do
 			idStr first = MakeAction( map, owner, base, d, made );
 			if( d.after > 0.0f )
@@ -713,6 +722,7 @@ int Expand( idMapFile* map )
 				relay->epairs.Set( "target", first );
 				relay->epairs.SetFloat( "delay", d.after );
 				relay->epairs.SetFloat( "wait", 0.0f );
+				relay->epairs.Set( KEY_RULE_STEP, "after" );
 				first = relayName;
 				made++;
 			}
@@ -722,8 +732,13 @@ int Expand( idMapFile* map )
 				idMapEntity* counter = NewHelper( map, "trigger_count", countName, owner );
 				counter->epairs.Set( "target", first );
 				counter->epairs.SetInt( "count", d.times );
+				counter->epairs.Set( KEY_RULE_STEP, "count" );
 				first = countName;
 				made++;
+			}
+			for( int h = firstHelper; h < map->GetNumEntities(); h++ )
+			{
+				map->GetEntity( h )->epairs.Set( KEY_RULE_DOES, does );
 			}
 			if( first.Length() > 0 )
 			{

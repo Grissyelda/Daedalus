@@ -243,6 +243,7 @@ void idGameLocal::Clear()
 	framenum = 0;
 	previousTime = 0;
 	time = 0;
+	PlayLogClear();
 	vacuumAreaNum = 0;
 	mapFileName.Clear();
 	mapFile = NULL;
@@ -1038,6 +1039,7 @@ void idGameLocal::LoadMap( const char* mapName, int randseed )
 
 	previousTime	= 0;
 	time			= 0;
+	PlayLogClear();
 	framenum		= 0;
 	sessionCommand = "";
 	nextGibTime		= 0;
@@ -4469,6 +4471,62 @@ void idGameLocal::KillBox( idEntity* ent, bool catch_teleport )
 			hit->Damage( ent, ent, vec3_origin, "damage_telefrag", 1.0f, INVALID_JOINT );
 		}
 	}
+}
+
+/*
+================
+idGameLocal::PlayLog
+
+Daedalus: the play log ("why did that happen?")
+================
+*/
+void idGameLocal::PlayLog( const char* who, const char* fmt, ... )
+{
+	if( !g_playLog.GetBool() )
+	{
+		return;
+	}
+	char text[MAX_STRING_CHARS];
+	va_list argptr;
+	va_start( argptr, fmt );
+	idStr::vsnPrintf( text, sizeof( text ), fmt, argptr );
+	va_end( argptr );
+
+	// standing in a trigger zone says the same thing every frame
+	const idStr said = idStr( who ) + "\t" + text;
+	if( said == playLogLast && time - playLogLastTime < 3000 )
+	{
+		return;
+	}
+	playLogLast = said;
+	playLogLastTime = time;
+
+	const int ms = Max( 0, time - playLogStart );
+	Printf( "Play log: %.1f s %s: %s\n", ms * 0.001f, who, text );
+	playLog.Append( va( "%d\t%s", ms, said.c_str() ) );
+	if( playLog.Num() > 500 )
+	{
+		playLog.RemoveIndex( 0 );
+		playLogFirst++;
+	}
+}
+
+void idGameLocal::PlayLogClear()
+{
+	playLog.Clear();
+	playLogFirst = 0;
+	playLogStart = time;
+	playLogLast.Clear();
+	playLogLastTime = 0;
+}
+
+int idGameLocal::PlayLogLines( int from, idStrList& lines ) const
+{
+	for( int i = Max( from - playLogFirst, 0 ); i < playLog.Num(); i++ )
+	{
+		lines.Append( playLog[i] );
+	}
+	return playLogFirst + playLog.Num();
 }
 
 /*

@@ -4510,6 +4510,36 @@ idEntity::ActivateTargets
 "activator" should be set to the entity that initiated the firing.
 ==============================
 */
+// Daedalus: what the play log says when 'self' sets off 'ent'. The editor makes each rule into helpers
+// (rule_owner: the thing the rule is on; rule_step: count, after or do; rule_does: the rule in words)
+static void PlayLogSetOff( const idEntity* self, const idEntity* ent )
+{
+	const char* step = ent->spawnArgs.GetString( "rule_step" );
+	if( step[0] != '\0' )
+	{
+		const char* owner = ent->spawnArgs.GetString( "rule_owner" );
+		const char* does = ent->spawnArgs.GetString( "rule_does" );
+		if( idStr::Icmp( step, "after" ) == 0 )
+		{
+			gameLocal.PlayLog( owner, "%s in %g s", does, ent->spawnArgs.GetFloat( "delay" ) );
+		}
+		else if( idStr::Icmp( step, "do" ) == 0 )
+		{
+			gameLocal.PlayLog( owner, "%s", does );
+		}
+		// a count says how far it got itself
+		return;
+	}
+	const char* owner = self->spawnArgs.GetString( "rule_owner" );
+	if( owner[0] != '\0' )
+	{
+		// the end of a rule that sets something off after a wait, or the Nth time
+		gameLocal.PlayLog( owner, "%s", self->spawnArgs.GetString( "rule_does" ) );
+		return;
+	}
+	gameLocal.PlayLog( self->GetName(), "Set off %s", ent->GetName() );
+}
+
 void idEntity::ActivateTargets( idEntity* activator ) const
 {
 	idEntity*	ent;
@@ -4521,6 +4551,10 @@ void idEntity::ActivateTargets( idEntity* activator ) const
 		if( !ent )
 		{
 			continue;
+		}
+		if( g_playLog.GetBool() )
+		{
+			PlayLogSetOff( this, ent );
 		}
 		if( ent->RespondsTo( EV_Activate ) || ent->HasSignal( SIG_TRIGGER ) )
 		{

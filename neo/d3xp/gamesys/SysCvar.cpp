@@ -257,6 +257,8 @@ idCVar pm_walkbob(					"pm_walkbob",				"0.3",			CVAR_GAME | CVAR_NETWORKSYNC | 
 idCVar pm_runbob(					"pm_runbob",				"0.4",			CVAR_GAME | CVAR_NETWORKSYNC | CVAR_FLOAT, "bob faster when running" );
 idCVar pm_runpitch(					"pm_runpitch",				"0.002",		CVAR_GAME | CVAR_NETWORKSYNC | CVAR_FLOAT, "" );
 idCVar pm_runroll(					"pm_runroll",				"0.005",		CVAR_GAME | CVAR_NETWORKSYNC | CVAR_FLOAT, "" );
+// Daedalus: the play log ("why did that happen?"): what each thing set off, and each rule that went off
+idCVar g_playLog(					"g_playLog",				"0",			CVAR_GAME | CVAR_BOOL, "keep the play log: each thing set off and each rule that goes off, for the editor's Play log" );
 // Daedalus comfort settings (the game menu): how much the view sways and kicks
 idCVar g_viewBob(					"g_viewBob",				"1",			CVAR_GAME | CVAR_ARCHIVE | CVAR_FLOAT, "how much the view bobs and sways while moving: 0 none, 1 as the game made it", 0.0f, 1.0f );
 idCVar g_viewKick(					"g_viewKick",				"1",			CVAR_GAME | CVAR_ARCHIVE | CVAR_FLOAT, "how much the view kicks when you are hit: 0 none, 1 as the game made it", 0.0f, 1.0f );

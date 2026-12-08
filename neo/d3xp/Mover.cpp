@@ -4060,7 +4060,12 @@ idDoor::Use
 */
 void idDoor::Use( idEntity* other, idEntity* activator )
 {
-	if( gameLocal.RequirementMet( activator, requires, removeItem ) )
+	const bool met = gameLocal.RequirementMet( activator, requires, removeItem );
+	if( !met )
+	{
+		gameLocal.PlayLog( GetName(), "Stayed shut: needs %s", requires.c_str() );
+	}
+	if( met )
 	{
 		if( syncLock.Length() )
 		{

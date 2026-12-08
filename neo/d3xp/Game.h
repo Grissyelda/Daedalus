@@ -305,6 +305,9 @@ public:
 	// false when the player doesn't fit there (inside a wall)
 	virtual bool				PlayerTeleport( const idVec3& eye, const idAngles& angles );
 
+	// Daedalus: the play log's lines from 'from' on ("<ms>\t<who>\t<what>"); returns how many there have been
+	virtual int					PlayLogLines( int from, idStrList& lines ) const;
+
 	// In game map editing support.
 	virtual const idDict* 		MapGetEntityDict( const char* name ) const;
 	virtual void				MapSave( const char* path = NULL ) const;

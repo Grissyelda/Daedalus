@@ -1161,6 +1161,18 @@ void idGameEdit::PlayerGetEyePosition( idVec3& org ) const
 
 /*
 ================
+idGameEdit::PlayLogLines
+
+Daedalus: the play log, for the editor
+================
+*/
+int idGameEdit::PlayLogLines( int from, idStrList& lines ) const
+{
+	return gameLocal.PlayLogLines( from, lines );
+}
+
+/*
+================
 idGameEdit::PlayerTeleport
 
 Daedalus: Play from the editor camera

@@ -230,6 +230,7 @@ static const char* WINDOW_CONTENT_BROWSER	= ICON_CONTENT "  Content###Content Br
 static const char* WINDOW_PROBLEMS			= ICON_PROBLEMS "  Problems###Problems";
 static const char* WINDOW_MATERIAL			= ICON_MATERIAL "  Material###Material";
 static const char* WINDOW_GAMES			= ICON_PLAY "  Your games###Your games";
+static const char* WINDOW_PLAY_LOG			= ICON_MODE_LOGIC "  Play log###Play log";
 
 // pieces (see the Pieces section)
 static void SelectHit( const Selection& hit, bool toggle );
@@ -634,6 +635,30 @@ static void StartBuild( const char* mapName, buildThen_t then )
 	}
 }
 
+// the play log ("why did that happen?"): each rule that went off and each thing set off while
+// playing from the editor, read from the game (g_playLog) and kept after Play stops
+struct playLogLine_t
+{
+	float		seconds = 0.0f;		// since the level began
+	idStr		who;				// the thing it's about; "" for a line of the editor's own
+	idStr		what;
+	int			arrived = 0;		// Sys_Milliseconds when it came in
+};
+static idList<playLogLine_t> playLog;
+static int		playLogRead = 0;		// how many lines of the game's log have been read
+static bool		playLogNew = false;		// lines came in this Play session
+static bool		showPlayLog = false;
+static bool		focusPlayLog = false;
+idCVar editor_playLogFeed( "editor_playLogFeed", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "while playing from the editor, show the play log's latest lines at the bottom left" );
+
+static void PlayLogStart()
+{
+	playLog.Clear();
+	playLogRead = 0;
+	playLogNew = false;
+	cvarSystem->SetCVarBool( "g_playLog", true );
+}
+
 static void StartLevel( const char* mapName )
 {
 	// a held F5 repeats: start loading once
@@ -644,6 +669,7 @@ static void StartLevel( const char* mapName )
 	}
 	lastStart = Sys_Milliseconds();
 	common->Printf( "Editor: playing %s (Esc pauses to edit, F10 stops)\n", mapName );
+	PlayLogStart();
 	cmdSystem->BufferCommandText( CMD_EXEC_APPEND, va( "map %s\n", mapName ) );
 }
 
@@ -12876,6 +12902,221 @@ static void DrawProblems()
 	ImGui::End();
 }
 
+/*
+-------------------------------------------------------------------------------
+	the play log
+-------------------------------------------------------------------------------
+*/
+
+// the game's new lines; a level that started again (a reload) starts the game's count again
+static void PlayLogPoll()
+{
+	idStrList lines;
+	int total = gameEdit->PlayLogLines( playLogRead, lines );
+	if( total < playLogRead )
+	{
+		lines.Clear();
+		total = gameEdit->PlayLogLines( 0, lines );
+		if( playLog.Num() > 0 )
+		{
+			playLogLine_t again;
+			again.what = "The level started again";
+			again.arrived = Sys_Milliseconds();
+			playLog.Append( again );
+		}
+	}
+	playLogRead = total;
+	for( int i = 0; i < lines.Num(); i++ )
+	{
+		// "<ms>\t<who>\t<what>"
+		const int tab1 = lines[i].Find( '\t' );
+		const int tab2 = tab1 < 0 ? -1 : lines[i].Find( '\t', tab1 + 1 );
+		if( tab2 < 0 )
+		{
+			continue;
+		}
+		playLogLine_t line;
+		line.seconds = atoi( lines[i].Left( tab1 ) ) * 0.001f;
+		line.who = lines[i].Mid( tab1 + 1, tab2 - tab1 - 1 );
+		line.what = lines[i].Right( lines[i].Length() - tab2 - 1 );
+		line.arrived = Sys_Milliseconds();
+		playLog.Append( line );
+		playLogNew = true;
+		showPlayLog = true;
+	}
+	if( playLog.Num() > 1000 )
+	{
+		playLog.RemoveIndex( 0 );
+	}
+}
+
+// while playing: the latest lines at the bottom left, going after a few seconds
+static void DrawPlayLogFeed()
+{
+	if( !editor_playLogFeed.GetBool() )
+	{
+		return;
+	}
+	const int now = Sys_Milliseconds();
+	const int showFor = 6000;
+	int first = playLog.Num();
+	while( first > 0 && playLog.Num() - first < 4 && now - playLog[first - 1].arrived < showFor )
+	{
+		first--;
+	}
+	if( first == playLog.Num() )
+	{
+		return;
+	}
+	const ImGuiViewport* viewport = ImGui::GetMainViewport();
+	const float margin = 12.0f * UI::Scale();
+	ImGui::SetNextWindowPos( ImVec2( viewport->WorkPos.x + margin, viewport->WorkPos.y + viewport->WorkSize.y - margin ), ImGuiCond_Always, ImVec2( 0.0f, 1.0f ) );
+	ImGui::SetNextWindowBgAlpha( 0.45f );
+	const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize |
+								   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking;
+	if( ImGui::Begin( "##play_log_feed", NULL, flags ) )
+	{
+		for( int i = first; i < playLog.Num(); i++ )
+		{
+			// the last second fades
+			const float alpha = idMath::ClampFloat( 0.0f, 1.0f, ( showFor - ( now - playLog[i].arrived ) ) / 1000.0f );
+			const ImVec4 text = ImGui::GetStyleColorVec4( ImGuiCol_Text );
+			const ImVec4 dim = ImGui::GetStyleColorVec4( ImGuiCol_TextDisabled );
+			if( playLog[i].who.Length() > 0 )
+			{
+				ImGui::TextColored( ImVec4( dim.x, dim.y, dim.z, dim.w * alpha ), "%s", playLog[i].who.c_str() );
+				ImGui::SameLine();
+			}
+			ImGui::TextColored( ImVec4( text.x, text.y, text.z, text.w * alpha ), "%s", playLog[i].what.c_str() );
+		}
+	}
+	ImGui::End();
+}
+
+static void PlayLog_f( const idCmdArgs& args )
+{
+	for( int i = 0; i < playLog.Num(); i++ )
+	{
+		common->Printf( "playlog %.1f s %s: %s\n", playLog[i].seconds, playLog[i].who.c_str(), playLog[i].what.c_str() );
+	}
+	common->Printf( "play log: %d lines\n", playLog.Num() );
+}
+
+static void DrawPlayLog()
+{
+	// the first time, it joins Problems' tabs
+	if( ImGui::FindWindowByName( WINDOW_PLAY_LOG ) == NULL )
+	{
+		ImGuiWindow* problemsWindow = ImGui::FindWindowByName( WINDOW_PROBLEMS );
+		if( problemsWindow != NULL && problemsWindow->DockId != 0 )
+		{
+			ImGui::SetNextWindowDockID( problemsWindow->DockId, ImGuiCond_FirstUseEver );
+		}
+	}
+	if( focusPlayLog )
+	{
+		focusPlayLog = false;
+		ImGui::SetNextWindowFocus();
+	}
+	const idStr title = playLog.Num() > 0 ? idStr( va( ICON_MODE_LOGIC "  Play log (%d)###Play log", playLog.Num() ) ) : idStr( WINDOW_PLAY_LOG );
+	if( !ImGui::Begin( title, &showPlayLog ) )
+	{
+		ImGui::End();
+		return;
+	}
+	UI::Mark( "play_log" );
+
+	ImGui::AlignTextToFramePadding();
+	ImGui::TextDisabled( "%s", IsPlaying() ? "Playing: what went off, newest last" : "The last time you played: what went off, newest last" );
+	{
+		const float clearWidth = ImGui::CalcTextSize( "Clear" ).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+		const float feedWidth = ImGui::CalcTextSize( "Show while playing" ).x + ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x;
+		const float spacing = ImGui::GetStyle().ItemSpacing.x;
+		ImGui::SameLine( Max( ImGui::GetCursorPosX() + 12.0f * UI::Scale(), ImGui::GetContentRegionMax().x - feedWidth - clearWidth - ImGui::GetFrameHeight() - 2.0f * spacing ) );
+		bool feed = editor_playLogFeed.GetBool();
+		if( ImGui::Checkbox( "Show while playing", &feed ) )
+		{
+			editor_playLogFeed.SetBool( feed );
+		}
+		UI::Tip( "While you play, the newest lines show at the bottom left for a few seconds" );
+		ImGui::SameLine();
+		if( ImGui::Button( "Clear" ) )
+		{
+			playLog.Clear();
+		}
+		ImGui::SameLine();
+		UI::HelpButton( "play/play-log", "About the play log" );
+	}
+	ImGui::Separator();
+
+	ImGui::BeginChild( "play_log_lines" );
+	if( playLog.Num() == 0 )
+	{
+		Hint( "Play the level (F5). Each rule that goes off, and each thing that sets off another, shows here, so you can see why something happened, or why it didn't." );
+	}
+	else if( ImGui::BeginTable( "play_log", 3, ImGuiTableFlags_PadOuterX | ImGuiTableFlags_RowBg ) )
+	{
+		ImGui::TableSetupColumn( "time", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize( "000.0 s" ).x );
+		ImGui::TableSetupColumn( "who", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize( "a_long_thing_name" ).x );
+		ImGui::TableSetupColumn( "what", ImGuiTableColumnFlags_WidthStretch );
+		ImGuiListClipper clipper;
+		clipper.Begin( playLog.Num() );
+		while( clipper.Step() )
+		{
+			for( int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++ )
+			{
+				const playLogLine_t& line = playLog[i];
+				ImGui::PushID( i );
+				ImGui::TableNextRow();
+				ImGui::TableSetColumnIndex( 0 );
+				if( line.who.Length() > 0 )
+				{
+					ImGui::TextDisabled( "%.1f s", line.seconds );
+				}
+				ImGui::TableSetColumnIndex( 1 );
+				if( line.who.Length() > 0 )
+				{
+					const int entity = EntityIndexByName( line.who );
+					const bool canShow = entity >= 0 && ( !IsPlaying() || playPaused );
+					if( canShow )
+					{
+						if( ImGui::Selectable( line.who, false ) )
+						{
+							document.selection.Set( Selection( entity ) );
+							FocusSelection();
+						}
+						UI::Tip( "Select it and look at it" );
+					}
+					else
+					{
+						ImGui::TextUnformatted( line.who );
+					}
+				}
+				ImGui::TableSetColumnIndex( 2 );
+				if( line.who.Length() > 0 )
+				{
+					ImGui::TextWrapped( "%s", line.what.c_str() );
+				}
+				else
+				{
+					ImGui::TextDisabled( "%s", line.what.c_str() );
+				}
+				ImGui::PopID();
+			}
+		}
+		ImGui::EndTable();
+		// keep the newest in view, unless scrolled up to read
+		static int shown = 0;
+		if( playLog.Num() != shown && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - ImGui::GetTextLineHeight() * 3.0f )
+		{
+			ImGui::SetScrollHereY( 1.0f );
+		}
+		shown = playLog.Num();
+	}
+	ImGui::EndChild();
+	ImGui::End();
+}
+
 // the Inspector's card for the selection's problems
 static void DrawSelectionProblems()
 {
@@ -13515,6 +13756,7 @@ static void RegisterProblemCommands()
 	cmdSystem->AddCommand( "editorUses", EditorUses_f, CMD_FL_SYSTEM, "what an asset uses and what uses it: editorUses <name>" );
 	cmdSystem->AddCommand( "editorProjectFormat", EditorProjectFormat_f, CMD_FL_SYSTEM, "the project's format and what an upgrade would change" );
 	cmdSystem->AddCommand( "editorUpgradeProject", EditorUpgradeProject_f, CMD_FL_SYSTEM, "backs up and upgrades an older project" );
+	cmdSystem->AddCommand( "editorPlayLog", PlayLog_f, CMD_FL_SYSTEM, "prints the play log: what went off the last time you played from the editor" );
 	cmdSystem->AddCommand( "editorFixProblem", EditorFixProblem_f, CMD_FL_SYSTEM, "applies the fix of the first problem with the given code" );
 	cmdSystem->AddCommand( "editorCheckProject", EditorCheckProject_f, CMD_FL_SYSTEM, "checks every level in the project for problems" );
 	cmdSystem->AddCommand( "editorLightKind", EditorLightKind_f, CMD_FL_SYSTEM, "makes a light a point or a spot light: editorLightKind <light name> point|spot" );
@@ -13735,6 +13977,7 @@ void DrawMainMenuBar()
 		ImGui::MenuItem( Help::WINDOW_HELP, "F1", &Help::Visible() );
 		ImGui::MenuItem( WINDOW_CONTENT_BROWSER, NULL, &showContentBrowser );
 		ImGui::MenuItem( WINDOW_PROBLEMS, NULL, &showProblems );
+		ImGui::MenuItem( WINDOW_PLAY_LOG, NULL, &showPlayLog );
 		ImGui::MenuItem( WINDOW_MATERIAL, NULL, &showMaterialPanel );
 		ImGui::MenuItem( WINDOW_GAMES, NULL, &showGames );
 		{
@@ -14025,6 +14268,20 @@ void Draw( unsigned int mainDockSpaceId )
 		LiveSync();
 	}
 
+	// the play log: read while the game runs; the first pause with new lines brings it forward
+	static bool wasPaused = false;
+	if( IsPlaying() && inGame && !playReloading )
+	{
+		PlayLogPoll();
+	}
+	if( IsPlaying() && playPaused && !wasPaused && playLogNew )
+	{
+		playLogNew = false;
+		showPlayLog = true;
+		focusPlayLog = true;
+	}
+	wasPaused = IsPlaying() && playPaused;
+
 	if( IsPlaying() && !playPaused )
 	{
 		if( !playReloading )
@@ -14047,6 +14304,7 @@ void Draw( unsigned int mainDockSpaceId )
 			cmdSystem->BufferCommandText( CMD_EXEC_APPEND, va( "%s\n", whenPlayingCommand.c_str() ) );
 			whenPlayingCommand.Clear();
 		}
+		DrawPlayLogFeed();
 		// panels step aside while playing; the menu bar keeps Stop visible
 		return;
 	}
@@ -14093,6 +14351,10 @@ void Draw( unsigned int mainDockSpaceId )
 	if( showProblems )
 	{
 		DrawProblems();
+	}
+	if( showPlayLog )
+	{
+		DrawPlayLog();
 	}
 	if( showMaterialPanel )
 	{

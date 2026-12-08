@@ -35,6 +35,10 @@ Under each line, drag **at once** to wait some seconds first, and **every time**
 
 **Several things at once**: three monsters each set off one **Counter** of 3; the counter's own When/Do opens the door.
 
+## Seeing them go off
+
+Play the level and the [play log](play/play-log) lists each line as it goes off, with the thing it's on, so you can see why something happened, or why it didn't.
+
 ## Deeper
 
 > At **Understand**: **Fade out** and **Fade in** a light; a **Set off by** card on every thing, listing the lines that act on it; and more on trigger zones (who sets them off, what the player must carry, random waits), timers and counters.
