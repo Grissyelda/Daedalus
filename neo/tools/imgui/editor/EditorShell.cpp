@@ -3790,6 +3790,7 @@ static void FinishLinkPick( const Selection& hit )
 		EnsureName( source );
 		const idStr ruleKey = Rules::Add( source, d );
 		document.EndChange();
+		Help::Event( va( "rule.added:%s", Rules::DoName( d.kind ) ) );
 		document.selection.Set( Selection( linkSource ) );
 		Status( va( "%s: %s (%s).", source->epairs.GetString( "name" ), Rules::Sentence( d ).c_str(), ruleKey.c_str() ) );
 		return;
@@ -4530,7 +4531,9 @@ static void DrawRules( idMapEntity* ent, const char* when )
 		return;
 	}
 	ImGui::SetNextItemWidth( -FLT_MIN );
-	if( ImGui::BeginCombo( "##add", dos.Num() > 0 ? "Do something else too..." : "Do...", ImGuiComboFlags_HeightLarge ) )
+	const bool addOpen = ImGui::BeginCombo( "##add", dos.Num() > 0 ? "Do something else too..." : "Do...", ImGuiComboFlags_HeightLarge );
+	UI::Mark( "rules_add" );
+	if( addOpen )
 	{
 		for( int k = 0; k < Rules::DO_NUM; k++ )
 		{
@@ -4557,6 +4560,7 @@ static void DrawRules( idMapEntity* ent, const char* when )
 					EnsureName( ent );
 					Rules::Add( ent, d );
 					document.EndChange();
+					Help::Event( va( "rule.added:%s", Rules::DoName( kind ) ) );
 				}
 			}
 			if( ImGui::IsItemHovered() )
@@ -9847,6 +9851,7 @@ static void DrawLogicTiles()
 				if( document.GroupSelection( def->GetName() ) >= 0 )
 				{
 					Status( va( "Made a %s.", label ) );
+					Help::Event( va( "thing.made:%s", def->GetName() ) );
 				}
 			}
 			else

@@ -1,5 +1,6 @@
 @lesson
 @order 4
+@next lessons/first-rules
 # Bring in a model
 
 Use your own models, from Blender or anywhere else. See [Models](things/models).
