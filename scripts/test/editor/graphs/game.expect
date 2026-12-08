@@ -1,0 +1,36 @@
+# the player starts in the zone: native nodes are helpers, script nodes run from the rules script
+seconds for dmap
+SpawnPlayer: 0
+'zone_g_node1' activated by
+'zone_g_node7' activated by
+message: Lucky
+message: Two keys
+message: Done repeating
+message: No red key
+message: Turn one
+message: Turn two
+message: Both waits done
+hide: lamp_g
+hide: lamp_h
+# the play log: script nodes say which way they went, helpers say what they did
+s zone_g: A 100% chance: yes
+s zone_g: Show words: 'Lucky'
+s zone_g: Set keys_found to 2: now
+s zone_g: If keys_found is at least 2: yes
+s zone_g: Wait 0.5 to 1.5 s
+s zone_g: Hide lamp_g
+s zone_g: Repeat: time
+s zone_g: Repeat: done
+s zone_g: If the player has key_red: no
+s zone_g: Show words: 'No red key'
+s zone_g: Only the first time
+s zone_g: Take turns: way 1 of 2
+s zone_g: Take turns: way 2 of 2
+s zone_g: When all have happened: 1 of 2 times
+s zone_g: Show words: 'Both waits done'
+s zone_g: Hide lamp_h: 1 of 2 times
+s zone_g: Hide lamp_h
+!Error: file
+!signal caught
+!Sys_Error
+!has random_delay >= delay

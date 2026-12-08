@@ -126,6 +126,8 @@ private:
 	void						Event_GetTime();
 	void						Event_KillThread( const char* name );
 	void						Event_GetEntity( const char* name );
+	void						Event_PlayerHas( const char* item );
+	void						Event_PlayLog( const char* who, const char* what );
 	void						Event_Spawn( const char* classname );
 	void						Event_CopySpawnArgs( idEntity* ent );
 	void						Event_SetSpawnArg( const char* key, const char* value );

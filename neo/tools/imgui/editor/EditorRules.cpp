@@ -198,7 +198,7 @@ bool IsHelper( const idMapEntity* ent )
 // a helper's link from its owner
 static bool IsHelperLinkKey( const char* key )
 {
-	return idStr::Icmpn( key, "target_rule", 11 ) == 0;
+	return idStr::Icmpn( key, "target_rule", 11 ) == 0 || idStr::Icmpn( key, "target_node", 11 ) == 0;
 }
 
 void Read( const idMapEntity* ent, idList<do_t>& dos )
@@ -284,6 +284,10 @@ idStr Format( const do_t& d )
 	{
 		text += va( " times %d", d.times );
 	}
+	if( d.placed )
+	{
+		text += va( " at %d %d", ( int )d.at.x, ( int )d.at.y );
+	}
 	const idStr arg = Plain( d.arg );
 	if( doInfo[d.kind].arg != ARG_NONE && arg.Length() > 0 )
 	{
@@ -335,6 +339,8 @@ bool Parse( const char* fullText, do_t& d )
 	d.arg = doInfo[kind].defaultArg;
 	d.after = 0.0f;
 	d.times = 0;
+	d.at = vec2_zero;
+	d.placed = false;
 	int values = 0;
 	while( src.ReadToken( &token ) )
 	{
@@ -353,6 +359,32 @@ bool Parse( const char* fullText, do_t& d )
 				return false;
 			}
 			d.times = Max( 0, atoi( token.c_str() ) );
+		}
+		else if( token.type == TT_NAME && token.Icmp( "at" ) == 0 && values > 0 )
+		{
+			// its place in the graph
+			for( int axis = 0; axis < 2; axis++ )
+			{
+				if( !src.ReadToken( &token ) )
+				{
+					return false;
+				}
+				float sign = 1.0f;
+				if( token == "-" )
+				{
+					sign = -1.0f;
+					if( !src.ReadToken( &token ) )
+					{
+						return false;
+					}
+				}
+				if( token.type != TT_NUMBER )
+				{
+					return false;
+				}
+				d.at[axis] = sign * ( float )atof( token.c_str() );
+			}
+			d.placed = true;
 		}
 		else if( token == "-" && values == 0 )
 		{
@@ -485,6 +517,11 @@ static bool NativeForm( const do_t& d )
 	return d.kind == DO_SET_OFF && d.after <= 0.0f && d.times <= 1;
 }
 
+bool IsNativeLink( const do_t& d )
+{
+	return NativeForm( d );
+}
+
 idStr BuildsInto( const char* owner, const do_t& d )
 {
 	if( NativeForm( d ) )
@@ -591,7 +628,7 @@ static const idMapEntity* FindByName( const idMapFile* map, const char* name )
 	return NULL;
 }
 
-static idMapEntity* NewHelper( idMapFile* map, const char* classname, const char* name, const idMapEntity* owner )
+idMapEntity* NewHelper( idMapFile* map, const char* classname, const char* name, const idMapEntity* owner )
 {
 	idMapEntity* helper = new( TAG_SYSTEM ) idMapEntity();
 	helper->epairs.Set( "classname", classname );
@@ -602,16 +639,15 @@ static idMapEntity* NewHelper( idMapFile* map, const char* classname, const char
 	return helper;
 }
 
-// the helper that does the Do; returns what the chain in front of it sets off
-static idStr MakeAction( idMapFile* map, const idMapEntity* owner, const idStr& base, const do_t& d, int& made )
+// the helper that does the Do; NULL for a plain Set off, which sets the thing off directly
+idMapEntity* MakeDo( idMapFile* map, const idMapEntity* owner, const char* base, const do_t& d )
 {
 	if( doInfo[d.kind].helper == NULL )
 	{
-		return d.thing;
+		return NULL;
 	}
 	idMapEntity* action = NewHelper( map, doInfo[d.kind].helper, base, owner );
 	action->epairs.Set( KEY_RULE_STEP, "do" );
-	made++;
 	switch( d.kind )
 	{
 		case DO_LOCK:
@@ -673,80 +709,7 @@ static idStr MakeAction( idMapFile* map, const idMapEntity* owner, const idStr& 
 			action->epairs.Set( "target", d.thing );
 			break;
 	}
-	return base;
-}
-
-int Expand( idMapFile* map )
-{
-	int made = 0;
-	const int count = map->GetNumEntities();
-	for( int e = 0; e < count; e++ )
-	{
-		idMapEntity* owner = map->GetEntity( e );
-		const idStr ownerName = owner->epairs.GetString( "name" );
-		if( ownerName.Length() == 0 || IsHelper( owner ) )
-		{
-			continue;
-		}
-		// the rule keys first: adding the target_rule keys changes the owner's key list
-		idStrList keys;
-		for( int i = 0; i < owner->epairs.GetNumKeyVals(); i++ )
-		{
-			if( IsRuleKey( owner->epairs.GetKeyVal( i )->GetKey() ) )
-			{
-				keys.Append( owner->epairs.GetKeyVal( i )->GetKey() );
-			}
-		}
-		for( int i = 0; i < keys.Num(); i++ )
-		{
-			do_t d;
-			if( !Parse( owner->epairs.GetString( keys[i] ), d ) )
-			{
-				continue;
-			}
-			const idStr base = ownerName + "_" + keys[i];
-			// what the play log says when it goes off: the Do alone, the wait and count said apart
-			do_t plain = d;
-			plain.after = 0.0f;
-			plain.times = 0;
-			// (a map value can't hold double quotes)
-			idStr does = Sentence( plain );
-			does.Replace( "\"", "'" );
-			const int firstHelper = map->GetNumEntities();
-			// owner -> [counter] -> [wait] -> the Do
-			idStr first = MakeAction( map, owner, base, d, made );
-			if( d.after > 0.0f )
-			{
-				const idStr relayName = base + "_after";
-				idMapEntity* relay = NewHelper( map, "trigger_relay", relayName, owner );
-				relay->epairs.Set( "target", first );
-				relay->epairs.SetFloat( "delay", d.after );
-				relay->epairs.SetFloat( "wait", 0.0f );
-				relay->epairs.Set( KEY_RULE_STEP, "after" );
-				first = relayName;
-				made++;
-			}
-			if( d.times > 1 )
-			{
-				const idStr countName = base + "_count";
-				idMapEntity* counter = NewHelper( map, "trigger_count", countName, owner );
-				counter->epairs.Set( "target", first );
-				counter->epairs.SetInt( "count", d.times );
-				counter->epairs.Set( KEY_RULE_STEP, "count" );
-				first = countName;
-				made++;
-			}
-			for( int h = firstHelper; h < map->GetNumEntities(); h++ )
-			{
-				map->GetEntity( h )->epairs.Set( KEY_RULE_DOES, does );
-			}
-			if( first.Length() > 0 )
-			{
-				owner->epairs.Set( idStr( "target_" ) + keys[i], first );
-			}
-		}
-	}
-	return made;
+	return action;
 }
 
 int Strip( idMapFile* map )

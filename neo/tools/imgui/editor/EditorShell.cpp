@@ -36,6 +36,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorMaterials.h"
 #include "EditorSounds.h"
 #include "EditorRules.h"
+#include "EditorGraph.h"
 #include "EditorAssets.h"
 #include "EditorProfiler.h"
 
@@ -13917,6 +13918,150 @@ static void EditorListRules_f( const idCmdArgs& args )
 	common->Printf( "%s does %d things\n", args.Argv( 1 ), dos.Num() );
 }
 
+// editorGraphNode <owner> <line>: adds a node to a thing's graph, as the graph panel does; the line is
+// as in a node key ("chance 30", "do hide crate1", "do message - : Words")
+static void EditorGraphNode_f( const idCmdArgs& args )
+{
+	const int from = args.Argc() >= 3 ? EntityIndexByName( args.Argv( 1 ) ) : -1;
+	if( from < 0 || !document.IsOpen() )
+	{
+		common->Printf( "usage: editorGraphNode <owner> <kind> [numbers] [ports] [: words]\n" );
+		return;
+	}
+	idMapEntity* ent = document.Map()->GetEntity( from );
+	Graph::graph_t graph;
+	Graph::Load( ent, graph );
+	Graph::node_t node;
+	node.id = Graph::NewId( graph );
+	idStr line = args.Args( 2, -1, false );
+	line.Replace( " :", " : " );
+	line.Replace( "  ", " " );
+	if( !Graph::Parse( line, node ) )
+	{
+		common->Printf( "editorGraphNode: that isn't a node the editor can read: %s\n", line.c_str() );
+		return;
+	}
+	document.BeginChange( "Add node" );
+	EnsureName( ent );
+	graph.owner = ent->epairs.GetString( "name" );
+	graph.nodes.Append( node );
+	Graph::Store( ent, graph );
+	document.EndChange();
+	common->Printf( "graph %s: added %s: %s\n", graph.owner.c_str(), node.id.c_str(), Graph::Sentence( node ).c_str() );
+}
+
+// editorGraphWire <owner> <from> <port> <to>: wires one node to another ("when" is the thing's When)
+static void EditorGraphWire_f( const idCmdArgs& args )
+{
+	const int owner = args.Argc() == 5 ? EntityIndexByName( args.Argv( 1 ) ) : -1;
+	int port = -1;
+	for( int p = 0; args.Argc() == 5 && p < Graph::PORT_NUM; p++ )
+	{
+		if( idStr::Icmp( args.Argv( 3 ), Graph::PortWord( ( Graph::port_t )p ) ) == 0 )
+		{
+			port = p;
+		}
+	}
+	if( owner < 0 || port < 0 )
+	{
+		common->Printf( "usage: editorGraphWire <owner> <from> then|yes|no|each|done <to>\n" );
+		return;
+	}
+	idMapEntity* ent = document.Map()->GetEntity( owner );
+	Graph::graph_t graph;
+	Graph::Load( ent, graph );
+	const int a = graph.Find( args.Argv( 2 ) );
+	const int b = graph.Find( args.Argv( 4 ) );
+	if( a < 0 || b < 0 || !Graph::KindHasPort( graph.nodes[a].kind, ( Graph::port_t )port ) || !Graph::KindTakesInput( graph.nodes[b].kind ) )
+	{
+		common->Printf( "editorGraphWire: %s can't be wired %s to %s\n", args.Argv( 2 ), args.Argv( 3 ), args.Argv( 4 ) );
+		return;
+	}
+	document.BeginChange( "Wire nodes" );
+	graph.nodes[a].out[port].AddUnique( graph.nodes[b].id );
+	Graph::Store( ent, graph );
+	document.EndChange();
+	common->Printf( "graph %s: %s %s %s\n", graph.owner.c_str(), args.Argv( 2 ), args.Argv( 3 ), args.Argv( 4 ) );
+}
+
+// editorGraphNumber <name> <start>: a level-wide number, kept on worldspawn
+static void EditorGraphNumber_f( const idCmdArgs& args )
+{
+	if( args.Argc() != 3 || !document.IsOpen() )
+	{
+		common->Printf( "usage: editorGraphNumber <name> <start value>\n" );
+		return;
+	}
+	document.BeginChange( "Add a number" );
+	document.Map()->GetEntity( 0 )->epairs.Set( va( VAR_PREFIX "%s", args.Argv( 1 ) ), args.Argv( 2 ) );
+	document.EndChange();
+	common->Printf( "number %s starts at %s\n", args.Argv( 1 ), args.Argv( 2 ) );
+}
+
+// editorListGraph <owner>: a thing's graph, node by node, and its keys
+static void EditorListGraph_f( const idCmdArgs& args )
+{
+	const int index = args.Argc() >= 2 ? EntityIndexByName( args.Argv( 1 ) ) : -1;
+	if( index < 0 )
+	{
+		common->Printf( "usage: editorListGraph <owner>\n" );
+		return;
+	}
+	const idMapEntity* ent = document.Map()->GetEntity( index );
+	Graph::graph_t graph;
+	Graph::Load( ent, graph );
+	for( int i = 0; i < graph.nodes.Num(); i++ )
+	{
+		const Graph::node_t& node = graph.nodes[i];
+		idStr wires;
+		for( int p = 0; p < Graph::PORT_NUM; p++ )
+		{
+			for( int o = 0; o < node.out[p].Num(); o++ )
+			{
+				wires += va( " %s %s", Graph::PortWord( ( Graph::port_t )p ), node.out[p][o].c_str() );
+			}
+		}
+		common->Printf( "graph %s: %s %s (%s)%s\n", args.Argv( 1 ), node.id.c_str(), Graph::Sentence( node ).c_str(), Graph::IsNative( graph, node ) ? "native" : "script", wires.c_str() );
+	}
+	for( int i = 0; i < ent->epairs.GetNumKeyVals(); i++ )
+	{
+		const idKeyValue* kv = ent->epairs.GetKeyVal( i );
+		if( Graph::IsNodeKey( kv->GetKey() ) || Rules::IsRuleKey( kv->GetKey() ) || kv->GetKey().Icmp( KEY_GRAPH ) == 0 )
+		{
+			common->Printf( "graph key %s %s = %s\n", args.Argv( 1 ), kv->GetKey().c_str(), kv->GetValue().c_str() );
+		}
+	}
+	common->Printf( "%s has %d nodes\n", args.Argv( 1 ), graph.nodes.Num() );
+}
+
+// editorRulesScript: what saving would write in maps/<level>.rules.script
+static void EditorRulesScript_f( const idCmdArgs& args )
+{
+	if( !document.IsOpen() )
+	{
+		return;
+	}
+	idStr script;
+	const int made = Graph::Expand( document.Map(), script );
+	Rules::Strip( document.Map() );
+	int lines = 0;
+	idStr line;
+	for( int i = 0; i < script.Length(); i++ )
+	{
+		if( script[i] == '\n' )
+		{
+			common->Printf( "rules.script: %s\n", line.c_str() );
+			line.Clear();
+			lines++;
+		}
+		else if( script[i] != '\r' )
+		{
+			line.Append( script[i] );
+		}
+	}
+	common->Printf( "saving makes %d helpers and %d lines of script\n", made, lines );
+}
+
 static void EditorPlace_f( const idCmdArgs& args )
 {
 	if( args.Argc() < 5 || ( args.Argc() - 5 ) % 2 != 0 || !document.IsOpen() )
@@ -14019,6 +14164,11 @@ static void RegisterProblemCommands()
 	cmdSystem->AddCommand( "editorRagdollInfo", EditorRagdollInfo_f, CMD_FL_SYSTEM, "prints a model's ragdoll: editorRagdollInfo <model name>" );
 	cmdSystem->AddCommand( "editorRule", EditorRule_f, CMD_FL_SYSTEM, "adds a line to a thing's When/Do card, as the card does: editorRule <from> <do> [<to>|-] [<value>] [after <seconds>] [times <n>]" );
 	cmdSystem->AddCommand( "editorListRules", EditorListRules_f, CMD_FL_SYSTEM, "lists what a thing does when it goes off: editorListRules <name>" );
+	cmdSystem->AddCommand( "editorGraphNode", EditorGraphNode_f, CMD_FL_SYSTEM, "adds a node to a thing's graph: editorGraphNode <owner> <kind> [numbers] [ports] [: words]" );
+	cmdSystem->AddCommand( "editorGraphWire", EditorGraphWire_f, CMD_FL_SYSTEM, "wires two nodes of a thing's graph: editorGraphWire <owner> <from> then|yes|no|each|done <to>" );
+	cmdSystem->AddCommand( "editorGraphNumber", EditorGraphNumber_f, CMD_FL_SYSTEM, "adds a level-wide number: editorGraphNumber <name> <start value>" );
+	cmdSystem->AddCommand( "editorListGraph", EditorListGraph_f, CMD_FL_SYSTEM, "lists a thing's graph and its keys: editorListGraph <owner>" );
+	cmdSystem->AddCommand( "editorRulesScript", EditorRulesScript_f, CMD_FL_SYSTEM, "prints what saving writes in the level's rules script" );
 	cmdSystem->AddCommand( "editorLink", EditorLink_f, CMD_FL_SYSTEM, "links one thing to another as the Links card's Link to... does: editorLink <from name> <to name>" );
 	cmdSystem->AddCommand( "editorPlace", EditorPlace_f, CMD_FL_SYSTEM, "adds a thing: editorPlace <classname> <x> <y> <z> [key value]..." );
 	cmdSystem->AddCommand( "editorSetKey", EditorSetKey_f, CMD_FL_SYSTEM, "changes a setting of the selected thing" );

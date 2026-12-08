@@ -1,0 +1,1 @@
++set g_playLog 1 +set g_debugTriggers 1 +dmap testmaps/graphs_test +map testmaps/graphs_test +wait 200 +listEntities

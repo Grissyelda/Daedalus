@@ -30,6 +30,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "EditorDocument.h"
 #include "EditorRules.h"
+#include "EditorGraph.h"
 #include "EditorAssets.h"
 
 namespace DaedalusEditor
@@ -859,11 +860,32 @@ bool Document::Save()
 		common->Warning( "Editor: couldn't save maps/%s.map", name.c_str() );
 		return false;
 	}
-	// rules go in as plain DOOM 3 helpers, for the game only (decision record 0006)
-	Rules::Expand( map );
+	// rules go in as plain DOOM 3 helpers, for the game only (decision records 0006, 0008);
+	// graph nodes DOOM 3 can't do natively go in the rules script beside the level
+	idStr rulesScript;
+	Graph::Expand( map, rulesScript );
 	WriteMapText( map, fp );
 	Rules::Strip( map );
 	fileSystem->CloseFile( fp );
+	const idStr scriptName = va( "maps/%s.rules.script", name.c_str() );
+	if( rulesScript.Length() > 0 )
+	{
+		idFile* sp = fileSystem->OpenFileWrite( scriptName, "fs_basepath" );
+		if( sp != NULL )
+		{
+			sp->Write( rulesScript.c_str(), rulesScript.Length() );
+			fileSystem->CloseFile( sp );
+		}
+		else
+		{
+			common->Warning( "Editor: couldn't save %s", scriptName.c_str() );
+		}
+	}
+	else if( fileSystem->ReadFile( scriptName, NULL, NULL ) > 0 )
+	{
+		// nothing needs script any more
+		fileSystem->RemoveFile( scriptName );
+	}
 
 	dirty = false;
 	common->Printf( "Editor: saved maps/%s.map\n", name.c_str() );

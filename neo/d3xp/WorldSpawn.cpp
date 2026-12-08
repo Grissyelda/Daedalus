@@ -99,6 +99,22 @@ void idWorldspawn::Spawn()
 		}
 	}
 
+	// Daedalus: what the level's graphs need script for (decision record 0008), written by the
+	// editor beside the level and compiled after the level's own script
+	idStr rulesName = gameLocal.GetMapName();
+	rulesName.StripFileExtension();
+	rulesName += ".rules.script";
+	if( fileSystem->ReadFile( rulesName, NULL, NULL ) > 0 )
+	{
+		gameLocal.program.CompileFile( rulesName );
+		func = gameLocal.program.FindFunction( "daedalus_rules::start" );
+		if( func != NULL )
+		{
+			thread = new idThread( func );
+			thread->DelayedStart( 0 );
+		}
+	}
+
 	// call any functions specified in worldspawn
 	kv = spawnArgs.MatchPrefix( "call" );
 	while( kv != NULL )

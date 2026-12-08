@@ -111,6 +111,8 @@ struct do_t
 	float		after = 0.0f;	// seconds
 	int			times = 0;		// only the Nth time it goes off; 0 or 1: every time
 	idStr		key;			// where it's stored: "target2", "rule1"
+	idVec2		at = vec2_zero;	// its place in the graph (the chain's first node)
+	bool		placed = false;	// false: the graph lays it out
 };
 
 const char*		DoWord( doKind_t kind );				// "Set off", "Hide"...
@@ -147,9 +149,13 @@ idStr			Replace( idMapEntity* ent, const do_t& old, const do_t& d );
 // the things whose Dos act on this one: "zone_a: Set off lift_a"
 void			ActingOn( const idMapFile* map, const char* name, idStrList& lines );
 
-// saving: helper entities and target_rule keys made from the rule keys, then taken out again
-int				Expand( idMapFile* map );
+// saving makes the helpers (Graph::Expand, for rule keys and graph nodes alike); opening takes them out
 int				Strip( idMapFile* map );
+
+// for Graph::Expand: a helper entity, and the one that does a Do (NULL for a plain Set off)
+idMapEntity*	NewHelper( idMapFile* map, const char* classname, const char* name, const idMapEntity* owner );
+idMapEntity*	MakeDo( idMapFile* map, const idMapEntity* owner, const char* name, const do_t& d );
+bool			IsNativeLink( const do_t& d );		// a Set off with no wait or count: a target key
 
 bool			IsRuleKey( const char* key );
 bool			IsHelper( const idMapEntity* ent );

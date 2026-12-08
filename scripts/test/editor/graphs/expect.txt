@@ -1,0 +1,57 @@
+# nodes are added and wired as the graph panel does
+number keys_found starts at 0
+graph zone_g: added node1: A 100% chance
+graph zone_g: added node7: Wait 0.5 to 1.5 s
+graph zone_g: when then node1
+graph zone_g: node1 yes node2
+# what can't be wired, and what isn't a node
+editorGraphWire: node22 can't be wired yes to node1
+editorGraphWire: node1 can't be wired yes to when
+editorGraphNode: that isn't a node the editor can read: bounce 3
+# each node, in words, native or script, with its wires
+graph zone_g: node1 A 100% chance (script) yes node2 no node3
+graph zone_g: node4 Set keys_found to 2 (script) then node5
+graph zone_g: node5 If keys_found is at least 2 (script) yes node6
+graph zone_g: node7 Wait 0.5 to 1.5 s (native) then node8
+graph zone_g: node9 Repeat 3 times, every 0.2 s (script) each node10 done node11
+graph zone_g: node10 Add 1 to keys_found (script)
+graph zone_g: node12 If the player has key_red (script) yes node13 no node14
+graph zone_g: node15 Only the first time (native) then node17
+graph zone_g: node16 Take turns (script) then node17 then node18
+graph zone_g: node21 When all have happened (native) then node22
+graph zone_g: node23 The test room's puzzle (native)
+# a chain a card can show is kept as the card's rule key
+graph zone_g: rule1.count Only the 2nd time (native) then rule1
+graph zone_g: rule1 Hide lamp_h (native)
+graph key zone_g rule1 = when triggered do hide lamp_h times 2
+# the rest are node keys, and the When's wires to them are the graph key
+graph key zone_g node1 = chance 100 yes node2 no node3
+graph key zone_g node2 = do message - : Lucky
+graph key zone_g node5 = compare keys_found atleast 2 yes node6
+graph key zone_g node7 = wait 0.5 to 1.5 then node8
+graph key zone_g node9 = repeat 3 every 0.2 each node10 done node11
+graph key zone_g node12 = has yes node13 no node14 : key_red
+graph key zone_g node16 = turns then node17 node18
+graph key zone_g node23 = note : The test room's puzzle
+graph key zone_g graph = then node1 node4 node7 node9 node12 node15 node16 node19 node20
+# the rules script: one function per script node, numbers in the namespace
+scriptEvent float playerHas( string item );
+namespace daedalus_rules
+float number_keys_found;
+number_keys_found = 0;
+void zone_g_node1()
+if( sys.random( 100 ) < 100 )
+sys.playLog( "zone_g", "A 100% chance: yes" );
+sys.trigger( sys.getEntity( "zone_g_node2" ) );
+if( number_keys_found >= 2 )
+number_keys_found = number_keys_found + 1;
+for( i = 0; i < 3; i++ )
+sys.wait( 0.2 );
+if( sys.playerHas( "key_red" ) )
+float turn_zone_g_node16;
+saving makes
+# opened again, the graph is the same
+opened testmaps/graphs_test
+!usage: editorGraph
+!signal caught
+!Sys_Error

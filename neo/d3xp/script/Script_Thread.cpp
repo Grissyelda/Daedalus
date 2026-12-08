@@ -55,6 +55,9 @@ const idEventDef EV_Thread_GetTime( "getTime", NULL, 'f' );
 const idEventDef EV_Thread_KillThread( "killthread", "s" );
 const idEventDef EV_Thread_SetThreadName( "threadname", "s" );
 const idEventDef EV_Thread_GetEntity( "getEntity", "s", 'e' );
+// Daedalus: for the graphs' script (decision record 0008)
+const idEventDef EV_Thread_PlayerHas( "playerHas", "s", 'f' );
+const idEventDef EV_Thread_PlayLog( "playLog", "ss" );
 const idEventDef EV_Thread_Spawn( "spawn", "s", 'e' );
 const idEventDef EV_Thread_CopySpawnArgs( "copySpawnArgs", "e" );
 const idEventDef EV_Thread_SetSpawnArg( "setSpawnArg", "ss" );
@@ -138,6 +141,8 @@ EVENT( EV_Thread_GetTime,				idThread::Event_GetTime )
 EVENT( EV_Thread_KillThread,			idThread::Event_KillThread )
 EVENT( EV_Thread_SetThreadName,			idThread::Event_SetThreadName )
 EVENT( EV_Thread_GetEntity,				idThread::Event_GetEntity )
+EVENT( EV_Thread_PlayerHas,				idThread::Event_PlayerHas )
+EVENT( EV_Thread_PlayLog,				idThread::Event_PlayLog )
 EVENT( EV_Thread_Spawn,					idThread::Event_Spawn )
 EVENT( EV_Thread_CopySpawnArgs,			idThread::Event_CopySpawnArgs )
 EVENT( EV_Thread_SetSpawnArg,			idThread::Event_SetSpawnArg )
@@ -1163,10 +1168,17 @@ void idThread::Event_Assert( float value )
 idThread::Event_Trigger
 ================
 */
+void PlayLogSetOff( const idEntity* self, const idEntity* ent );		// Entity.cpp
+
 void idThread::Event_Trigger( idEntity* ent )
 {
 	if( ent )
 	{
+		// Daedalus: a graph's script setting off its next step
+		if( g_playLog.GetBool() )
+		{
+			PlayLogSetOff( NULL, ent );
+		}
 		ent->Signal( SIG_TRIGGER );
 		ent->ProcessEvent( &EV_Activate, gameLocal.GetLocalPlayer() );
 		ent->TriggerGuis();
@@ -1242,6 +1254,31 @@ idThread::Event_KillThread
 void idThread::Event_KillThread( const char* name )
 {
 	KillThread( name );
+}
+
+/*
+================
+idThread::Event_PlayerHas
+
+Daedalus: whether the player has an item, by its inventory name (a key card's, for one)
+================
+*/
+void idThread::Event_PlayerHas( const char* item )
+{
+	idPlayer* player = gameLocal.GetLocalPlayer();
+	ReturnFloat( player != NULL && item != NULL && item[0] != '\0' && player->FindInventoryItem( item ) != NULL ? 1.0f : 0.0f );
+}
+
+/*
+================
+idThread::Event_PlayLog
+
+Daedalus: a line in the play log, from a graph node built into script
+================
+*/
+void idThread::Event_PlayLog( const char* who, const char* what )
+{
+	gameLocal.PlayLog( who, "%s", what );
 }
 
 /*

@@ -498,7 +498,15 @@ void idTrigger_Multi::Event_Trigger( idEntity* activator )
 	// see if this trigger requires an item
 	if( !gameLocal.RequirementMet( activator, requires, removeItem ) )
 	{
-		gameLocal.PlayLog( GetName(), "Didn't go off: needs %s", requires.c_str() );
+		if( spawnArgs.GetString( "rule_owner" )[0] != '\0' )
+		{
+			// a graph's "If the player has", on the thing it belongs to
+			gameLocal.PlayLog( spawnArgs.GetString( "rule_owner" ), "%s: no", spawnArgs.GetString( "rule_does" ) );
+		}
+		else
+		{
+			gameLocal.PlayLog( GetName(), "Didn't go off: needs %s", requires.c_str() );
+		}
 		return;
 	}
 
@@ -571,7 +579,15 @@ void idTrigger_Multi::Event_Touch( idEntity* other, trace_t* trace )
 	// see if this trigger requires an item
 	if( !gameLocal.RequirementMet( other, requires, removeItem ) )
 	{
-		gameLocal.PlayLog( GetName(), "Didn't go off: needs %s", requires.c_str() );
+		if( spawnArgs.GetString( "rule_owner" )[0] != '\0' )
+		{
+			// a graph's "If the player has", on the thing it belongs to
+			gameLocal.PlayLog( spawnArgs.GetString( "rule_owner" ), "%s: no", spawnArgs.GetString( "rule_does" ) );
+		}
+		else
+		{
+			gameLocal.PlayLog( GetName(), "Didn't go off: needs %s", requires.c_str() );
+		}
 		return;
 	}
 

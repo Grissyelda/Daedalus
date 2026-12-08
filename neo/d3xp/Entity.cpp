@@ -4512,7 +4512,8 @@ idEntity::ActivateTargets
 */
 // Daedalus: what the play log says when 'self' sets off 'ent'. The editor makes each rule into helpers
 // (rule_owner: the thing the rule is on; rule_step: count, after or do; rule_does: the rule in words)
-static void PlayLogSetOff( const idEntity* self, const idEntity* ent )
+// also called by sys.trigger in the graphs' script (Script_Thread.cpp), with self NULL
+void PlayLogSetOff( const idEntity* self, const idEntity* ent )
 {
 	const char* step = ent->spawnArgs.GetString( "rule_step" );
 	if( step[0] != '\0' )
@@ -4527,7 +4528,28 @@ static void PlayLogSetOff( const idEntity* self, const idEntity* ent )
 		{
 			gameLocal.PlayLog( owner, "%s", does );
 		}
-		// a count says how far it got itself
+		else if( idStr::Icmp( step, "wait" ) == 0 )
+		{
+			// a graph's wait
+			const float random = ent->spawnArgs.GetFloat( "random_delay" );
+			if( random > 0.0f )
+			{
+				gameLocal.PlayLog( owner, "Wait %g to %g s", ent->spawnArgs.GetFloat( "delay" ) - random, ent->spawnArgs.GetFloat( "delay" ) + random );
+			}
+			else
+			{
+				gameLocal.PlayLog( owner, "Wait %g s", ent->spawnArgs.GetFloat( "delay" ) );
+			}
+		}
+		else if( idStr::Icmp( step, "once" ) == 0 && ent->spawnArgs.GetFloat( "wait" ) < 0.0f )
+		{
+			gameLocal.PlayLog( owner, "Only the first time" );
+		}
+		// a count says how far it got itself; a script node says what it did
+		return;
+	}
+	if( self == NULL )
+	{
 		return;
 	}
 	const char* owner = self->spawnArgs.GetString( "rule_owner" );
