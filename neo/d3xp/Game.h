@@ -307,6 +307,8 @@ public:
 
 	// Daedalus: the play log's lines from 'from' on ("<ms>\t<who>\t<what>"); returns how many there have been
 	virtual int					PlayLogLines( int from, idStrList& lines ) const;
+	// Daedalus: graph nodes that went off ("<owner>	<node>"), every time; returns how many there have been
+	virtual int					PlayNodeLines( int from, idStrList& lines ) const;
 
 	// In game map editing support.
 	virtual const idDict* 		MapGetEntityDict( const char* name ) const;

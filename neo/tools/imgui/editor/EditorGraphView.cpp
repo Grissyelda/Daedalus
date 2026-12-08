@@ -96,7 +96,7 @@ static wireRef_t		selectedWire;
 static drag_t			drag = DRAG_NONE;
 static ImVec2			dragStart;
 static wireRef_t		dragWire;			// the wire being drawn or carried
-static ImVec2			addAt;				// where the Add menu puts a node, in graph units
+static idVec2			addAt;				// where the Add menu puts a node, in graph units
 static wireRef_t		addWire;			// and what it wires the new node to
 static bool				focused = false;
 static bool				showMinimap = true;
@@ -104,6 +104,30 @@ static bool				showDetails = true;
 static char				addSearch[64];
 
 static idList<pulse_t>	pulses;
+
+// the things whose rules act on this one, drawn left of the When (not part of its graph)
+struct ghost_t
+{
+	idStr		thing;
+	idStr		does;			// "Set off lift_a"
+};
+static idList<ghost_t>	ghosts;
+
+// the whole level: every thing with rules, and what each acts on
+struct levelBox_t
+{
+	idStr		thing;
+	idStr		when;			// its When in words, or "" for a thing only acted on
+	int			steps = 0;
+	idVec2		at;
+	idStrList	acts;			// the things its rules act on
+};
+static bool				showScript = false;		// Control: the level's rules script
+static idStr			scriptText;
+static int				scriptRevision = -1;
+static bool				levelView = false;
+static idList<levelBox_t>	levelBoxes;
+static int				levelRevision = -1;
 
 static const float		NODE_WIDTH = 210.0f;
 static const float		HEADER = 24.0f;
@@ -141,6 +165,27 @@ void Pulse( const char* who, const char* nodeId )
 bool HasFocus()
 {
 	return focused;
+}
+
+static void BuildLevel();
+
+void ShowLevel()
+{
+	levelView = true;
+	BuildLevel();
+}
+
+int LevelThings()
+{
+	int count = 0;
+	for( int i = 0; i < levelBoxes.Num(); i++ )
+	{
+		if( levelBoxes[i].steps > 0 )
+		{
+			count++;
+		}
+	}
+	return count;
 }
 
 /*
@@ -186,6 +231,35 @@ static idStr WhenOf( const idMapEntity* ent )
 	return Rules::WhenWords( args );
 }
 
+// every thing whose rules act on 'name', and what they do to it
+static void FindGhosts( const char* name )
+{
+	ghosts.Clear();
+	idMapFile* map = document.Map();
+	for( int e = 0; map != NULL && e < map->GetNumEntities(); e++ )
+	{
+		const idMapEntity* other = map->GetEntity( e );
+		const char* otherName = other->epairs.GetString( "name" );
+		if( otherName[0] == '\0' || idStr::Icmp( otherName, name ) == 0 || Rules::IsHelper( other ) )
+		{
+			continue;
+		}
+		graph_t g;
+		Load( other, g );
+		for( int i = 1; i < g.nodes.Num(); i++ )
+		{
+			const node_t& n = g.nodes[i];
+			if( n.kind == NODE_DO && n.act.thing.Icmp( name ) == 0 )
+			{
+				ghost_t ghost;
+				ghost.thing = otherName;
+				ghost.does = Rules::Sentence( n.act );
+				ghosts.Append( ghost );
+			}
+		}
+	}
+}
+
 static void Reload()
 {
 	idMapEntity* ent = Owner();
@@ -198,6 +272,7 @@ static void Reload()
 	}
 	Load( ent, graph );
 	Layout( graph, false );
+	FindGhosts( owner );
 	loadedRevision = document.Revision();
 	if( loadedOwner.Icmp( owner ) != 0 )
 	{
@@ -1538,6 +1613,49 @@ static void DrawDetails()
 ===============================================================================
 */
 
+// "Set off by": boxes left of the When for the things that act on this one
+static ImRect GhostRect( int i )
+{
+	const idVec2 when = graph.nodes.Num() > 0 ? graph.nodes[0].at : vec2_zero;
+	const float h = HEADER + 30.0f;
+	const idVec2 at( when.x - NODE_WIDTH - 90.0f, when.y + ( i - ( ghosts.Num() - 1 ) * 0.5f ) * ( h + 14.0f ) );
+	const ImVec2 a = ToScreen( at );
+	return ImRect( a, ImVec2( a.x + NODE_WIDTH * zoom, a.y + h * zoom ) );
+}
+
+static int GhostAt( const ImVec2& mouse )
+{
+	for( int i = 0; i < ghosts.Num(); i++ )
+	{
+		if( GhostRect( i ).Contains( mouse ) )
+		{
+			return i;
+		}
+	}
+	return -1;
+}
+
+static void DrawGhosts( ImDrawList* draw, int hovered )
+{
+	if( graph.nodes.Num() == 0 )
+	{
+		return;
+	}
+	const ImRect when = NodeRect( graph.nodes[0] );
+	const float fontSize = FontSize();
+	for( int i = 0; i < ghosts.Num(); i++ )
+	{
+		const ImRect r = GhostRect( i );
+		const float rounding = 6.0f * zoom;
+		const ImU32 faded = ImGui::GetColorU32( ImGuiCol_Text, i == hovered ? 0.9f : 0.55f );
+		Bezier( draw, ImVec2( r.Max.x, r.Min.y + HEADER * 0.5f * zoom ), ImVec2( when.Min.x, when.Min.y + HEADER * 0.5f * zoom ), ImGui::GetColorU32( ImGuiCol_Text, 0.3f ), 1.5f * Max( 0.6f, zoom ) );
+		draw->AddRectFilled( r.Min, r.Max, ImGui::GetColorU32( ImGuiCol_FrameBg, 0.9f ), rounding );
+		draw->AddRect( r.Min, r.Max, ImGui::GetColorU32( ImGuiCol_Border, i == hovered ? 1.0f : 0.6f ), rounding, 0, 1.0f );
+		draw->AddText( UI::Font( UI::FONT_BOLD ), fontSize, ImVec2( r.Min.x + 8.0f * zoom, r.Min.y + 4.0f * zoom ), faded, ghosts[i].thing.c_str() );
+		draw->AddText( ImGui::GetFont(), fontSize, ImVec2( r.Min.x + 8.0f * zoom, r.Min.y + ( HEADER + 4.0f ) * zoom ), faded, ghosts[i].does.c_str(), NULL, ( NODE_WIDTH - 16.0f ) * zoom );
+	}
+}
+
 struct hit_t
 {
 	int			node = -1;
@@ -1638,6 +1756,15 @@ static void DrawGrid( ImDrawList* draw )
 	}
 }
 
+static bool OverMinimap( const ImVec2& mouse )
+{
+	if( !showMinimap || graph.nodes.Num() == 0 )
+	{
+		return false;
+	}
+	return mouse.x >= canvasMax.x - 190.0f && mouse.x <= canvasMax.x - 10.0f && mouse.y >= canvasMax.y - 130.0f && mouse.y <= canvasMax.y - 10.0f;
+}
+
 static void DrawMinimap( ImDrawList* draw )
 {
 	if( !showMinimap || graph.nodes.Num() == 0 )
@@ -1734,7 +1861,7 @@ static void DrawCanvas()
 
 	// start a drag
 	const bool spaceDown = ImGui::IsKeyDown( ImGuiKey_Space ) && !io.WantTextInput;
-	if( hovered && drag == DRAG_NONE )
+	if( hovered && drag == DRAG_NONE && !OverMinimap( mouse ) )
 	{
 		if( ImGui::IsMouseClicked( ImGuiMouseButton_Middle ) || ( spaceDown && ImGui::IsMouseClicked( ImGuiMouseButton_Left ) ) )
 		{
@@ -1743,6 +1870,11 @@ static void DrawCanvas()
 		else if( ImGui::IsMouseDragging( ImGuiMouseButton_Right, 4.0f ) )
 		{
 			drag = DRAG_PAN;
+		}
+		else if( ImGui::IsMouseClicked( ImGuiMouseButton_Left ) && hit.node < 0 && GhostAt( mouse ) >= 0 )
+		{
+			// a thing that acts on this one: open its graph
+			Open( ghosts[GhostAt( mouse )].thing );
 		}
 		else if( ImGui::IsMouseClicked( ImGuiMouseButton_Left ) )
 		{
@@ -1963,6 +2095,13 @@ static void DrawCanvas()
 		}
 	}
 
+	const int ghostHovered = hovered && drag == DRAG_NONE && hit.node < 0 ? GhostAt( mouse ) : -1;
+	DrawGhosts( draw, ghostHovered );
+	if( ghostHovered >= 0 )
+	{
+		ImGui::SetTooltip( "%s: %s. Click to open its graph", ghosts[ghostHovered].thing.c_str(), ghosts[ghostHovered].does.c_str() );
+	}
+
 	// nodes, the selected ones on top
 	for( int pass = 0; pass < 2; pass++ )
 	{
@@ -2125,6 +2264,256 @@ static void DrawCanvas()
 ===============================================================================
 */
 
+/*
+===============================================================================
+
+	The whole level: every thing with rules, and the things they act on
+
+===============================================================================
+*/
+
+static int LevelFind( const char* thing )
+{
+	for( int i = 0; i < levelBoxes.Num(); i++ )
+	{
+		if( levelBoxes[i].thing.Icmp( thing ) == 0 )
+		{
+			return i;
+		}
+	}
+	return -1;
+}
+
+static void BuildLevel()
+{
+	levelBoxes.Clear();
+	levelRevision = document.Revision();
+	idMapFile* map = document.Map();
+	for( int e = 0; map != NULL && e < map->GetNumEntities(); e++ )
+	{
+		const idMapEntity* ent = map->GetEntity( e );
+		const char* name = ent->epairs.GetString( "name" );
+		if( name[0] == '\0' || Rules::IsHelper( ent ) )
+		{
+			continue;
+		}
+		graph_t g;
+		Load( ent, g );
+		if( g.nodes.Num() <= 1 )
+		{
+			continue;
+		}
+		levelBox_t box;
+		box.thing = name;
+		box.when = WhenOf( ent );
+		box.steps = g.nodes.Num() - 1;
+		for( int i = 1; i < g.nodes.Num(); i++ )
+		{
+			if( g.nodes[i].kind == NODE_DO && g.nodes[i].act.thing.Length() > 0 )
+			{
+				box.acts.AddUnique( g.nodes[i].act.thing );
+			}
+		}
+		levelBoxes.Append( box );
+	}
+	// the things they act on, that have no rules of their own
+	const int withRules = levelBoxes.Num();
+	for( int i = 0; i < withRules; i++ )
+	{
+		for( int a = 0; a < levelBoxes[i].acts.Num(); a++ )
+		{
+			if( LevelFind( levelBoxes[i].acts[a] ) < 0 && FindThing( levelBoxes[i].acts[a] ) >= 0 )
+			{
+				levelBox_t box;
+				box.thing = levelBoxes[i].acts[a];
+				const idMapEntity* ent = document.Map()->GetEntity( FindThing( box.thing ) );
+				box.when = WhenOf( ent );
+				levelBoxes.Append( box );
+			}
+		}
+	}
+	// columns: steps from the things nothing acts on
+	idList<int> column;
+	column.SetNum( levelBoxes.Num() );
+	for( int i = 0; i < column.Num(); i++ )
+	{
+		column[i] = -1;
+	}
+	idList<int> queue;
+	for( int i = 0; i < levelBoxes.Num(); i++ )
+	{
+		bool actedOn = false;
+		for( int j = 0; j < levelBoxes.Num() && !actedOn; j++ )
+		{
+			actedOn = j != i && levelBoxes[j].acts.FindIndex( levelBoxes[i].thing ) >= 0;
+		}
+		if( !actedOn )
+		{
+			column[i] = 0;
+			queue.Append( i );
+		}
+	}
+	for( int q = 0; q < queue.Num(); q++ )
+	{
+		const levelBox_t& box = levelBoxes[queue[q]];
+		for( int a = 0; a < box.acts.Num(); a++ )
+		{
+			const int next = LevelFind( box.acts[a] );
+			if( next >= 0 && column[next] < 0 )
+			{
+				column[next] = column[queue[q]] + 1;
+				queue.Append( next );
+			}
+		}
+	}
+	idList<float> nextY;
+	nextY.SetNum( levelBoxes.Num() + 1 );
+	for( int i = 0; i < nextY.Num(); i++ )
+	{
+		nextY[i] = 0.0f;
+	}
+	for( int i = 0; i < levelBoxes.Num(); i++ )
+	{
+		// a loop nothing starts goes in the first column
+		const int c = Max( 0, column[i] );
+		levelBoxes[i].at = idVec2( 300.0f * c, nextY[c] );
+		nextY[c] += 90.0f;
+	}
+	frameNext = true;
+}
+
+static ImRect LevelRect( const levelBox_t& box )
+{
+	const ImVec2 a = ToScreen( box.at );
+	return ImRect( a, ImVec2( a.x + NODE_WIDTH * zoom, a.y + ( HEADER + 34.0f ) * zoom ) );
+}
+
+static void DrawLevelCanvas()
+{
+	canvasMin = ImGui::GetCursorScreenPos();
+	ImVec2 avail = ImGui::GetContentRegionAvail();
+	avail.x = Max( avail.x, 100.0f );
+	avail.y = Max( avail.y, 100.0f );
+	canvasMax = ImVec2( canvasMin.x + avail.x, canvasMin.y + avail.y );
+	ImGui::InvisibleButton( "##levelcanvas", avail, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle );
+	UI::Mark( "graph_level" );
+	const bool hovered = ImGui::IsItemHovered();
+	focused = false;
+	ImGuiIO& io = ImGui::GetIO();
+	const ImVec2 mouse = io.MousePos;
+	if( levelRevision != document.Revision() )
+	{
+		BuildLevel();
+	}
+
+	ImDrawList* draw = ImGui::GetWindowDrawList();
+	draw->PushClipRect( canvasMin, canvasMax, true );
+	draw->AddRectFilled( canvasMin, canvasMax, ImGui::GetColorU32( ImGuiCol_FrameBg, 0.6f ) );
+	DrawGrid( draw );
+
+	if( frameNext && levelBoxes.Num() > 0 )
+	{
+		idVec2 mins( FLT_MAX, FLT_MAX );
+		idVec2 maxs( -FLT_MAX, -FLT_MAX );
+		for( int i = 0; i < levelBoxes.Num(); i++ )
+		{
+			mins.x = Min( mins.x, levelBoxes[i].at.x );
+			mins.y = Min( mins.y, levelBoxes[i].at.y );
+			maxs.x = Max( maxs.x, levelBoxes[i].at.x + NODE_WIDTH );
+			maxs.y = Max( maxs.y, levelBoxes[i].at.y + HEADER + 34.0f );
+		}
+		const idVec2 extent = maxs - mins + idVec2( 80.0f, 80.0f );
+		zoom = idMath::ClampFloat( 0.3f, 1.2f, Min( avail.x / extent.x, avail.y / extent.y ) );
+		const idVec2 middle = ( mins + maxs ) * 0.5f;
+		pan = ImVec2( avail.x * 0.5f / zoom - middle.x, avail.y * 0.5f / zoom - middle.y );
+		frameNext = false;
+	}
+
+	// pan and zoom, as on a thing's graph
+	if( hovered && io.MouseWheel != 0.0f )
+	{
+		const idVec2 before = ToGraph( mouse );
+		zoom = idMath::ClampFloat( 0.3f, 2.0f, zoom * ( io.MouseWheel > 0.0f ? 1.12f : 1.0f / 1.12f ) );
+		const idVec2 after = ToGraph( mouse );
+		pan.x += after.x - before.x;
+		pan.y += after.y - before.y;
+	}
+	if( hovered && ( ImGui::IsMouseDragging( ImGuiMouseButton_Middle ) || ImGui::IsMouseDragging( ImGuiMouseButton_Right ) || ImGui::IsMouseDragging( ImGuiMouseButton_Left ) ) )
+	{
+		pan.x += io.MouseDelta.x / zoom;
+		pan.y += io.MouseDelta.y / zoom;
+	}
+
+	// wires: what acts on what
+	for( int i = 0; i < levelBoxes.Num(); i++ )
+	{
+		const ImRect from = LevelRect( levelBoxes[i] );
+		for( int a = 0; a < levelBoxes[i].acts.Num(); a++ )
+		{
+			const int to = LevelFind( levelBoxes[i].acts[a] );
+			if( to >= 0 )
+			{
+				const ImRect r = LevelRect( levelBoxes[to] );
+				Bezier( draw, ImVec2( from.Max.x, from.Min.y + HEADER * 0.5f * zoom ), ImVec2( r.Min.x, r.Min.y + HEADER * 0.5f * zoom ), PortColor( PORT_THEN, 0.7f ), 2.0f * Max( 0.6f, zoom ) );
+			}
+		}
+	}
+	// the things
+	int over = -1;
+	const float fontSize = FontSize();
+	for( int i = 0; i < levelBoxes.Num(); i++ )
+	{
+		const levelBox_t& box = levelBoxes[i];
+		const ImRect r = LevelRect( box );
+		const bool isOwner = box.thing.Icmp( owner ) == 0;
+		if( r.Contains( mouse ) && hovered )
+		{
+			over = i;
+		}
+		const float rounding = 6.0f * zoom;
+		draw->AddRectFilled( r.Min, r.Max, UI::RaisedBg(), rounding );
+		draw->AddRectFilled( r.Min, ImVec2( r.Max.x, r.Min.y + HEADER * zoom ), box.steps > 0 ? GroupColor( GROUP_WHEN ) : ImGui::GetColorU32( ImGuiCol_Border ), rounding, ImDrawFlags_RoundCornersTop );
+		draw->AddText( UI::Font( UI::FONT_BOLD ), fontSize, ImVec2( r.Min.x + 8.0f * zoom, r.Min.y + ( HEADER * zoom - fontSize ) * 0.5f ), IM_COL32( 16, 18, 22, 255 ), box.thing.c_str() );
+		const idStr body = box.steps > 0 ? idStr( va( "%s: %d step%s", box.when.Length() > 0 ? box.when.c_str() : "Its rules", box.steps, box.steps == 1 ? "" : "s" ) ) : idStr( box.when.Length() > 0 ? box.when.c_str() : "Acted on" );
+		draw->AddText( ImGui::GetFont(), fontSize, ImVec2( r.Min.x + 8.0f * zoom, r.Min.y + ( HEADER + 5.0f ) * zoom ), ImGui::GetColorU32( ImGuiCol_Text ), body.c_str(), NULL, ( NODE_WIDTH - 16.0f ) * zoom );
+		draw->AddRect( r.Min, r.Max, isOwner || over == i ? UI::AccentU32() : ImGui::GetColorU32( ImGuiCol_Border ), rounding, 0, isOwner ? 2.5f : 1.0f );
+		// a glow when its When goes off while playing
+		const int now = Sys_Milliseconds();
+		for( int p = 0; p < pulses.Num(); p++ )
+		{
+			if( pulses[p].owner.Icmp( box.thing ) == 0 )
+			{
+				const float amount = 1.0f - ( now - pulses[p].time ) / 1200.0f;
+				if( amount > 0.0f )
+				{
+					draw->AddRect( ImVec2( r.Min.x - 4.0f, r.Min.y - 4.0f ), ImVec2( r.Max.x + 4.0f, r.Max.y + 4.0f ), UI::AccentU32( amount ), rounding + 4.0f, 0, 4.0f * zoom );
+				}
+			}
+		}
+	}
+	if( levelBoxes.Num() == 0 )
+	{
+		const char* hint = "Nothing in this level has rules yet. Give a trigger zone or a button a When / Do card.";
+		const ImVec2 size = ImGui::CalcTextSize( hint );
+		draw->AddText( ImVec2( ( canvasMin.x + canvasMax.x - size.x ) * 0.5f, ( canvasMin.y + canvasMax.y - size.y ) * 0.5f ), ImGui::GetColorU32( ImGuiCol_TextDisabled ), hint );
+	}
+	draw->PopClipRect();
+
+	if( over >= 0 )
+	{
+		ImGui::SetTooltip( "%s\nDouble-click to open its graph", levelBoxes[over].thing.c_str() );
+		if( ImGui::IsMouseDoubleClicked( ImGuiMouseButton_Left ) )
+		{
+			levelView = false;
+			Open( levelBoxes[over].thing );
+			if( hooks.selectThing != NULL )
+			{
+				hooks.selectThing( levelBoxes[over].thing );
+			}
+		}
+	}
+}
+
 // the thing to show: the pinned one, or the selection when it has a When or a graph
 static void FollowSelection()
 {
@@ -2153,8 +2542,29 @@ static void FollowSelection()
 	}
 }
 
+// This thing / Whole level
+static void DrawScope()
+{
+	if( UI::ModeTab( ICON_MODE_LOGIC, "This thing", !levelView, "One thing's rules: its When and everything it leads to" ) )
+	{
+		levelView = false;
+		frameNext = true;
+	}
+	ImGui::SameLine( 0.0f, 0.0f );
+	if( UI::ModeTab( ICON_MAP_FILE, "Whole level", levelView, "Every thing with rules in the level, and what each acts on. Double-click one to open its graph" ) )
+	{
+		if( !levelView )
+		{
+			levelView = true;
+			levelRevision = -1;
+		}
+	}
+	ImGui::SameLine();
+}
+
 static void DrawToolbar()
 {
+	DrawScope();
 	const idMapEntity* ent = Owner();
 	ImGui::PushFont( UI::Font( UI::FONT_BOLD ) );
 	ImGui::AlignTextToFramePadding();
@@ -2204,14 +2614,59 @@ static void DrawToolbar()
 	UI::IconToggle( "minimap", ICON_MAP_FILE, ICON_MAP_FILE, &showMinimap, "Minimap" );
 	ImGui::SameLine();
 	UI::IconToggle( "details", ICON_INSPECTOR, ICON_INSPECTOR, &showDetails, "The selected node's details" );
+	if( UI::Depth() >= 2 )
+	{
+		ImGui::SameLine();
+		UI::IconToggle( "script", ICON_ADVANCED, ICON_ADVANCED, &showScript, "Control: the rules script saving writes for this level (read-only)" );
+	}
 	ImGui::SameLine();
 	ImGui::TextDisabled( "%d%%", ( int )( zoom * 100.0f + 0.5f ) );
 	ImGui::SameLine( Max( ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - ImGui::GetFrameHeight() ) );
 	UI::HelpButton( "panels/graph", "About the Graph" );
 }
 
+// Control: what saving writes in maps/<level>.rules.script, read-only (decision record 0008)
+static void DrawScriptWindow()
+{
+	if( !showScript || UI::Depth() < 2 )
+	{
+		return;
+	}
+	if( scriptRevision != document.Revision() )
+	{
+		Expand( document.Map(), scriptText );
+		Rules::Strip( document.Map() );
+		scriptRevision = document.Revision();
+	}
+	ImGui::SetNextWindowSize( ImVec2( 620.0f, 520.0f ), ImGuiCond_FirstUseEver );
+	if( ImGui::Begin( ICON_ADVANCED "  Rules script###Rules script", &showScript ) )
+	{
+		ImGui::PushTextWrapPos( 0.0f );
+		ImGui::TextDisabled( "maps/%s.rules.script, made from the graphs on every save. It's read-only: your own script goes in the level's .script file.", document.Name() );
+		ImGui::PopTextWrapPos();
+		if( scriptText.Length() == 0 )
+		{
+			UI::Hint( "Nothing in this level needs script: every graph is plain DOOM 3 helpers." );
+		}
+		else
+		{
+			if( ImGui::SmallButton( "Copy" ) )
+			{
+				ImGui::SetClipboardText( scriptText.c_str() );
+			}
+			ImGui::BeginChild( "##scripttext", ImVec2( 0.0f, 0.0f ), true, ImGuiWindowFlags_HorizontalScrollbar );
+			ImGui::PushFont( UI::Font( UI::FONT_SMALL ) );
+			ImGui::TextUnformatted( scriptText.c_str() );
+			ImGui::PopFont();
+			ImGui::EndChild();
+		}
+	}
+	ImGui::End();
+}
+
 void Draw( const char* title, bool* open )
 {
+	DrawScriptWindow();
 	if( !ImGui::Begin( title, open ) )
 	{
 		focused = false;
@@ -2236,6 +2691,17 @@ void Draw( const char* title, bool* open )
 			UI::SetDepth( 1 );
 		}
 		focused = false;
+		ImGui::End();
+		return;
+	}
+
+	if( levelView )
+	{
+		DrawScope();
+		ImGui::TextDisabled( "%d with rules", LevelThings() );
+		ImGui::SameLine( Max( ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - ImGui::GetFrameHeight() ) );
+		UI::HelpButton( "panels/graph", "About the Graph" );
+		DrawLevelCanvas();
 		ImGui::End();
 		return;
 	}

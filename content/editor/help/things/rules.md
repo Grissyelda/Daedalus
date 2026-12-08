@@ -35,6 +35,10 @@ Under each line, drag **at once** to wait some seconds first, and **every time**
 
 **Several things at once**: three monsters each set off one **Counter** of 3; the counter's own When/Do opens the door.
 
+## Going further: the graph
+
+At **Understand**, **Open the graph** on the card shows the same lines as boxes and wires, and lets them do more: choices ("if the player has the red key"), chance, repeats, taking turns, numbers that count, and steps that wait for each other. See [the Graph](panels/graph).
+
 ## Seeing them go off
 
 Play the level and the [play log](play/play-log) lists each line as it goes off, with the thing it's on, so you can see why something happened, or why it didn't.

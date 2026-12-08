@@ -4518,6 +4518,31 @@ void idGameLocal::PlayLogClear()
 	playLogStart = time;
 	playLogLast.Clear();
 	playLogLastTime = 0;
+	playNodes.Clear();
+	playNodesFirst = 0;
+}
+
+void idGameLocal::PlayNode( const char* owner, const char* node )
+{
+	if( !g_playLog.GetBool() || owner == NULL || node == NULL || owner[0] == '\0' || node[0] == '\0' )
+	{
+		return;
+	}
+	playNodes.Append( va( "%s\t%s", owner, node ) );
+	if( playNodes.Num() > 200 )
+	{
+		playNodes.RemoveIndex( 0 );
+		playNodesFirst++;
+	}
+}
+
+int idGameLocal::PlayNodeLines( int from, idStrList& lines ) const
+{
+	for( int i = Max( from - playNodesFirst, 0 ); i < playNodes.Num(); i++ )
+	{
+		lines.Append( playNodes[i] );
+	}
+	return playNodesFirst + playNodes.Num();
 }
 
 int idGameLocal::PlayLogLines( int from, idStrList& lines ) const

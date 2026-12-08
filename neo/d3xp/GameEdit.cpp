@@ -1171,6 +1171,11 @@ int idGameEdit::PlayLogLines( int from, idStrList& lines ) const
 	return gameLocal.PlayLogLines( from, lines );
 }
 
+int idGameEdit::PlayNodeLines( int from, idStrList& lines ) const
+{
+	return gameLocal.PlayNodeLines( from, lines );
+}
+
 /*
 ================
 idGameEdit::PlayerTeleport

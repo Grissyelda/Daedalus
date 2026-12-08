@@ -4515,6 +4515,22 @@ idEntity::ActivateTargets
 // also called by sys.trigger in the graphs' script (Script_Thread.cpp), with self NULL
 void PlayLogSetOff( const idEntity* self, const idEntity* ent )
 {
+	// the graph lights up: the node that went off, and the When of the thing that set off its first step
+	const char* node = ent->spawnArgs.GetString( "rule_node" );
+	if( node[0] != '\0' )
+	{
+		const char* nodeOwner = ent->spawnArgs.GetString( "rule_owner" );
+		if( self != NULL && idStr::Icmp( self->GetName(), nodeOwner ) == 0 )
+		{
+			gameLocal.PlayNode( nodeOwner, "when" );
+		}
+		gameLocal.PlayNode( nodeOwner, node );
+	}
+	else if( self != NULL && self->spawnArgs.GetString( "rule_node" )[0] == '\0' && self->spawnArgs.GetString( "rule_owner" )[0] == '\0' )
+	{
+		// a plain link: the When, then the thing
+		gameLocal.PlayNode( self->GetName(), "when" );
+	}
 	const char* step = ent->spawnArgs.GetString( "rule_step" );
 	if( step[0] != '\0' )
 	{

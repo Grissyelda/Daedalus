@@ -656,6 +656,7 @@ struct playLogLine_t
 };
 static idList<playLogLine_t> playLog;
 static int		playLogRead = 0;		// how many lines of the game's log have been read
+static int		playNodeRead = 0;		// and of the graph nodes that went off
 static bool		playLogNew = false;		// lines came in this Play session
 static bool		showPlayLog = false;
 static bool		focusPlayLog = false;
@@ -670,6 +671,7 @@ static void PlayLogStart()
 {
 	playLog.Clear();
 	playLogRead = 0;
+	playNodeRead = 0;
 	playLogNew = false;
 	cvarSystem->SetCVarBool( "g_playLog", true );
 }
@@ -13021,6 +13023,24 @@ static void PlayLogPoll()
 	{
 		playLog.RemoveIndex( 0 );
 	}
+
+	// graph nodes going off light up in the Graph panel
+	idStrList nodes;
+	int nodeTotal = gameEdit->PlayNodeLines( playNodeRead, nodes );
+	if( nodeTotal < playNodeRead )
+	{
+		nodes.Clear();
+		nodeTotal = gameEdit->PlayNodeLines( 0, nodes );
+	}
+	playNodeRead = nodeTotal;
+	for( int i = 0; i < nodes.Num(); i++ )
+	{
+		const int tab = nodes[i].Find( '\t' );
+		if( tab > 0 )
+		{
+			GraphView::Pulse( nodes[i].Left( tab ), nodes[i].c_str() + tab + 1 );
+		}
+	}
 }
 
 // while playing: the latest lines at the bottom left, going after a few seconds
@@ -14101,10 +14121,10 @@ static void EditorGraphNumber_f( const idCmdArgs& args )
 // editorGraph <owner>: shows a thing's graph in the Graph panel
 static void EditorGraph_f( const idCmdArgs& args )
 {
-	if( args.Argc() != 2 || EntityIndexByName( args.Argv( 1 ) ) < 0 )
+	const bool level = args.Argc() == 2 && idStr::Icmp( args.Argv( 1 ), "-level" ) == 0;
+	if( args.Argc() != 2 || ( !level && EntityIndexByName( args.Argv( 1 ) ) < 0 ) )
 	{
-		common->Printf( "usage: editorGraph <owner>
-" );
+		common->Printf( "usage: editorGraph <owner> | -level\n" );
 		return;
 	}
 	if( UI::Depth() < 1 )
@@ -14112,9 +14132,15 @@ static void EditorGraph_f( const idCmdArgs& args )
 		UI::SetDepth( 1 );
 	}
 	showGraph = true;
+	if( level )
+	{
+		GraphView::ShowLevel();
+		const int things = GraphView::LevelThings();
+		common->Printf( "graph panel: the whole level, %d thing%s with rules\n", things, things == 1 ? "" : "s" );
+		return;
+	}
 	GraphView::Open( args.Argv( 1 ) );
-	common->Printf( "graph panel: %s
-", args.Argv( 1 ) );
+	common->Printf( "graph panel: %s\n", args.Argv( 1 ) );
 }
 
 // editorListGraph <owner>: a thing's graph, node by node, and its keys

@@ -483,6 +483,9 @@ public:
 	void					PlayLogClear();
 	// the lines from 'from' on (counting every line written since the level began); returns that count
 	int						PlayLogLines( int from, idStrList& lines ) const;
+	// a graph node going off ("<owner>	<node>"), every time, for the editor's graph to light up
+	void					PlayNode( const char* owner, const char* node );
+	int						PlayNodeLines( int from, idStrList& lines ) const;
 
 	void					AlertAI( idEntity* ent );
 	idActor* 				GetAlertEntity();
@@ -492,6 +495,8 @@ public:
 	int						playLogStart;		// the time the level began
 	idStr					playLogLast;		// the last line, to leave out repeats
 	int						playLogLastTime;
+	idStrList				playNodes;			// Daedalus: the latest graph nodes that went off
+	int						playNodesFirst;
 
 	bool					InPlayerPVS( idEntity* ent ) const;
 	bool					InPlayerConnectedArea( idEntity* ent ) const;

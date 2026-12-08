@@ -69,6 +69,11 @@ void		Draw( const char* title, bool* open );
 // shows a thing's graph (from its card's "Open the graph")
 void		Open( const char* owner );
 
+// shows the whole level's logic: every thing with rules, and what each acts on
+void		ShowLevel();
+// how many things the whole level shows with rules of their own
+int			LevelThings();
+
 // a node goes off while playing: it glows for a moment (from the play log)
 void		Pulse( const char* owner, const char* nodeId );
 

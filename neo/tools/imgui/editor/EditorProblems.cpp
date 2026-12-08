@@ -23,6 +23,7 @@ or (at your option) any later version.
 #include "EditorPrefabs.h"
 #include "EditorImport.h"
 #include "EditorRules.h"
+#include "EditorGraph.h"
 #include "EditorAssets.h"
 #include "EditorIcons.h"
 #include "renderer/RenderCommon.h"
@@ -594,6 +595,61 @@ void CheckLevel( const idMapFile* map, levelKind_t kind, idList<problem_t>& out 
 				p.next = "Pick something that exists on its card, or remove that line.";
 				p.subject = kv->GetKey();
 				p.fix = FIX_REMOVE_KEY;
+			}
+		}
+
+		// graph nodes (decision record 0008): readable, complete, and acting on things that are there
+		if( Graph::HasNodes( ent ) )
+		{
+			Graph::graph_t graph;
+			Graph::Load( ent, graph );
+			for( int k = 0; k < ent->epairs.GetNumKeyVals(); k++ )
+			{
+				const idKeyValue* kv = ent->epairs.GetKeyVal( k );
+				if( !Graph::IsNodeKey( kv->GetKey() ) )
+				{
+					continue;
+				}
+				const int index = graph.Find( kv->GetKey() );
+				if( index < 0 )
+				{
+					problem_t& p = Add( out, SEV_WARNING, "bad_node", Selection( e ) );
+					p.text = va( "\"%s\" has a graph node this editor can't read (%s): \"%s\". It does nothing in the game.", label.c_str(), kv->GetKey().c_str(), kv->GetValue().c_str() );
+					p.next = "Remove it, or open the graph and make it again.";
+					p.subject = kv->GetKey();
+					p.fix = FIX_REMOVE_KEY;
+					continue;
+				}
+				const Graph::node_t& node = graph.nodes[index];
+				const idStr said = Graph::Sentence( node );
+				if( node.kind == Graph::NODE_DO && Rules::DoNeedsThing( node.act.kind ) && findName( node.act.thing ) < 0 )
+				{
+					idStr verb = Rules::DoWord( node.act.kind );
+					verb.ToLower();
+					problem_t& p = Add( out, SEV_WARNING, "broken_rule", Selection( e ) );
+					p.text = va( "\"%s\"'s graph would %s \"%s\", but nothing has that name.", label.c_str(), verb.c_str(), node.act.thing.c_str() );
+					p.next = "Pick something that exists in its graph, or remove that node.";
+					p.subject = kv->GetKey();
+					p.fix = FIX_REMOVE_KEY;
+				}
+				else if( ( node.kind == Graph::NODE_DO && Rules::DoArg( node.act.kind ) != Rules::ARG_NONE && Rules::DoArg( node.act.kind ) != Rules::ARG_AMOUNT && node.act.arg.Length() == 0 ) ||
+						 ( node.kind == Graph::NODE_HAS && node.text.Length() == 0 ) ||
+						 ( ( node.kind == Graph::NODE_SET || node.kind == Graph::NODE_ADD || node.kind == Graph::NODE_COMPARE ) && node.name.Length() == 0 ) )
+				{
+					problem_t& p = Add( out, SEV_NOTE, "empty_rule", Selection( e ) );
+					p.text = va( "\"%s\"'s graph has a node with nothing picked yet: %s.", label.c_str(), said.c_str() );
+					p.next = "Open the graph and pick what it needs, or remove that node.";
+					p.subject = kv->GetKey();
+					p.fix = FIX_REMOVE_KEY;
+				}
+				else if( node.kind != Graph::NODE_NOTE && graph.Inputs( node.id ) == 0 )
+				{
+					problem_t& p = Add( out, SEV_NOTE, "unused_node", Selection( e ) );
+					p.text = va( "\"%s\"'s graph has a node nothing leads to, so it never happens: %s.", label.c_str(), said.c_str() );
+					p.next = "Wire something into it in the graph, or remove it.";
+					p.subject = kv->GetKey();
+					p.fix = FIX_REMOVE_KEY;
+				}
 			}
 		}
 	}
