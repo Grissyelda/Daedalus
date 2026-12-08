@@ -1,0 +1,1 @@
++set g_debugTriggers 1 +dmap testmaps/pickups_test +map testmaps/pickups_test +wait 150 +listEntities

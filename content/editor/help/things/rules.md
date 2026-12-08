@@ -13,7 +13,8 @@ Things that notice something have a **When / Do** card. The When is what they no
 | [Counter](things/timers-counters) | it's been set off so many times |
 | [Mover](things/movers) | it gets to the other end |
 | Door | it opens |
-| Monsters, pickups, breakables (DOOM 3's) | it dies, is picked up, is destroyed |
+| [Pickups](things/pickups) | it's picked up |
+| Monsters, breakables (DOOM 3's) | it dies, is destroyed |
 
 ## Adding a line
 
@@ -26,6 +27,7 @@ Click **Do...** and pick what to do. If it's done to a thing, click that thing i
 - **Show words** at the bottom of the screen.
 - **Send the player to** where a thing is.
 - **Hurt the player** a little, a lot, or to death.
+- **Give the player** health, armor, or a [key](things/pickups) by its name.
 - **Save a checkpoint**, so dying starts from here.
 - **Go to level**: ends this level and starts another.
 

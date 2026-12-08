@@ -173,6 +173,57 @@ entityDef trigger_count
 	"count"					"3"
 }
 
+// pickups of our own (models from scripts/content/make_pickups.py): health, armor and keys
+entityDef daedalus_health
+{
+	"editor_label"			"Health pack"
+	"editor_color"			"0.9 0.2 0.2"
+	"editor_mins"			"-10 -10 0"
+	"editor_maxs"			"10 10 12"
+	"editor_usage"			"Heals the player when they walk over it."
+	"editor_var inv_health"	"How much it heals."
+
+	"spawnclass"			"idItem"
+	"model"					"models/daedalus/health.obj"
+	"inv_name"				"Health"
+	"inv_health"			"25"
+	"spin"					"1"
+}
+
+entityDef daedalus_armor
+{
+	"editor_label"			"Armor"
+	"editor_color"			"0.2 0.85 0.35"
+	"editor_mins"			"-9 -9 0"
+	"editor_maxs"			"9 9 26"
+	"editor_usage"			"Armor for the player when they walk over it: it takes some of the hurt."
+	"editor_var inv_armor"	"How much armor it gives."
+
+	"spawnclass"			"idItem"
+	"model"					"models/daedalus/armor.obj"
+	"inv_name"				"Armor"
+	"inv_armor"				"25"
+	"spin"					"1"
+}
+
+entityDef daedalus_key
+{
+	"editor_label"			"Key"
+	"editor_color"			"1 0.8 0.2"
+	"editor_mins"			"-8 -8 0"
+	"editor_maxs"			"8 8 22"
+	"editor_usage"			"A key the player carries once picked up. Doors and trigger zones can open only for its name."
+	"editor_var inv_name"	"Its name: doors and trigger zones ask for it by name."
+	"editor_var _color"		"Its colour."
+
+	"spawnclass"			"idItem"
+	"model"					"models/daedalus/key.obj"
+	"inv_name"				"Red key"
+	"inv_carry"				"1"
+	"_color"				"1 0.2 0.2"
+	"spin"					"1"
+}
+
 // plays a sound shader where it stands (a game's own speaker definition wins over this one)
 entityDef speaker
 {
@@ -240,6 +291,14 @@ entityDef target_lightfadeout
 	"editor_mins"			"-8 -8 -8"
 	"editor_maxs"			"8 8 8"
 	"spawnclass"			"idTarget_LightFadeOut"
+}
+
+entityDef target_give
+{
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"spawnclass"			"idTarget_Give"
 }
 
 entityDef target_message

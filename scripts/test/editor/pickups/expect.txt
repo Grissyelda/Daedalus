@@ -1,0 +1,6 @@
+rule zone_a: Give the player Blue key [rule1] builds into target_give zone_a_rule1
+rule zone_a: Give the player armor after 0.2 s [rule2]
+pickups: problems: 0 errors, 0 warnings
+!usage: editorRule
+!signal caught
+!Sys_Error

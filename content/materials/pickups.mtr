@@ -1,0 +1,80 @@
+/*
+	Daedalus pickups
+
+	Solid colours for the pickup models (scripts/content/make_pickups.py). They glow a
+	little, so they're seen in dark corners. The key card takes the thing's colour.
+*/
+
+daedalus/pickup_white
+{
+	qer_editorimage	_white
+	bumpmap			_flat
+	{
+		blend		diffusemap
+		map			_white
+		rgb			0.9
+	}
+	{
+		blend		add
+		map			_white
+		rgb			0.12
+	}
+}
+
+daedalus/pickup_red
+{
+	qer_editorimage	_white
+	bumpmap			_flat
+	{
+		blend		diffusemap
+		map			_white
+		red			0.9
+		green		0.1
+		blue		0.1
+	}
+	{
+		blend		add
+		map			_white
+		red			0.35
+		green		0.02
+		blue		0.02
+	}
+}
+
+daedalus/pickup_green
+{
+	qer_editorimage	_white
+	bumpmap			_flat
+	{
+		blend		diffusemap
+		map			_white
+		red			0.2
+		green		0.85
+		blue		0.35
+	}
+	{
+		blend		add
+		map			_white
+		red			0.05
+		green		0.3
+		blue		0.1
+	}
+}
+
+daedalus/pickup_key
+{
+	qer_editorimage	_white
+	bumpmap			_flat
+	{
+		blend		diffusemap
+		map			_white
+		colored
+	}
+	{
+		blend		add
+		map			_white
+		red			parm0 * 0.3
+		green		parm1 * 0.3
+		blue		parm2 * 0.3
+	}
+}

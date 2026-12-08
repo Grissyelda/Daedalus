@@ -1,0 +1,11 @@
+# the pickups load (their models and materials are ours), the zone gives the key, and the
+# second zone, which asks for it, goes off
+seconds for dmap
+SpawnPlayer: 0
+'zone_a_rule1' activated by
+'zone_a_rule2' activated by
+message: You have the key
+idItem
+!Couldn't load model
+!signal caught
+!Sys_Error

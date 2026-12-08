@@ -257,6 +257,7 @@ static void ModelsUpdate();
 static void EditorImport_f( const idCmdArgs& args );
 static void EditorImportSound_f( const idCmdArgs& args );
 static void EditorMakeThing_f( const idCmdArgs& args );
+static bool DrawNeedsKey( idMapEntity* ent, const char* label, const char* tip );
 static bool MakeBrushThingAt( const idDeclEntityDef* def, const idVec3& point, const idVec3& normal );
 static void EditorSoundSetting_f( const idCmdArgs& args );
 static void EditorListSounds_f( const idCmdArgs& args );
@@ -2773,6 +2774,7 @@ static void DrawDoorCard( idMapEntity* ent, const idDeclEntityDef* def )
 			ent->epairs.SetInt( "locked", locked ? 1 : 0 );
 			document.EndChange();
 		}
+		DrawNeedsKey( ent, "Opens for", "Only a player carrying this key gets through, as DOOM 3's key card doors" );
 	}
 	UI::EndCard();
 }
@@ -4140,6 +4142,74 @@ static void DrawSoundCard( idMapEntity* ent )
 	UI::EndCard();
 }
 
+// the names of the keys placed in the level, as doors and trigger zones ask for them
+static void LevelKeyNames( idStrList& names )
+{
+	names.Clear();
+	const idMapFile* map = document.Map();
+	if( map == NULL )
+	{
+		return;
+	}
+	for( int e = 0; e < map->GetNumEntities(); e++ )
+	{
+		const idMapEntity* ent = map->GetEntity( e );
+		const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->FindType( DECL_ENTITYDEF, ent->epairs.GetString( "classname" ), false ) );
+		if( def == NULL || !def->dict.GetBool( "inv_carry" ) )
+		{
+			continue;
+		}
+		const char* name = ent->epairs.GetString( "inv_name", def->dict.GetString( "inv_name" ) );
+		if( name[0] != '\0' && names.FindIndex( name ) < 0 )
+		{
+			names.Append( name );
+		}
+	}
+}
+
+// "only if the player has": anyone, or one of the level's keys (or whatever it asks for now)
+static bool DrawNeedsKey( idMapEntity* ent, const char* label, const char* tip )
+{
+	idStrList keys;
+	LevelKeyNames( keys );
+	const idStr needs = ent->epairs.GetString( "requires" );
+	if( needs.Length() > 0 && keys.FindIndex( needs ) < 0 )
+	{
+		keys.Append( needs );
+	}
+	UI::FieldLabel( label );
+	ImGui::SetNextItemWidth( -FLT_MIN );
+	bool changed = false;
+	if( ImGui::BeginCombo( "##needskey", needs.Length() > 0 ? needs.c_str() : "Anyone" ) )
+	{
+		if( ImGui::Selectable( "Anyone", needs.Length() == 0 ) )
+		{
+			document.BeginChange( "Needs no key" );
+			ent->epairs.Delete( "requires" );
+			ent->epairs.Delete( "removeItem" );
+			document.EndChange();
+			changed = true;
+		}
+		for( int i = 0; i < keys.Num(); i++ )
+		{
+			if( ImGui::Selectable( va( "Only with the %s", keys[i].c_str() ), keys[i].Icmp( needs ) == 0 ) )
+			{
+				document.BeginChange( "Needs a key" );
+				ent->epairs.Set( "requires", keys[i] );
+				document.EndChange();
+				changed = true;
+			}
+		}
+		if( keys.Num() == 0 )
+		{
+			ImGui::TextDisabled( "Place a Key (Kits) to pick it here." );
+		}
+		ImGui::EndCombo();
+	}
+	UI::Tip( tip );
+	return changed;
+}
+
 // the value of one Do: a sound, words, how much, a level, a setting, a function
 static bool DrawDoValue( Rules::do_t& d, int line )
 {
@@ -4193,6 +4263,39 @@ static bool DrawDoValue( Rules::do_t& d, int line )
 			}
 			break;
 		}
+		case Rules::ARG_GIVE:
+		{
+			idStrList keys;
+			LevelKeyNames( keys );
+			const bool isKey = d.arg.Icmp( "health" ) != 0 && d.arg.Icmp( "armor" ) != 0;
+			if( ImGui::BeginCombo( "##give", isKey ? d.arg.c_str() : ( d.arg.Icmp( "health" ) == 0 ? "Health" : "Armor" ) ) )
+			{
+				if( ImGui::Selectable( "Health", d.arg.Icmp( "health" ) == 0 ) )
+				{
+					d.arg = "health";
+					changed = true;
+				}
+				if( ImGui::Selectable( "Armor", d.arg.Icmp( "armor" ) == 0 ) )
+				{
+					d.arg = "armor";
+					changed = true;
+				}
+				for( int i = 0; i < keys.Num(); i++ )
+				{
+					if( ImGui::Selectable( keys[i].c_str(), keys[i].Icmp( d.arg ) == 0 ) )
+					{
+						d.arg = keys[i];
+						changed = true;
+					}
+				}
+				if( keys.Num() == 0 )
+				{
+					ImGui::TextDisabled( "Keys you place in the level are listed here too." );
+				}
+				ImGui::EndCombo();
+			}
+			break;
+		}
 		case Rules::ARG_TEXT:
 		case Rules::ARG_LEVEL:
 		case Rules::ARG_KEYVAL:
@@ -4201,7 +4304,7 @@ static bool DrawDoValue( Rules::do_t& d, int line )
 			// typed text is kept per line while it's typed, and goes in when the field is left
 			static char buffer[256];
 			static int editing = -1;
-			const char* hints[] = { "", "", "Find the red key", "", "level name, as in maps/", "key;value", "map_mylevel::my_function" };
+			const char* hints[] = { "", "", "Find the red key", "", "level name, as in maps/", "key;value", "map_mylevel::my_function", "" };
 			if( editing != line || !ImGui::IsAnyItemActive() )
 			{
 				idStr::Copynz( buffer, d.arg.c_str(), sizeof( buffer ) );
@@ -4541,6 +4644,10 @@ static void DrawTriggerZoneCard( idMapEntity* ent, const idDeclEntityDef* def )
 		document.EndChange();
 	}
 	UI::Tip( "Goes off once and never again, like a scare. Otherwise it goes off each time the player walks in" );
+	if( UI::Depth() == 0 )
+	{
+		DrawNeedsKey( ent, "Goes off for", "Only a player carrying this key sets it off" );
+	}
 
 	if( UI::Depth() >= 1 )
 	{
@@ -4560,7 +4667,7 @@ static void DrawTriggerZoneCard( idMapEntity* ent, const idDeclEntityDef* def )
 		}
 		UI::Tip( "Monsters and moving things set it off too, not only the player" );
 
-		// a condition: what the player has to carry
+		// a condition: what the player has to carry (typed: DOOM 3's items too)
 		static char needs[128];
 		static int needsFor = -1;
 		const int self = document.selection.Primary().entity;
@@ -4733,6 +4840,40 @@ static void DrawButtonCard( idMapEntity* ent, const idDeclEntityDef* def )
 	UI::EndCard();
 }
 
+// a key: its name (what doors and trigger zones ask for) and colour
+static void DrawKeyCard( idMapEntity* ent, const idDeclEntityDef* def )
+{
+	if( UI::BeginCard( "key", ICON_PLAY, "Key", "The player carries it once picked up. Doors and trigger zones can ask for it by name." ) )
+	{
+		static char name[64];
+		static int nameFor = -1;
+		const int self = document.selection.Primary().entity;
+		if( nameFor != self || !ImGui::IsAnyItemActive() )
+		{
+			idStr::Copynz( name, ent->epairs.GetString( "inv_name", def->dict.GetString( "inv_name" ) ), sizeof( name ) );
+			nameFor = self;
+		}
+		UI::FieldLabel( "Name" );
+		ImGui::SetNextItemWidth( -FLT_MIN );
+		ImGui::InputTextWithHint( "##keyname", "Red key", name, sizeof( name ) );
+		if( ImGui::IsItemDeactivatedAfterEdit() && name[0] != '\0' )
+		{
+			document.BeginChange( "Key name" );
+			ent->epairs.Set( "inv_name", name );
+			document.EndChange();
+		}
+		idVec3 color = ent->epairs.GetVector( "_color", def->dict.GetString( "_color", "1 1 1" ) );
+		UI::FieldLabel( "Colour" );
+		if( ImGui::ColorEdit3( "##keycolor", color.ToFloatPtr(), ImGuiColorEditFlags_NoInputs ) )
+		{
+			ent->epairs.SetVector( "_color", color );
+			document.EndChange();
+		}
+		UndoBracket( "Key colour" );
+	}
+	UI::EndCard();
+}
+
 static void DrawTimerCard( idMapEntity* ent, const idDeclEntityDef* def )
 {
 	if( UI::BeginCard( "timer", ICON_PLAY, "Timer", "Goes off every few seconds and does what its When/Do card says. Setting it off from another rule turns it on, or off again." ) )
@@ -4857,6 +4998,10 @@ static void DrawEntityInspector( idMapEntity* ent )
 	if( def != NULL && idStr::Icmp( def->dict.GetString( "spawnclass" ), "idTrigger_Timer" ) == 0 )
 	{
 		DrawTimerCard( ent, def );
+	}
+	if( def != NULL && def->dict.GetBool( "inv_carry" ) && idStr::Icmpn( def->GetName(), "daedalus_", 9 ) == 0 )
+	{
+		DrawKeyCard( ent, def );
 	}
 	if( def != NULL && idStr::Icmp( def->dict.GetString( "spawnclass" ), "idTrigger_Count" ) == 0 )
 	{
@@ -5162,6 +5307,7 @@ static const char* ThingGroupLabel( const idStr& prefix )
 		{ "light", "Lights" }, { "speaker", "Sounds" }, { "env", "Effects (env)" }, { "text", "Text" },
 		{ "misc", "Misc" }, { "env", "Effects" }, { "obj", "Objectives" }, { "video", "Videos" },
 		{ "pda", "PDAs" }, { "debris", "Debris" }, { "damage", "Damage" }, { "fx", "FX" },
+		{ "daedalus", "Pickups" },
 	};
 	for( int i = 0; i < ( int )( sizeof( labels ) / sizeof( labels[0] ) ); i++ )
 	{

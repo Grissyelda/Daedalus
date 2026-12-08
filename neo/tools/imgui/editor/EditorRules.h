@@ -76,6 +76,7 @@ enum doKind_t
 	DO_MESSAGE,			// target_message
 	DO_TELEPORT,		// info_player_teleport where the thing is
 	DO_HURT,			// target_damage on the player
+	DO_GIVE,			// target_give: health, armor or a key
 	DO_CHECKPOINT,		// target_checkpoint
 	DO_LEVEL,			// target_endlevel
 	DO_FADE_OUT,		// target_lightfadeout (Understand)
@@ -94,7 +95,8 @@ enum argKind_t
 	ARG_AMOUNT,			// little, lot, death
 	ARG_LEVEL,			// a level's name
 	ARG_KEYVAL,			// key;value
-	ARG_FUNCTION		// a script function
+	ARG_FUNCTION,		// a script function
+	ARG_GIVE			// health, armor, or a key's name
 };
 
 struct do_t

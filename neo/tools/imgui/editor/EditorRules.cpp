@@ -59,6 +59,7 @@ static const doInfo_t doInfo[DO_NUM] =
 	{ "message",	"Show words",			"Shows words at the bottom of the screen for a few seconds",									"target_message",			0, false,	ARG_TEXT,		"" },
 	{ "teleport",	"Send the player to",	"Moves the player to where a thing is, facing its way",										"info_player_teleport",		0, true,	ARG_NONE,		"" },
 	{ "hurt",		"Hurt the player",		"Hurts the player a little, a lot, or to death",												"target_damage",			0, false,	ARG_AMOUNT,		"little" },
+	{ "give",		"Give the player",		"Gives the player health, armor, or a key by its name",										"target_give",				0, false,	ARG_GIVE,		"health" },
 	{ "checkpoint",	"Save a checkpoint",	"Saves the game here, so dying starts from this point",										"target_checkpoint",		0, false,	ARG_NONE,		"" },
 	{ "level",		"Go to level",			"Ends this level and starts another",															"target_endlevel",			0, false,	ARG_LEVEL,		"" },
 	{ "fadeout",	"Fade out",				"Fades a light out over a second",																"target_lightfadeout",		1, true,	ARG_NONE,		"" },
@@ -424,6 +425,10 @@ idStr Sentence( const do_t& d )
 			text += ": ";
 			text += d.arg;
 			break;
+		case ARG_GIVE:
+			text += " ";
+			text += d.arg.Icmp( "health" ) == 0 ? "health" : d.arg.Icmp( "armor" ) == 0 ? "armor" : d.arg.c_str();
+			break;
 		default:
 			break;
 	}
@@ -612,6 +617,18 @@ static idStr MakeAction( idMapFile* map, const idMapEntity* owner, const idStr& 
 			break;
 		case DO_LEVEL:
 			action->epairs.Set( "nextMap", d.arg );
+			break;
+		case DO_GIVE:
+			if( d.arg.Icmp( "health" ) == 0 || d.arg.Icmp( "armor" ) == 0 )
+			{
+				action->epairs.Set( "item", va( "daedalus_%s", d.arg.c_str() ) );
+			}
+			else
+			{
+				// a key, by its name
+				action->epairs.Set( "item", "daedalus_key" );
+				action->epairs.Set( "give_inv_name", d.arg );
+			}
 			break;
 		case DO_SET_KEY:
 			action->epairs.Set( "target", d.thing );

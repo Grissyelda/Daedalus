@@ -781,6 +781,11 @@ void idTarget_Give::Event_Activate( idEntity* activator )
 				idDict d2;
 				d2.Copy( *dict );
 				d2.Set( "name", va( "givenitem_%i", giveNum++ ) );
+				// Daedalus: "give_<key>" keys change what's given (a key's name, how much health)
+				for( const idKeyValue* give = spawnArgs.MatchPrefix( "give_", NULL ); give != NULL; give = spawnArgs.MatchPrefix( "give_", give ) )
+				{
+					d2.Set( give->GetKey().c_str() + 5, give->GetValue() );
+				}
 				idEntity* ent = NULL;
 				if( gameLocal.SpawnEntityDef( d2, &ent ) && ent && ent->IsType( idItem::Type ) )
 				{
