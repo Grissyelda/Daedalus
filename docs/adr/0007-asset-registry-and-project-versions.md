@@ -1,6 +1,6 @@
 # 0007 Assets keep an identity in their own file; the registry is worked out, never stored as truth; projects carry a format version and upgrade with a backup
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-08
 
 ## Context
