@@ -9258,8 +9258,9 @@ static void DrawLogicTiles()
 		const char* label = ThingLabel( def );
 		const bool fromNothing = !allLevel && CanMakeFromNothing( def ) && document.IsOpen();
 		const char* how = allLevel ? "Turn the selected brushes into a %s." : ( fromNothing ? "Add a %s in the middle of the view (or select brushes first to turn them into one)." : "Turn the selected brushes into a %s." );
+		const idStr what = va( how, label );
 		if( UI::ToolTile( def->GetName(), ThingIcon( def ), label, false,
-						  va( "%s\n%s%s", va( how, label ), def->dict.GetString( "editor_usage" ), allLevel || fromNothing ? "" : "\n\nSelect some of the level's brushes first." ), allLevel || fromNothing, dockTile ) )
+						  va( "%s\n%s%s", what.c_str(), def->dict.GetString( "editor_usage" ), allLevel || fromNothing ? "" : "\n\nSelect some of the level's brushes first." ), allLevel || fromNothing, dockTile ) )
 		{
 			if( allLevel )
 			{
@@ -12426,8 +12427,7 @@ static void EditorRule_f( const idCmdArgs& args )
 	const int to = args.Argc() >= 4 ? EntityIndexByName( args.Argv( 3 ) ) : -1;
 	if( kind < 0 || from <= 0 || to <= 0 )
 	{
-		common->Printf( "usage: editorRule <from name> setoff|hide|show|lock|unlock|fadeout|fadein <to name> [after <seconds>]
-" );
+		common->Printf( "usage: editorRule <from name> setoff|hide|show|lock|unlock|fadeout|fadein <to name> [after <seconds>]\n" );
 		return;
 	}
 	linkSource = from;
@@ -12459,8 +12459,7 @@ static void EditorListRules_f( const idCmdArgs& args )
 	const int index = args.Argc() >= 2 ? EntityIndexByName( args.Argv( 1 ) ) : -1;
 	if( index <= 0 )
 	{
-		common->Printf( "usage: editorListRules <name>
-" );
+		common->Printf( "usage: editorListRules <name>\n" );
 		return;
 	}
 	const idMapEntity* ent = document.Map()->GetEntity( index );
@@ -12468,11 +12467,9 @@ static void EditorListRules_f( const idCmdArgs& args )
 	Rules::Read( ent, dos );
 	for( int i = 0; i < dos.Num(); i++ )
 	{
-		common->Printf( "rule %s: %s [%s]
-", args.Argv( 1 ), Rules::Sentence( dos[i] ).c_str(), dos[i].key.c_str() );
+		common->Printf( "rule %s: %s [%s]\n", args.Argv( 1 ), Rules::Sentence( dos[i] ).c_str(), dos[i].key.c_str() );
 	}
-	common->Printf( "%s does %d things
-", args.Argv( 1 ), dos.Num() );
+	common->Printf( "%s does %d things\n", args.Argv( 1 ), dos.Num() );
 }
 
 static void EditorPlace_f( const idCmdArgs& args )
