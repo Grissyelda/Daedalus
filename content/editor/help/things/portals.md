@@ -13,7 +13,6 @@ The game splits a level into **areas** and only draws the ones the player can se
 
 Portals are invisible in the game. In the view they're **tool surfaces**, like clip and caulk: the eye in the view bar (or **View > Tool surfaces**) shows them in see-through blue. Making a portal turns it on for you.
 
-
 Turn on **Areas** in the view bar (top left of the view). The portals from the last build show as cyan outlines with a cross, and the status line says how many areas and portals the level has. If a portal you made doesn't show up, it doesn't seal its doorway: make it reach every edge of the opening, and check that the walls around it are solid.
 
 ## How the view uses them

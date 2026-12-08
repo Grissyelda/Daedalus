@@ -1,4 +1,4 @@
-@order 7
+@order 8
 # Your games
 
 **Your games** lists the id Tech 4 games installed on this computer, and what Daedalus can do with each. Open it from **View > Your games**, or from the Getting started window.

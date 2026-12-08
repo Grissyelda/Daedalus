@@ -26,9 +26,64 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "precompiled.h"
 #pragma hdrstop
 
-#if defined( DAEDALUS_EDITOR )
-
 #include <time.h>
+
+#include "EditorAssets.h"
+
+// ids are made by the import code too, which the game-only build also compiles
+namespace DaedalusEditor
+{
+namespace Assets
+{
+
+static uint64 Mix( uint64 x )
+{
+	x += 0x9e3779b97f4a7c15ULL;
+	x = ( x ^ ( x >> 30 ) ) * 0xbf58476d1ce4e5b9ULL;
+	x = ( x ^ ( x >> 27 ) ) * 0x94d049bb133111ebULL;
+	return x ^ ( x >> 31 );
+}
+
+idStr NewId()
+{
+	static uint64 counter = 0;
+	static uint64 state = 0;
+	if( state == 0 )
+	{
+		state = Mix( ( uint64 )time( NULL ) ^ ( ( uint64 )Sys_Milliseconds() << 32 ) ^ ( uint64 )( intptr_t )&counter );
+	}
+	state = Mix( state ^ ( ++counter ) ^ ( ( uint64 )Sys_Milliseconds() << 20 ) );
+	return va( "%08x%08x", ( unsigned int )( state >> 32 ), ( unsigned int )( state & 0xffffffff ) );
+}
+
+idStr IdOnLine( const char* text, const char* mark )
+{
+	const idStr all = text;
+	const int at = all.Find( va( "// %s ", mark ) );
+	if( at < 0 )
+	{
+		return "";
+	}
+	int end = at;
+	while( end < all.Length() && all[end] != '\n' && all[end] != '\r' )
+	{
+		end++;
+	}
+	const idStr line = all.Mid( at, end - at );
+	const int key = line.Find( " id \"" );
+	if( key < 0 )
+	{
+		return "";
+	}
+	const int start = key + 5;
+	const int close = line.Find( '"', start );
+	return close > start ? line.Mid( start, close - start ) : idStr();
+}
+
+} // namespace Assets
+} // namespace DaedalusEditor
+
+#if defined( DAEDALUS_EDITOR )
 
 #include "EditorAssets.h"
 #include "EditorImport.h"
@@ -80,50 +135,6 @@ const char* KindName( kind_t kind )
 	ids
 -------------------------------------------------------------------------------
 */
-
-static uint64 Mix( uint64 x )
-{
-	x += 0x9e3779b97f4a7c15ULL;
-	x = ( x ^ ( x >> 30 ) ) * 0xbf58476d1ce4e5b9ULL;
-	x = ( x ^ ( x >> 27 ) ) * 0x94d049bb133111ebULL;
-	return x ^ ( x >> 31 );
-}
-
-idStr NewId()
-{
-	static uint64 counter = 0;
-	static uint64 state = 0;
-	if( state == 0 )
-	{
-		state = Mix( ( uint64 )time( NULL ) ^ ( ( uint64 )Sys_Milliseconds() << 32 ) ^ ( uint64 )( intptr_t )&counter );
-	}
-	state = Mix( state ^ ( ++counter ) ^ ( ( uint64 )Sys_Milliseconds() << 20 ) );
-	return va( "%08x%08x", ( unsigned int )( state >> 32 ), ( unsigned int )( state & 0xffffffff ) );
-}
-
-idStr IdOnLine( const char* text, const char* mark )
-{
-	const idStr all = text;
-	const int at = all.Find( va( "// %s ", mark ) );
-	if( at < 0 )
-	{
-		return "";
-	}
-	int end = at;
-	while( end < all.Length() && all[end] != '\n' && all[end] != '\r' )
-	{
-		end++;
-	}
-	const idStr line = all.Mid( at, end - at );
-	const int key = line.Find( " id \"" );
-	if( key < 0 )
-	{
-		return "";
-	}
-	const int start = key + 5;
-	const int close = line.Find( '"', start );
-	return close > start ? line.Mid( start, close - start ) : idStr();
-}
 
 /*
 -------------------------------------------------------------------------------

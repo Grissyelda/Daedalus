@@ -1,4 +1,4 @@
-@order 5
+@order 6
 # Material panel
 
 Shows one material: a picture of it, how many faces use it in the level, and, for materials made in Daedalus, everything about it. Open it with **Edit** on the [Paint](tools/paint) tab, the settings button on a [Material card](cards/material), or by double-clicking a material in **Content**.

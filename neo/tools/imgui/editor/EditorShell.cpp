@@ -13019,6 +13019,8 @@ static void RequestPlayWithErrors( bool fromCamera )
 }
 
 // a project from an older Daedalus: say what upgrading changes, and do it only when asked
+static void UpgradeProjectNow();
+
 static void DrawUpgradeDialog()
 {
 	static bool asked = false;
