@@ -287,7 +287,7 @@ idStr Format( const do_t& d )
 
 bool Parse( const char* text, do_t& d )
 {
-	idLexer src( text, idStr::Length( text ), "rule", LEXFL_NOERRORS | LEXFL_NOWARNINGS | LEXFL_ALLOWPATHNAMES | LEXFL_NOSTRINGESCAPECHARS );
+	idLexer src( text, idStr::Length( text ), "rule", LEXFL_NOERRORS | LEXFL_NOWARNINGS | LEXFL_ALLOWPATHNAMES | LEXFL_NOSTRINGESCAPECHARS | LEXFL_NOSTRINGCONCAT );
 	idToken token;
 	if( !src.ReadToken( &token ) || token.Icmp( "when" ) != 0 || !src.ReadToken( &token ) || token.Icmp( "triggered" ) != 0 )
 	{

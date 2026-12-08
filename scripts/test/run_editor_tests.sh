@@ -89,7 +89,9 @@ for name in "${TESTS[@]}"; do
 	else
 		echo "FAIL $name (log: $LOG)"
 		echo "----- what the editor said (Editor:, problems, rules, opened) -----"
-		grep -E "^Editor: |problem|^rule|opened |WARNING|ERROR" "$WORK/editor.log" | head -n 80
+		grep -E "^Editor: |problem|^rule|opened |ERROR" "$WORK/editor.log" | head -n 80
+		echo "----- warnings, other than missing pictures and fonts -----"
+		grep -E "WARNING" "$WORK/editor.log" | grep -v -E "Couldn't load image|Could not load font|OSPathToRelativePath" | head -n 30
 		echo "----- last 40 lines -----"
 		tail -n 40 "$LOG"
 		failed=1
