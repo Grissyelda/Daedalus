@@ -6,7 +6,7 @@ rules count_a: When it's been set off 2 times
 # a plain Set off is a target key; the other Dos, waits and Nth times are rule keys
 rule zone_a: Set off lamp_c [target] builds into target, as DOOM 3 stores it
 rule zone_a: Set off lift_a [target1]
-rule zone_a: Hide lamp_a after 0.2 s [rule1] builds into trigger_relay zone_a_rule1_after (0.2 s), then target_remove zone_a_rule1
+rule zone_a: Hide lamp_a after 0.2 s [rule1] builds into trigger_relay zone_a_rule1_after (0.2 s), then target_daedalus_hide zone_a_rule1
 rule zone_a: Fade out lamp_b [rule2]
 rule zone_a: Hide lamp_a [rule3]
 rule zone_a: Show words: "Find the exit" [rule4] builds into target_message zone_a_rule4

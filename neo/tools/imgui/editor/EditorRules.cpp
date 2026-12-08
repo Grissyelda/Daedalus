@@ -51,8 +51,8 @@ struct doInfo_t
 static const doInfo_t doInfo[DO_NUM] =
 {
 	{ "setoff",		"Set off",				"Sets it off: a mover moves, a door opens or closes, a light switches, a speaker plays, a timer starts or stops, a counter counts",	NULL,						0, true,	ARG_NONE,		"" },
-	{ "hide",		"Hide",					"Takes it out of the level",																	"target_remove",			0, true,	ARG_NONE,		"" },
-	{ "show",		"Show",					"Brings back something that starts hidden (its Placement card)",								"target_show",				0, true,	ARG_NONE,		"" },
+	{ "hide",		"Hide",					"Hides it: out of sight, and nothing bumps into it. Show brings it back",																	"target_daedalus_hide",	0, true,	ARG_NONE,		"" },
+	{ "show",		"Show",					"Brings back something hidden by a Hide, or hidden from the start (its Placement card)",								"target_daedalus_show",	0, true,	ARG_NONE,		"" },
 	{ "lock",		"Lock",					"Locks a door",																					"target_lockdoor",			0, true,	ARG_NONE,		"" },
 	{ "unlock",		"Unlock",				"Unlocks a door",																				"target_lockdoor",			0, true,	ARG_NONE,		"" },
 	{ "sound",		"Play a sound",			"Plays a sound where this thing is",															"speaker",					0, false,	ARG_SOUND,		"" },

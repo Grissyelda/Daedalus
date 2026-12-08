@@ -17,7 +17,8 @@ message: Arrived
 # the timer counts twice, then the counter sends the player away
 'count_a' activated by
 'count_a_rule1' activated by
-idTarget_Remove
+idTarget_Hide
+hide: lamp_a
 idTarget_LightFadeOut
 !signal caught
 !Sys_Error

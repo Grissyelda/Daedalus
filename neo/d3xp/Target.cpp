@@ -1832,6 +1832,46 @@ idTarget_Tip
 ===============================================================================
 */
 
+CLASS_DECLARATION( idTarget, idTarget_Hide )
+EVENT( EV_Activate,		idTarget_Hide::Event_Activate )
+END_CLASS
+
+void idTarget_Hide::Event_Activate( idEntity* activator )
+{
+	const bool show = spawnArgs.GetBool( "show" );
+	for( int i = 0; i < targets.Num(); i++ )
+	{
+		idEntity* ent = targets[ i ].GetEntity();
+		if( ent == NULL )
+		{
+			continue;
+		}
+		if( g_debugTriggers.GetBool() )
+		{
+			gameLocal.Printf( "%s: %s\n", show ? "show" : "hide", ent->GetName() );
+		}
+		// static things and monsters take themselves in and out of the world; for the rest
+		// (movers, doors, items) a hidden thing mustn't block the player either
+		const bool ownsClip = ent->IsType( idStaticEntity::Type ) || ent->IsType( idActor::Type );
+		if( show )
+		{
+			ent->Show();
+			if( !ownsClip )
+			{
+				ent->GetPhysics()->EnableClip();
+			}
+		}
+		else
+		{
+			ent->Hide();
+			if( !ownsClip )
+			{
+				ent->GetPhysics()->DisableClip();
+			}
+		}
+	}
+}
+
 CLASS_DECLARATION( idTarget, idTarget_Message )
 EVENT( EV_Activate,		idTarget_Message::Event_Activate )
 END_CLASS

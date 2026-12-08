@@ -503,6 +503,18 @@ idTarget_Tip
 ===============================================================================
 */
 
+// Daedalus: hides or shows its targets ("show" 0 or 1), as often as it's set off. Unlike
+// target_remove and target_show it keeps itself, and a hidden thing can come back: what a
+// rule's Hide and Show are made of
+class idTarget_Hide : public idTarget
+{
+public:
+	CLASS_PROTOTYPE( idTarget_Hide );
+
+private:
+	void				Event_Activate( idEntity* activator );
+};
+
 // Daedalus: shows words on screen (a rule's "Show words on screen"), drawn with the subtitles
 class idTarget_Message : public idTarget
 {

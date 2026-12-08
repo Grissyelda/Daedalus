@@ -21,7 +21,7 @@ Things that notice something have a **When / Do** card. The When is what they no
 Click **Do...** and pick what to do. If it's done to a thing, click that thing in the view.
 
 - **Set off**: a mover moves, a door opens or closes, a light switches, a speaker plays, a timer starts or stops, a counter counts.
-- **Hide** takes a thing out of the level. **Show** brings one back; it has to start hidden, and the line offers **Hide it at the start**.
+- **Hide** takes a thing out of sight, and nothing bumps into it. **Show** brings it back, as often as you like: a wall that opens and closes, a light that comes and goes. For something that only appears later, the Show line offers **Hide it at the start**.
 - **Lock**, **Unlock** a door.
 - **Play a sound** you brought in, where this thing is.
 - **Show words** at the bottom of the screen.

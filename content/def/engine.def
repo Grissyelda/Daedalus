@@ -253,6 +253,26 @@ entityDef trigger_relay
 	"wait"					"0"
 }
 
+// a rule's Hide and Show: hides or shows its targets each time it's set off (DOOM 3's
+// target_remove deletes them, and target_show goes after one use)
+entityDef target_daedalus_hide
+{
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"spawnclass"			"idTarget_Hide"
+	"show"					"0"
+}
+
+entityDef target_daedalus_show
+{
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"spawnclass"			"idTarget_Hide"
+	"show"					"1"
+}
+
 entityDef target_remove
 {
 	"editor_color"			"0.8 0.4 1"
