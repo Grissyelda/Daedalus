@@ -3,7 +3,7 @@ seconds for dmap
 SpawnPlayer: 0
 idTrigger_Multi
 idDoor
-'lift_a' move done
+'lift_a' opening
 !Couldn't load gui
 !signal caught
 !Sys_Error

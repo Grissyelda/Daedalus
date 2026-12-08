@@ -23,7 +23,7 @@ rule count_a: Send the player to lamp_c [rule1] builds into info_player_teleport
 before: problem: note empty_rule [zone_a]
 before: problems: 0 errors, 0 warnings
 # the helpers saved for the game are gone when the level opens again
-opened rules_test (12 entities)
+opened testmaps/rules_test (12 entities)
 zone_a does 8 things
 # a rule that names something gone is a problem
 after: problem: warning broken_rule [zone_a]

@@ -12,7 +12,7 @@ message: Find the exit
 'zone_a_rule6_count' activated by
 message: Second time
 # the mover gets to the other end
-'lift_a' move done
+'lift_a' opening
 message: Arrived
 # the timer counts twice, then the counter sends the player away
 'count_a' activated by
