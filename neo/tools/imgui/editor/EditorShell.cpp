@@ -4646,7 +4646,9 @@ static void DrawRulesCard( idMapEntity* ent, const idDeclEntityDef* def )
 			ImGui::PushTextWrapPos( 0.0f );
 			ImGui::TextColored( UI::Accent(), ICON_MODE_LOGIC "  Does more than a card shows: %s", Graph::Summary( graph, when ).c_str() );
 			ImGui::PopTextWrapPos();
-			if( ImGui::Button( ICON_MODE_LOGIC "  Open the graph" ) )
+			const bool openGraph = ImGui::Button( ICON_MODE_LOGIC "  Open the graph" );
+			UI::Mark( "graph_open" );
+			if( openGraph )
 			{
 				if( UI::Depth() < 1 )
 				{
@@ -4658,7 +4660,9 @@ static void DrawRulesCard( idMapEntity* ent, const idDeclEntityDef* def )
 		}
 		else if( UI::Depth() >= 1 )
 		{
-			if( ImGui::SmallButton( ICON_MODE_LOGIC "  Open the graph" ) )
+			const bool openGraph = ImGui::SmallButton( ICON_MODE_LOGIC "  Open the graph" );
+			UI::Mark( "graph_open" );
+			if( openGraph )
 			{
 				if( ent->epairs.GetString( "name" )[0] == '\0' )
 				{
@@ -13308,6 +13312,7 @@ static void OpenGraph( const char* owner )
 	showGraph = true;
 	GraphView::Open( owner );
 	ImGui::SetWindowFocus( WINDOW_GRAPH );
+	Help::Event( "graph.open" );
 }
 
 static void DrawPerformance()

@@ -695,7 +695,8 @@ static void AddNode( const node_t& made, const idVec2& at, const wireRef_t& from
 	}
 	selected.Clear();
 	selected.Append( node.id );
-	Commit( va( "Add %s", KindWord( node.kind ) ) );
+	const idStr label = node.kind == NODE_DO ? idStr( va( "Add %s", Rules::DoWord( node.act.kind ) ) ) : idStr( va( "Add %s", KindWord( node.kind ) ) );
+	Commit( label );
 	// a new node may have been given another id on the way to its key
 	if( graph.Find( node.id ) < 0 && graph.nodes.Num() > 0 )
 	{
