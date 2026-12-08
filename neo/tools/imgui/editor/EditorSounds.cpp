@@ -441,11 +441,17 @@ void Refresh()
 {
 	soundsRead = true;
 	sounds.Clear();
-	idFileList* files = fileSystem->ListFiles( "sound", ".sndshd", true );
-	for( int i = 0; i < files->GetNumFiles(); i++ )
+	// the project's own folder, read from disk: the engine's file list doesn't see files written since it started
+	idStrList files;
+	Sys_ListFiles( fileSystem->RelativePathToOSPath( "sound", "fs_basepath" ), "", files );
+	files.SortWithTemplate( idSort_PathStr() );
+	for( int i = 0; i < files.Num(); i++ )
 	{
-		idStr file = files->GetFile( i );
-		if( file.IcmpPrefix( "imported_" ) != 0 )
+		idStr file = files[i];
+		file.BackSlashesToSlashes();
+		idStr ext;
+		file.ExtractFileExtension( ext );
+		if( file.IcmpPrefix( "imported_" ) != 0 || ext.Icmp( "sndshd" ) != 0 )
 		{
 			continue;
 		}
@@ -458,7 +464,6 @@ void Refresh()
 			sounds.Append( s );
 		}
 	}
-	fileSystem->FreeFileList( files );
 }
 
 const sound_t* Find( const char* name )
