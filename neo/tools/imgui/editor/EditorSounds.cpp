@@ -385,7 +385,9 @@ static idStr ShaderText( const sound_t& s )
 
 static bool ParseSettings( const idStr& text, sound_t& s )
 {
-	const int at = text.Find( SETTINGS_MARK );
+	// the settings line itself, a comment: the file's header names the mark too
+	const idStr mark = va( "// %s ", SETTINGS_MARK );
+	const int at = text.Find( mark );
 	if( at < 0 )
 	{
 		return false;
@@ -395,7 +397,7 @@ static bool ParseSettings( const idStr& text, sound_t& s )
 	{
 		end++;
 	}
-	const idStr line = text.Mid( at + idStr::Length( SETTINGS_MARK ), end - at - idStr::Length( SETTINGS_MARK ) );
+	const idStr line = text.Mid( at + mark.Length(), end - at - mark.Length() );
 	idLexer src( line.c_str(), line.Length(), "sound settings", LEXFL_NOERRORS | LEXFL_NOWARNINGS | LEXFL_ALLOWPATHNAMES );
 	idToken key, value;
 	while( src.ReadToken( &key ) )
