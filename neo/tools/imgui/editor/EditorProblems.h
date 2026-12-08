@@ -65,7 +65,8 @@ enum fix_t
 	FIX_BUILD_LOG,			// open the build log
 	FIX_NEW_ASSET_ID,		// give the asset whose file is subject an id of its own
 	FIX_REIMPORT,			// bring the model named subject in again
-	FIX_USE_RENAMED			// point every use of subject (a model, sound or material) at its new name
+	FIX_USE_RENAMED,		// point every use of subject (a model, sound or material) at its new name
+	FIX_SHOW_PERFORMANCE	// open Performance, with the heavy places found while playing
 };
 
 struct problem_t

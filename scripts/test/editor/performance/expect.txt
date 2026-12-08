@@ -1,0 +1,8 @@
+# the Steam Deck budget is in counts: a small room is well within it
+performance: budget Steam Deck;
+performance: within the budget
+# this PC adds time
+performance: budget This PC, 60 fps;
+!heavy place
+!signal caught
+!Sys_Error

@@ -440,6 +440,16 @@ public:
 	{
 		return gpu_memory;
 	}
+
+	// Daedalus: the last frame's counters, for the editor's Performance panel
+	const backEndCounters_t&		GetBackEndCounters() const
+	{
+		return stats_backend;
+	}
+	const performanceCounters_t&	GetFrontEndCounters() const
+	{
+		return stats_frontend;
+	}
 	// SRS end
 
 	// RB begin

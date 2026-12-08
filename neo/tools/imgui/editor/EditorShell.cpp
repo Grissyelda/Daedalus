@@ -37,6 +37,10 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorSounds.h"
 #include "EditorRules.h"
 #include "EditorAssets.h"
+#include "EditorProfiler.h"
+
+extern idCVar com_showFPS;
+extern idCVar editor_budget;
 #include "EditorHelp.h"
 #include "EditorView.h"
 #include "EditorShapes.h"
@@ -231,6 +235,7 @@ static const char* WINDOW_PROBLEMS			= ICON_PROBLEMS "  Problems###Problems";
 static const char* WINDOW_MATERIAL			= ICON_MATERIAL "  Material###Material";
 static const char* WINDOW_GAMES			= ICON_PLAY "  Your games###Your games";
 static const char* WINDOW_PLAY_LOG			= ICON_MODE_LOGIC "  Play log###Play log";
+static const char* WINDOW_PERFORMANCE		= ICON_SPARKLES "  Performance###Performance";
 
 // pieces (see the Pieces section)
 static void SelectHit( const Selection& hit, bool toggle );
@@ -651,6 +656,10 @@ static bool		showPlayLog = false;
 static bool		focusPlayLog = false;
 idCVar editor_playLogFeed( "editor_playLogFeed", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "while playing from the editor, show the play log's latest lines at the bottom left" );
 
+static bool		showPerformance = false;
+static bool		focusPerformance = false;
+static idStr	heavyLevel;				// the level the Performance panel's heavy places are in
+
 static void PlayLogStart()
 {
 	playLog.Clear();
@@ -670,6 +679,8 @@ static void StartLevel( const char* mapName )
 	lastStart = Sys_Milliseconds();
 	common->Printf( "Editor: playing %s (Esc pauses to edit, F10 stops)\n", mapName );
 	PlayLogStart();
+	Profiler::StartPlay();
+	heavyLevel = mapName;
 	cmdSystem->BufferCommandText( CMD_EXEC_APPEND, va( "map %s\n", mapName ) );
 }
 
@@ -12157,6 +12168,19 @@ static void RefreshProblems( bool force )
 	}
 	// the project's assets: unused, copied, changed at the source (decision record 0007)
 	Assets::Check( problems, false );
+	// the heavy places found the last time this level was played
+	if( Profiler::HeavyPlaces().Num() > 0 && heavyLevel.Icmp( document.Name() ) == 0 )
+	{
+		const int places = Profiler::HeavyPlaces().Num();
+		Problems::problem_t& p = problems.Alloc();
+		p = Problems::problem_t();
+		p.severity = Problems::SEV_WARNING;
+		p.code = "over_budget";
+		p.text = va( "Over the %s budget in %d place%s while you played: %s", Profiler::CurrentBudget().name, places, places == 1 ? "" : "s", Profiler::HeavyPlaces()[0].over.c_str() );
+		p.next = "Look at each place in Performance. Fewer lights in view, simpler models, or walls and doors between rooms (so less is in view at once) bring it down.";
+		p.count = places;
+		p.fix = Problems::FIX_SHOW_PERFORMANCE;
+	}
 	Problems::Sort( problems );
 	Problems::Count( problems, problemErrors, problemWarnings, problemNotes );
 
@@ -12333,6 +12357,8 @@ static idStr FixLabel( const Problems::problem_t& p )
 			return ICON_OK "  Bring in again";
 		case Problems::FIX_USE_RENAMED:
 			return ICON_OK "  Use the new name";
+		case Problems::FIX_SHOW_PERFORMANCE:
+			return ICON_FOCUS "  Look at them";
 		default:
 			return "";
 	}
@@ -12535,6 +12561,10 @@ static bool ApplyFix( const Problems::problem_t problem )		// a copy: fixing cha
 			return false;
 		case Problems::FIX_BUILD_LOG:
 			showBuildLog = true;
+			return false;
+		case Problems::FIX_SHOW_PERFORMANCE:
+			showPerformance = true;
+			focusPerformance = true;
 			return false;
 		case Problems::FIX_NEW_ASSET_ID:
 		{
@@ -13115,6 +13145,230 @@ static void DrawPlayLog()
 	}
 	ImGui::EndChild();
 	ImGui::End();
+}
+
+/*
+-------------------------------------------------------------------------------
+	Performance (A18)
+-------------------------------------------------------------------------------
+*/
+
+static ImVec4 BudgetColor( float load )
+{
+	return load > 1.0f ? UI::Bad() : ( load > 0.8f ? UI::Warn() : UI::Good() );
+}
+
+// a row: what, the number, the budget, and a bar of how much of the budget it is
+static void PerformanceRow( const char* label, const char* tip, float value, float budget, const char* format )
+{
+	ImGui::TableNextRow();
+	ImGui::TableSetColumnIndex( 0 );
+	ImGui::TextUnformatted( label );
+	UI::Tip( tip );
+	ImGui::TableSetColumnIndex( 1 );
+	ImGui::Text( format, value );
+	ImGui::TableSetColumnIndex( 2 );
+	if( budget > 0.0f )
+	{
+		const float load = value / budget;
+		ImGui::PushStyleColor( ImGuiCol_PlotHistogram, BudgetColor( load ) );
+		ImGui::ProgressBar( Min( load, 1.0f ), ImVec2( -FLT_MIN, ImGui::GetTextLineHeight() ), "" );
+		ImGui::PopStyleColor();
+		if( ImGui::IsItemHovered() )
+		{
+			ImGui::SetTooltip( "%.0f%% of the budget (%s)", load * 100.0f, va( format, budget ) );
+		}
+	}
+}
+
+static void PerformanceLook( const Profiler::heavy_t& h )
+{
+	view.camera.origin = h.eye;
+	view.camera.yaw = h.angles.yaw;
+	view.camera.pitch = idMath::ClampFloat( -89.0f, 89.0f, h.angles.pitch );
+	Status( va( "Where it was heavy: %s", h.over.c_str() ) );
+}
+
+static void DrawPerformance()
+{
+	if( focusPerformance )
+	{
+		focusPerformance = false;
+		ImGui::SetNextWindowFocus();
+	}
+	// the first time, it joins the Inspector's tabs
+	if( ImGui::FindWindowByName( WINDOW_PERFORMANCE ) == NULL )
+	{
+		ImGuiWindow* inspector = ImGui::FindWindowByName( WINDOW_INSPECTOR );
+		if( inspector != NULL && inspector->DockId != 0 )
+		{
+			ImGui::SetNextWindowDockID( inspector->DockId, ImGuiCond_FirstUseEver );
+		}
+	}
+	if( !ImGui::Begin( WINDOW_PERFORMANCE, &showPerformance ) )
+	{
+		ImGui::End();
+		return;
+	}
+	UI::Mark( "performance" );
+
+	const Profiler::budget_t& budget = Profiler::CurrentBudget();
+	const Profiler::sample_t& now = Profiler::Average();
+
+	// the budget it's measured against
+	ImGui::AlignTextToFramePadding();
+	ImGui::TextUnformatted( "For" );
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth( ImGui::CalcTextSize( "This PC, 120 fps" ).x + ImGui::GetFrameHeight() * 2.0f );
+	if( ImGui::BeginCombo( "##budget", budget.name ) )
+	{
+		for( int i = 0; i < Profiler::BudgetCount(); i++ )
+		{
+			if( ImGui::Selectable( Profiler::Budget( i ).name, i == editor_budget.GetInteger() ) )
+			{
+				editor_budget.SetInteger( i );
+				RefreshProblems( true );
+			}
+			UI::Tip( Profiler::Budget( i ).help );
+		}
+		ImGui::EndCombo();
+	}
+	UI::Tip( budget.help );
+	ImGui::SameLine( Max( ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - ImGui::GetFrameHeight() ) );
+	UI::HelpButton( "panels/performance", "About Performance" );
+
+	// the verdict
+	const idStr over = Profiler::Over( now, budget );
+	if( over.Length() == 0 )
+	{
+		ImGui::TextColored( UI::Good(), ICON_OK "  Within the %s budget here", budget.name );
+	}
+	else
+	{
+		ImGui::PushTextWrapPos( 0.0f );
+		ImGui::TextColored( UI::Warn(), ICON_WARNING "  Over the %s budget here: %s", budget.name, over.c_str() );
+		ImGui::PopTextWrapPos();
+	}
+	if( !IsPlaying() )
+	{
+		ImGui::PushTextWrapPos( 0.0f );
+		ImGui::TextDisabled( "This is the editor's view. Play to measure the game, then pause (Esc) to look." );
+		ImGui::PopTextWrapPos();
+	}
+
+	// frame times, with the budget's line
+	{
+		idList<float> frames;
+		Profiler::History( frames );
+		const float target = budget.frameMs > 0.0f ? budget.frameMs : 1000.0f / 60.0f;
+		const float top = target * 2.0f;
+		const idStr label = va( "%.1f ms a frame, %d frames a second", now.frameMs, now.frameMs > 0.0f ? idMath::Ftoi( 1000.0f / now.frameMs ) : 0 );
+		ImGui::PushStyleColor( ImGuiCol_PlotLines, ImGui::GetStyleColorVec4( ImGuiCol_Text ) );
+		ImGui::PlotLines( "##frames", frames.Ptr(), frames.Num(), 0, label, 0.0f, top, ImVec2( -FLT_MIN, 56.0f * UI::Scale() ) );
+		ImGui::PopStyleColor();
+		const ImVec2 min = ImGui::GetItemRectMin();
+		const ImVec2 max = ImGui::GetItemRectMax();
+		const float y = max.y - ( max.y - min.y ) * ( target / top );
+		ImGui::GetWindowDrawList()->AddLine( ImVec2( min.x, y ), ImVec2( max.x, y ), ImGui::GetColorU32( UI::Warn() ), 1.0f );
+		UI::Tip( budget.frameMs > 0.0f ? "Each frame's time; the line is the budget" : "Each frame's time on this PC; the line is 60 frames a second here, not on the Deck" );
+	}
+
+	// the heavy places from the last time this level was played
+	const idList<Profiler::heavy_t>& heavy = Profiler::HeavyPlaces();
+	if( heavy.Num() > 0 && heavyLevel.Icmp( document.Name() ) == 0 )
+	{
+		ImGui::Spacing();
+		ImGui::TextUnformatted( "Heavy places, the worst first" );
+		UI::Tip( "Where it was over the budget while you played. Look puts the camera where the player stood, facing the same way." );
+		for( int i = 0; i < heavy.Num(); i++ )
+		{
+			ImGui::PushID( i );
+			if( ImGui::SmallButton( ICON_FOCUS "  Look" ) )
+			{
+				PerformanceLook( heavy[i] );
+			}
+			ImGui::SameLine();
+			ImGui::PushTextWrapPos( 0.0f );
+			ImGui::TextDisabled( "%.0f s:", heavy[i].seconds );
+			ImGui::SameLine();
+			ImGui::TextUnformatted( heavy[i].over );
+			ImGui::PopTextWrapPos();
+			ImGui::PopID();
+		}
+	}
+	else if( heavyLevel.Icmp( document.Name() ) == 0 && !IsPlaying() )
+	{
+		Hint( "The last time you played this level, it stayed within the budget." );
+	}
+
+	// Understand: where the time goes, and what's drawn
+	if( UI::BeginCardAt( 1, "perf_time", ICON_SPARKLES, "Where the time goes", "Each frame on this PC, averaged over about a second." ) )
+	{
+		const float frame = budget.frameMs > 0.0f ? budget.frameMs : 1000.0f / 60.0f;
+		if( ImGui::BeginTable( "perf_time", 3, ImGuiTableFlags_SizingStretchProp ) )
+		{
+			ImGui::TableSetupColumn( "what", ImGuiTableColumnFlags_WidthStretch, 1.4f );
+			ImGui::TableSetupColumn( "value", ImGuiTableColumnFlags_WidthStretch, 0.8f );
+			ImGui::TableSetupColumn( "bar", ImGuiTableColumnFlags_WidthStretch, 1.0f );
+			PerformanceRow( "The game", "The game's own thinking: monsters, physics, scripts, rules", now.gameMs, frame, "%.2f ms" );
+			PerformanceRow( "Finding what's in view", "Working out what can be seen, and which lights touch it", now.viewMs, frame, "%.2f ms" );
+			PerformanceRow( "Handing it to the GPU", "Turning what's in view into the GPU's work", now.sendMs, frame, "%.2f ms" );
+			PerformanceRow( "The GPU drawing it", "The graphics card drawing the picture", now.gpuMs, frame, "%.2f ms" );
+			ImGui::EndTable();
+		}
+		Hint( "The game and the GPU work side by side, so the frame takes about as long as the slower of them." );
+	}
+	UI::EndCard();
+
+	if( UI::BeginCardAt( 1, "perf_drawn", ICON_SPARKLES, "What's drawn", "What the view draws. The same on every machine, so this is what the Steam Deck budget is in." ) )
+	{
+		if( ImGui::BeginTable( "perf_drawn", 3, ImGuiTableFlags_SizingStretchProp ) )
+		{
+			ImGui::TableSetupColumn( "what", ImGuiTableColumnFlags_WidthStretch, 1.4f );
+			ImGui::TableSetupColumn( "value", ImGuiTableColumnFlags_WidthStretch, 0.8f );
+			ImGui::TableSetupColumn( "bar", ImGuiTableColumnFlags_WidthStretch, 1.0f );
+			PerformanceRow( "Draws", "Each piece of each model and wall, once for its picture and again for each light's shadow", float( now.draws ), float( budget.draws ), "%.0f" );
+			PerformanceRow( "Triangles", "The triangles of everything drawn, shadows included", float( now.triangles ), float( budget.triangles ), "%.0f" );
+			PerformanceRow( "Lights in view", "Lights touching what can be seen: each one draws what it touches again", float( now.lights ), float( budget.lights ), "%.0f" );
+			PerformanceRow( "Things in view", "Models and moving things that can be seen", float( now.things ), float( budget.things ), "%.0f" );
+			ImGui::EndTable();
+		}
+	}
+	UI::EndCard();
+
+	// Control: the rest of the engine's counters
+	if( UI::BeginCardAt( 2, "perf_engine", ICON_ADVANCED, "Engine counters", "The engine's own numbers, as its stats overlay shows them." ) )
+	{
+		const Profiler::sample_t& worst = Profiler::Worst();
+		ImGui::Text( "Shadow draws: %d", now.shadowDraws );
+		ImGui::Text( "Views drawn: %d", now.views );
+		UI::Tip( "Each mirror, camera screen and editor view draws the level again" );
+		ImGui::Text( "GPU memory: %d MB", now.gpuMemoryMB );
+		ImGui::Text( "Worst frame of the last few seconds: %.1f ms", worst.frameMs );
+		bool overlay = com_showFPS.GetInteger() >= 2;
+		if( ImGui::Checkbox( "The engine's stats overlay while playing", &overlay ) )
+		{
+			com_showFPS.SetInteger( overlay ? 3 : 0 );
+		}
+		UI::Tip( "com_showFPS 3: the engine's full overlay, each GPU pass timed" );
+	}
+	UI::EndCard();
+
+	ImGui::End();
+}
+
+static void EditorPerformance_f( const idCmdArgs& args )
+{
+	const Profiler::budget_t& budget = Profiler::CurrentBudget();
+	const Profiler::sample_t& s = Profiler::Average();
+	common->Printf( "performance: budget %s; %.1f ms a frame; draws %d triangles %d lights %d things %d\n", budget.name, s.frameMs, s.draws, s.triangles, s.lights, s.things );
+	const idStr over = Profiler::Over( s, budget );
+	common->Printf( "performance: %s\n", over.Length() > 0 ? va( "over: %s", over.c_str() ) : "within the budget" );
+	for( int i = 0; i < Profiler::HeavyPlaces().Num(); i++ )
+	{
+		const Profiler::heavy_t& h = Profiler::HeavyPlaces()[i];
+		common->Printf( "heavy place %d at %s: %s\n", i + 1, h.eye.ToString( 0 ), h.over.c_str() );
+	}
 }
 
 // the Inspector's card for the selection's problems
@@ -13757,6 +14011,7 @@ static void RegisterProblemCommands()
 	cmdSystem->AddCommand( "editorProjectFormat", EditorProjectFormat_f, CMD_FL_SYSTEM, "the project's format and what an upgrade would change" );
 	cmdSystem->AddCommand( "editorUpgradeProject", EditorUpgradeProject_f, CMD_FL_SYSTEM, "backs up and upgrades an older project" );
 	cmdSystem->AddCommand( "editorPlayLog", PlayLog_f, CMD_FL_SYSTEM, "prints the play log: what went off the last time you played from the editor" );
+	cmdSystem->AddCommand( "editorPerformance", EditorPerformance_f, CMD_FL_SYSTEM, "prints the Performance panel: the budget, this second's numbers and the heavy places" );
 	cmdSystem->AddCommand( "editorFixProblem", EditorFixProblem_f, CMD_FL_SYSTEM, "applies the fix of the first problem with the given code" );
 	cmdSystem->AddCommand( "editorCheckProject", EditorCheckProject_f, CMD_FL_SYSTEM, "checks every level in the project for problems" );
 	cmdSystem->AddCommand( "editorLightKind", EditorLightKind_f, CMD_FL_SYSTEM, "makes a light a point or a spot light: editorLightKind <light name> point|spot" );
@@ -13978,6 +14233,7 @@ void DrawMainMenuBar()
 		ImGui::MenuItem( WINDOW_CONTENT_BROWSER, NULL, &showContentBrowser );
 		ImGui::MenuItem( WINDOW_PROBLEMS, NULL, &showProblems );
 		ImGui::MenuItem( WINDOW_PLAY_LOG, NULL, &showPlayLog );
+		ImGui::MenuItem( WINDOW_PERFORMANCE, NULL, &showPerformance );
 		ImGui::MenuItem( WINDOW_MATERIAL, NULL, &showMaterialPanel );
 		ImGui::MenuItem( WINDOW_GAMES, NULL, &showGames );
 		{
@@ -14268,6 +14524,19 @@ void Draw( unsigned int mainDockSpaceId )
 		LiveSync();
 	}
 
+	// Performance: what the engine counted this frame, with where the player is while playing
+	{
+		idVec3 eye = vec3_origin;
+		idAngles angles = ang_zero;
+		const bool measuring = IsPlaying() && !playPaused && inGame && !playReloading && gameEdit->PlayerIsValid();
+		if( measuring )
+		{
+			gameEdit->PlayerGetEyePosition( eye );
+			gameEdit->PlayerGetViewAngles( angles );
+		}
+		Profiler::Sample( measuring, eye, angles );
+	}
+
 	// the play log: read while the game runs; the first pause with new lines brings it forward
 	static bool wasPaused = false;
 	if( IsPlaying() && inGame && !playReloading )
@@ -14355,6 +14624,10 @@ void Draw( unsigned int mainDockSpaceId )
 	if( showPlayLog )
 	{
 		DrawPlayLog();
+	}
+	if( showPerformance )
+	{
+		DrawPerformance();
 	}
 	if( showMaterialPanel )
 	{
