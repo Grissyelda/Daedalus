@@ -14126,8 +14126,10 @@ static void EditorGraphNumber_f( const idCmdArgs& args )
 // editorGraph <owner>: shows a thing's graph in the Graph panel
 static void EditorGraph_f( const idCmdArgs& args )
 {
-	const bool level = args.Argc() == 2 && idStr::Icmp( args.Argv( 1 ), "-level" ) == 0;
-	if( args.Argc() != 2 || ( !level && EntityIndexByName( args.Argv( 1 ) ) < 0 ) )
+	// the console splits "-level" into "-" and "level"
+	const bool level = ( args.Argc() == 2 && idStr::Icmp( args.Argv( 1 ), "-level" ) == 0 ) ||
+					   ( args.Argc() == 3 && idStr::Cmp( args.Argv( 1 ), "-" ) == 0 && idStr::Icmp( args.Argv( 2 ), "level" ) == 0 );
+	if( !level && ( args.Argc() != 2 || EntityIndexByName( args.Argv( 1 ) ) < 0 ) )
 	{
 		common->Printf( "usage: editorGraph <owner> | -level\n" );
 		return;
