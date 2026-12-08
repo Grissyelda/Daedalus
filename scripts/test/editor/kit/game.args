@@ -1,0 +1,1 @@
++set g_debugMover 1 +dmap testmaps/kit_test +map testmaps/kit_test +wait 60 +listEntities

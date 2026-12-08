@@ -3767,6 +3767,8 @@ void idDoor::Spawn()
 	abs_movedir[2] = idMath::Fabs( movedir[ 2 ] );
 	size = GetPhysics()->GetAbsBounds()[1] - GetPhysics()->GetAbsBounds()[0];
 	distance = ( abs_movedir * size ) - lip;
+	// Daedalus: a mover goes a set distance, whatever its size
+	spawnArgs.GetFloat( "move_distance", va( "%f", distance ), distance );
 	pos2 = pos1 + distance * movedir;
 
 	// if "start_open", reverse position 1 and 2

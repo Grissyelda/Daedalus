@@ -61,6 +61,7 @@ extern idCVar r_materialPath;
 namespace DaedalusEditor
 {
 extern idCVar editor_toolSurfaces;	// EditorView.cpp
+extern idCVar editor_triggerSurfaces;	// EditorView.cpp
 
 /*
 ===============================================================================
@@ -254,6 +255,7 @@ static void DrawImportDialog();
 static void ModelsUpdate();
 static void EditorImport_f( const idCmdArgs& args );
 static void EditorImportSound_f( const idCmdArgs& args );
+static void EditorMakeThing_f( const idCmdArgs& args );
 static void EditorSoundSetting_f( const idCmdArgs& args );
 static void EditorListSounds_f( const idCmdArgs& args );
 static void EditorImportSize_f( const idCmdArgs& args );
@@ -1950,6 +1952,7 @@ static void RegisterCommands()
 	cmdSystem->AddCommand( "editorReimport", EditorReimport_f, CMD_FL_SYSTEM, "brings a model in again from its file: editorReimport <model>" );
 	cmdSystem->AddCommand( "editorPlaceModel", EditorPlaceModel_f, CMD_FL_SYSTEM, "adds a model to the level: editorPlaceModel <model> [x y z]" );
 	cmdSystem->AddCommand( "editorListImports", EditorListImports_f, CMD_FL_SYSTEM, "lists the models brought in" );
+	cmdSystem->AddCommand( "editorMakeThing", EditorMakeThing_f, CMD_FL_SYSTEM, "adds a brush thing (trigger zone, mover, button) of its first size: editorMakeThing <classname> <x> <y> <z> [<nx> <ny> <nz>]" );
 	cmdSystem->AddCommand( "editorImportSound", EditorImportSound_f, CMD_FL_SYSTEM, "brings a sound in (.wav, .ogg): editorImportSound <file> [place [x y z]]" );
 	cmdSystem->AddCommand( "editorSoundSetting", EditorSoundSetting_f, CMD_FL_SYSTEM, "changes a brought-in sound: editorSoundSetting <sound> subtitle <words...> | stereo <0|1>" );
 	cmdSystem->AddCommand( "editorListSounds", EditorListSounds_f, CMD_FL_SYSTEM, "lists the sounds brought in" );
@@ -4084,6 +4087,234 @@ static void DrawSoundCard( idMapEntity* ent )
 	UI::EndCard();
 }
 
+// what a trigger zone or button sets off, at Create: its target links in plain words, and a pick in the view
+static void DrawSetsOff( idMapEntity* ent, const char* when )
+{
+	UI::FieldLabel( when );
+	const int self = document.selection.Primary().entity;
+	idStr removeKey;
+	bool any = false;
+	for( int i = 0; i < ent->epairs.GetNumKeyVals(); i++ )
+	{
+		const idKeyValue* kv = ent->epairs.GetKeyVal( i );
+		if( kv->GetKey().Icmpn( "target", 6 ) != 0 || !IsLinkKey( kv->GetKey(), kv->GetValue() ) )
+		{
+			continue;
+		}
+		any = true;
+		ImGui::PushID( i );
+		const int index = EntityIndexByName( kv->GetValue() );
+		if( index < 0 )
+		{
+			ImGui::TextColored( ImVec4( 1.0f, 0.7f, 0.2f, 1.0f ), "%s (nothing has that name)", kv->GetValue().c_str() );
+		}
+		else if( ImGui::SmallButton( va( ICON_FOCUS "  %s", kv->GetValue().c_str() ) ) )
+		{
+			document.selection.Set( Selection( index ) );
+			FocusSelection();
+		}
+		ImGui::SameLine();
+		if( UI::IconButton( "unset", ICON_CLOSE, "Stop setting it off" ) )
+		{
+			removeKey = kv->GetKey();
+		}
+		ImGui::PopID();
+	}
+	if( removeKey.Length() > 0 )
+	{
+		document.BeginChange( "Stop setting off" );
+		ent->epairs.Delete( removeKey );
+		document.EndChange();
+	}
+	if( linkPicking && linkSource == self )
+	{
+		ImGui::TextColored( ImVec4( 1.0f, 0.85f, 0.2f, 1.0f ), "Click the thing it sets off in the view." );
+		ImGui::SameLine();
+		if( ImGui::SmallButton( "Cancel" ) )
+		{
+			linkPicking = false;
+		}
+	}
+	else if( ImGui::Button( any ? ICON_PICK "  Set off something else too..." : ICON_PICK "  Pick what it sets off..." ) )
+	{
+		linkPicking = true;
+		linkSource = self;
+		Status( "Click what it should set off in the view: a mover, a door, a light, a speaker..." );
+	}
+	UI::Tip( "Then click a mover, door, light, speaker or anything else in the view. A mover moves, a door opens, a light switches, a speaker plays" );
+}
+
+static bool IsTriggerZone( const idDeclEntityDef* def )
+{
+	return def != NULL && idStr::Icmp( def->dict.GetString( "spawnclass" ), "idTrigger_Multi" ) == 0;
+}
+
+static void DrawTriggerZoneCard( idMapEntity* ent, const idDeclEntityDef* def )
+{
+	if( !UI::BeginCard( "triggerzone", ICON_SELECT, "Trigger zone", "An invisible zone, shown in amber in the editor. When the player walks into it, it sets off what it's linked to." ) )
+	{
+		UI::EndCard();
+		return;
+	}
+	idDict args;
+	args.Copy( def->dict );
+	args.Copy( ent->epairs );
+
+	DrawSetsOff( ent, "When the player walks in, it sets off" );
+
+	bool once = args.GetFloat( "wait", "0.5" ) < 0.0f;
+	if( ImGui::Checkbox( "Only the first time", &once ) )
+	{
+		document.BeginChange( once ? "Only once" : "Every time" );
+		ent->epairs.SetFloat( "wait", once ? -1.0f : 0.5f );
+		document.EndChange();
+	}
+	UI::Tip( "Goes off once and never again, like a scare. Otherwise it goes off each time the player walks in" );
+	bool anything = args.GetBool( "anyTouch" );
+	if( ImGui::Checkbox( "Anything sets it off", &anything ) )
+	{
+		document.BeginChange( "Who sets it off" );
+		if( anything )
+		{
+			ent->epairs.SetBool( "anyTouch", true );
+		}
+		else
+		{
+			ent->epairs.Delete( "anyTouch" );
+		}
+		document.EndChange();
+	}
+	UI::Tip( "Monsters and moving things set it off too, not only the player" );
+
+	if( UI::Depth() >= 1 )
+	{
+		float delay = args.GetFloat( "delay" );
+		UI::FieldLabel( "Waits before setting off" );
+		if( ImGui::SliderFloat( "##delay", &delay, 0.0f, 30.0f, "%.1f s" ) )
+		{
+			ent->epairs.SetFloat( "delay", idMath::Rint( delay * 10.0f ) / 10.0f );
+			document.EndChange();
+		}
+		UndoBracket( "Trigger delay" );
+		if( !once )
+		{
+			float wait = args.GetFloat( "wait", "0.5" );
+			UI::FieldLabel( "Ready again after" );
+			if( ImGui::SliderFloat( "##wait", &wait, 0.1f, 30.0f, "%.1f s" ) )
+			{
+				ent->epairs.SetFloat( "wait", idMath::Rint( wait * 10.0f ) / 10.0f );
+				document.EndChange();
+			}
+			UndoBracket( "Trigger wait" );
+		}
+	}
+	UI::EndCard();
+}
+
+static void DrawMoverCard( idMapEntity* ent, const idDeclEntityDef* def )
+{
+	if( !UI::BeginCard( "mover", ICON_MOVE, "Mover", "Moves when something linked to it sets it off: a Button or a Trigger zone. Pick it from their card." ) )
+	{
+		UI::EndCard();
+		return;
+	}
+	idDict args;
+	args.Copy( def->dict );
+	args.Copy( ent->epairs );
+
+	static const char* directions[] = { "Up", "Down", "East (+X)", "North (+Y)", "West (-X)", "South (-Y)" };
+	static const float dirValues[] = { -1, -2, 0, 90, 180, 270 };
+	const float current = args.GetFloat( "movedir", "-1" );
+	int dirIndex = 0;
+	for( int i = 0; i < 6; i++ )
+	{
+		if( idMath::Fabs( current - dirValues[i] ) < 0.5f )
+		{
+			dirIndex = i;
+		}
+	}
+	UI::FieldLabel( "Moves" );
+	if( ImGui::Combo( "##moves", &dirIndex, directions, 6 ) )
+	{
+		document.BeginChange( "Mover direction" );
+		ent->epairs.SetFloat( "movedir", dirValues[dirIndex] );
+		document.EndChange();
+	}
+
+	float distance = args.GetFloat( "move_distance", "128" );
+	UI::FieldLabel( "How far" );
+	if( ImGui::DragFloat( "##distance", &distance, 1.0f, 1.0f, 4096.0f, "%.0f units" ) )
+	{
+		ent->epairs.SetFloat( "move_distance", idMath::Rint( Max( 1.0f, distance ) ) );
+		document.EndChange();
+	}
+	UndoBracket( "Mover distance" );
+
+	float time = args.GetFloat( "time", "2" );
+	UI::FieldLabel( "Takes" );
+	if( ImGui::SliderFloat( "##time", &time, 0.1f, 20.0f, "%.1f s" ) )
+	{
+		ent->epairs.SetFloat( "time", idMath::Rint( time * 10.0f ) / 10.0f );
+		document.EndChange();
+	}
+	UndoBracket( "Mover time" );
+
+	const bool toggle = args.GetBool( "toggle", "1" );
+	int mode = toggle ? 0 : 1;
+	static const char* modes[] = { "Goes to the other end", "Goes, then comes back" };
+	UI::FieldLabel( "Each time it's set off" );
+	if( ImGui::Combo( "##mode", &mode, modes, 2 ) )
+	{
+		document.BeginChange( "Mover return" );
+		ent->epairs.SetBool( "toggle", mode == 0 );
+		document.EndChange();
+	}
+	if( mode == 1 )
+	{
+		float wait = args.GetFloat( "wait", "2" );
+		UI::FieldLabel( "Comes back after" );
+		if( ImGui::SliderFloat( "##wait", &wait, 0.0f, 30.0f, "%.1f s" ) )
+		{
+			ent->epairs.SetFloat( "wait", idMath::Rint( wait * 10.0f ) / 10.0f );
+			document.EndChange();
+		}
+		UndoBracket( "Mover wait" );
+	}
+	UI::EndCard();
+}
+
+static void DrawButtonCard( idMapEntity* ent, const idDeclEntityDef* def )
+{
+	if( !UI::BeginCard( "button", ICON_PLAY, "Button", "The player looks at the button's screen and clicks it. It sets off what it's linked to." ) )
+	{
+		UI::EndCard();
+		return;
+	}
+	static char word[64];
+	static int wordFor = -1;
+	const int self = document.selection.Primary().entity;
+	if( wordFor != self || !ImGui::IsAnyItemActive() )
+	{
+		idDict args;
+		args.Copy( def->dict );
+		args.Copy( ent->epairs );
+		idStr::Copynz( word, args.GetString( "gui_parm1", "Press" ), sizeof( word ) );
+		wordFor = self;
+	}
+	UI::FieldLabel( "Says" );
+	ImGui::SetNextItemWidth( -FLT_MIN );
+	ImGui::InputTextWithHint( "##word", "Press", word, sizeof( word ) );
+	if( ImGui::IsItemDeactivatedAfterEdit() )
+	{
+		document.BeginChange( "Button words" );
+		ent->epairs.Set( "gui_parm1", word );
+		document.EndChange();
+	}
+	UI::Tip( "The word on the button's screen" );
+	DrawSetsOff( ent, "When pressed, it sets off" );
+	UI::EndCard();
+}
+
 static void DrawEntityInspector( idMapEntity* ent )
 {
 	const char* classname = ent->epairs.GetString( "classname" );
@@ -4105,6 +4336,18 @@ static void DrawEntityInspector( idMapEntity* ent )
 	if( idStr::Icmp( classname, "light" ) == 0 )
 	{
 		DrawLightCard( ent );
+	}
+	if( !isWorld && ent->GetNumPrimitives() > 0 && IsTriggerZone( def ) )
+	{
+		DrawTriggerZoneCard( ent, def );
+	}
+	if( def != NULL && idStr::Icmp( classname, "daedalus_mover" ) == 0 )
+	{
+		DrawMoverCard( ent, def );
+	}
+	if( def != NULL && idStr::Icmp( classname, "daedalus_button" ) == 0 )
+	{
+		DrawButtonCard( ent, def );
 	}
 	if( !isWorld && ent->GetNumPrimitives() == 0 && ( Import::IsModelFile( ent->epairs.GetString( "model" ) ) || Import::FindByModel( ent->epairs.GetString( "model" ) ) != NULL ) )
 	{
@@ -8276,6 +8519,22 @@ static void DrawContentModels()
 -------------------------------------------------------------------------------
 */
 
+static void EditorMakeThing_f( const idCmdArgs& args )
+{
+	const idDeclEntityDef* def = args.Argc() >= 5 ? static_cast<const idDeclEntityDef*>( declManager->FindType( DECL_ENTITYDEF, args.Argv( 1 ), false ) ) : NULL;
+	if( def == NULL )
+	{
+		common->Printf( "usage: editorMakeThing <classname> <x> <y> <z> [<nx> <ny> <nz>] (a brush thing of its first size; the normal is the surface it's on, up by default)\n" );
+		return;
+	}
+	const idVec3 point( atof( args.Argv( 2 ) ), atof( args.Argv( 3 ) ), atof( args.Argv( 4 ) ) );
+	const idVec3 normal = args.Argc() >= 8 ? idVec3( atof( args.Argv( 5 ) ), atof( args.Argv( 6 ) ), atof( args.Argv( 7 ) ) ) : idVec3( 0, 0, 1 );
+	if( !MakeBrushThingAt( def, point, normal ) )
+	{
+		common->Printf( "Couldn't make a %s there.\n", args.Argv( 1 ) );
+	}
+}
+
 static void EditorImportSound_f( const idCmdArgs& args )
 {
 	if( args.Argc() < 2 )
@@ -8829,6 +9088,65 @@ static void MakePortal()
 	Help::Event( "portal.made" );
 }
 
+// a brush thing that can be made from nothing: Daedalus's own say their first size, DOOM 3's triggers get a box
+static bool CanMakeFromNothing( const idDeclEntityDef* def )
+{
+	return def->dict.FindKey( "editor_newsize" ) != NULL || idStr::Icmpn( def->GetName(), "trigger", 7 ) == 0;
+}
+
+// a new brush thing of its first size at the point: sitting on floors, flat against walls (a
+// button's thin side faces out of the wall), hanging from ceilings
+static bool MakeBrushThingAt( const idDeclEntityDef* def, const idVec3& point, const idVec3& normal )
+{
+	if( !document.IsOpen() )
+	{
+		return false;
+	}
+	idVec3 size = def->dict.GetVector( "editor_newsize", "128 128 128" );
+	if( idMath::Fabs( normal.z ) < 0.7f && idMath::Fabs( normal.y ) > idMath::Fabs( normal.x ) && size.x < size.y )
+	{
+		const float x = size.x;
+		size.x = size.y;
+		size.y = x;
+	}
+	idVec3 center = point;
+	if( normal.z > 0.7f )
+	{
+		center.z = point.z + size.z * 0.5f;
+	}
+	else if( normal.z < -0.7f )
+	{
+		center.z = point.z - size.z * 0.5f;
+	}
+	else
+	{
+		center += normal * ( idMath::Fabs( normal.x ) * size.x + idMath::Fabs( normal.y ) * size.y ) * 0.5f;
+	}
+	center = SnapToGrid( center - size * 0.5f ) + size * 0.5f;
+	idList<idMapPrimitive*> prims;
+	if( !MakeShapePrimitives( SHAPE_BOX, shapeSettings, idBounds( center - size * 0.5f, center + size * 0.5f ), currentMaterial, prims ) )
+	{
+		return false;
+	}
+	const char* label = ThingLabel( def );
+	document.AddPrimitives( prims, va( "Add %s", label ) );
+	if( document.GroupSelection( def->GetName() ) < 0 )
+	{
+		return false;
+	}
+	Status( va( "Added a %s.", label ) );
+	Help::Event( va( "thing.made:%s", def->GetName() ) );
+	return true;
+}
+
+static bool MakeBrushThingHere( const idDeclEntityDef* def )
+{
+	idVec3 normal;
+	const ImVec2 size = ImGui::GetIO().DisplaySize;
+	const idVec3 point = PlacementPointAt( size.x * 0.5f, size.y * 0.5f, &normal );
+	return MakeBrushThingAt( def, point, normal );
+}
+
 static void DrawLogicTiles()
 {
 	// level brushes can be turned into things that move or act
@@ -8854,12 +9172,21 @@ static void DrawLogicTiles()
 			ImGui::SameLine();
 		}
 		const char* label = ThingLabel( def );
+		const bool fromNothing = !allLevel && CanMakeFromNothing( def ) && document.IsOpen();
+		const char* how = allLevel ? "Turn the selected brushes into a %s." : ( fromNothing ? "Add a %s in the middle of the view (or select brushes first to turn them into one)." : "Turn the selected brushes into a %s." );
 		if( UI::ToolTile( def->GetName(), ThingIcon( def ), label, false,
-						  va( "Turn the selected brushes into a %s.\n%s%s", label, def->dict.GetString( "editor_usage" ), allLevel ? "" : "\n\nSelect some of the level's brushes first." ), allLevel, dockTile ) )
+						  va( "%s\n%s%s", va( how, label ), def->dict.GetString( "editor_usage" ), allLevel || fromNothing ? "" : "\n\nSelect some of the level's brushes first." ), allLevel || fromNothing, dockTile ) )
 		{
-			if( document.GroupSelection( def->GetName() ) >= 0 )
+			if( allLevel )
 			{
-				Status( va( "Made a %s.", label ) );
+				if( document.GroupSelection( def->GetName() ) >= 0 )
+				{
+					Status( va( "Made a %s.", label ) );
+				}
+			}
+			else
+			{
+				MakeBrushThingHere( def );
 			}
 		}
 	}
@@ -12317,6 +12644,11 @@ void DrawMainMenuBar()
 			if( ImGui::MenuItem( ICON_EYE "  Tool surfaces (caulk, clip, portals)", NULL, &tools ) )
 			{
 				editor_toolSurfaces.SetBool( tools );
+			}
+			bool triggers = editor_triggerSurfaces.GetBool();
+			if( ImGui::MenuItem( ICON_EYE "  Trigger zones", NULL, &triggers ) )
+			{
+				editor_triggerSurfaces.SetBool( triggers );
 			}
 		}
 		ImGui::MenuItem( ICON_GRID "  Floor grid", NULL, &view.showGrid );

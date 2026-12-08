@@ -78,6 +78,65 @@ entityDef func_door
 	"triggersize"			"64"
 }
 
+// an invisible zone that notices the player (DOOM 3's own trigger_multiple wins over this one in a game's project)
+entityDef trigger_multiple
+{
+	"editor_label"			"Trigger zone"
+	"editor_color"			"1 0.7 0.2"
+	"editor_brushes"		"1"
+	"editor_paint"			"textures/common/trigger"
+	"editor_newsize"		"128 128 128"
+	"editor_usage"			"An invisible zone you draw. When the player walks in, it sets off whatever it's linked to."
+	"editor_var wait"		"Seconds before it can go off again; -1 goes off only once."
+	"editor_var delay"		"Seconds between the player walking in and it setting things off."
+	"editor_var anyTouch"	"Anything walking in sets it off, not only the player, when set to 1."
+
+	"spawnclass"			"idTrigger_Multi"
+	"wait"					"0.5"
+}
+
+// brushes that move when set off: lifts, platforms, sliding walls
+entityDef daedalus_mover
+{
+	"editor_label"			"Mover"
+	"editor_color"			"0.4 0.8 1"
+	"editor_brushes"		"1"
+	"editor_newsize"		"128 128 16"
+	"editor_usage"			"Brushes that move when something linked to them sets them off: a lift, a platform, a sliding wall. 'movedir' is the way it goes, 'move_distance' how far."
+	"editor_var movedir"	"Direction: -1 up, -2 down, otherwise a compass angle (0 = +X, 90 = +Y)."
+	"editor_var move_distance"	"How far it moves."
+	"editor_var time"		"Seconds it takes to get there."
+	"editor_var toggle"		"1: each time it's set off it goes to the other end. 0: it goes, then comes back after 'wait' seconds."
+	"editor_var wait"		"Seconds it waits before coming back (when 'toggle' is 0)."
+
+	"spawnclass"			"idDoor"
+	"no_touch"				"1"
+	"movedir"				"-1"
+	"move_distance"			"128"
+	"time"					"2"
+	"toggle"				"1"
+	"wait"					"2"
+	"lip"					"0"
+}
+
+// a button the player clicks: a box whose front shows a screen; clicking it sets off whatever it's linked to
+entityDef daedalus_button
+{
+	"editor_label"			"Button"
+	"editor_color"			"0.2 0.83 0.6"
+	"editor_brushes"		"1"
+	"editor_paint"			"textures/dev/grid_trim"
+	"editor_paint_front"	"daedalus/button_screen"
+	"editor_newsize"		"8 24 24"
+	"editor_usage"			"A button on a wall. The player looks at it and clicks, and it sets off whatever it's linked to. 'gui_parm1' is the word on it."
+	"editor_var gui_parm1"	"The word on the button."
+
+	"spawnclass"			"idStaticEntity"
+	"gui"					"guis/daedalus/button.gui"
+	"gui_parm1"				"Press"
+	"solid"					"1"
+}
+
 // plays a sound shader where it stands (a game's own speaker definition wins over this one)
 entityDef speaker
 {

@@ -1,0 +1,35 @@
+// A button's screen. Clicking it sets off whatever the button is linked to ("activate").
+// The words come from the button's gui_parm1 setting ("Press" if it has none).
+windowDef Desktop
+{
+	rect		0, 0, 640, 480
+	backcolor	0.08, 0.1, 0.12, 1
+	menugui		0
+
+	windowDef Press
+	{
+		rect		64, 96, 512, 288
+		backcolor	0.2, 0.83, 0.6, 1
+		bordersize	4
+		bordercolor	0.1, 0.4, 0.3, 1
+		forecolor	0.04, 0.06, 0.07, 1
+		text		"gui::gui_parm1"
+		textscale	1.6
+		textalign	1
+		textaligny	96
+
+		onMouseEnter
+		{
+			set "backcolor" "0.45 0.92 0.75 1" ;
+		}
+		onMouseExit
+		{
+			set "backcolor" "0.2 0.83 0.6 1" ;
+		}
+		onAction
+		{
+			set "backcolor" "0.1 0.5 0.36 1" ;
+			set "cmd" "activate" ;
+		}
+	}
+}

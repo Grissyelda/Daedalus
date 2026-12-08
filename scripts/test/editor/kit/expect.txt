@@ -1,0 +1,10 @@
+# each kit thing is made from nothing, of its first size
+Editor: Added a
+# the trigger zone and the button set off the mover
+Editor: zone_a now links to lift_a (target).
+Editor: button_a now links to lift_a (target).
+kit: problems: 0 errors, 0 warnings
+!usage: editorMakeThing
+!Couldn't make a
+!signal caught
+!Sys_Error

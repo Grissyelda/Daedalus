@@ -193,6 +193,7 @@ private:
 	const idMapFile* builtMap;
 	idStr			builtFocus;
 	bool			builtToolSurfaces = false;
+	bool			builtTriggerSurfaces = true;
 };
 
 extern View view;

@@ -124,6 +124,38 @@ textures/common/clip
 	monsterclip
 }
 
+// the faces of a trigger zone: never drawn, never solid, they notice what comes in
+textures/common/trigger
+{
+	qer_editorimage	_cyan
+	nodraw
+	noshadows
+	nonsolid
+	trigger
+}
+
+// a button's face: shows the button's screen (guis/daedalus/button.gui), which the player clicks
+daedalus/button_screen
+{
+	qer_editorimage	_white
+	guiSurf	entity
+}
+
+// how the editor shows trigger zones: see-through amber, apart from the other tool surfaces
+editor/triggersurface
+{
+	noshadows
+	translucent
+	{
+		blend	blend
+		map		_white
+		red		1.0
+		green	0.7
+		blue	0.2
+		alpha	0.25
+	}
+}
+
 // how the editor shows surfaces that are invisible in the game (caulk, clip, visportals)
 editor/toolsurface
 {

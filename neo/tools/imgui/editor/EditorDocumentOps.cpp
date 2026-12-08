@@ -458,8 +458,41 @@ int Document::GroupSelection( const char* classname )
 	}
 	ent->epairs.SetVector( "origin", origin );
 
+	// types that are invisible or have a screen paint their brushes: trigger zones with the trigger
+	// material (DOOM 3's triggers too), a button's front with its screen
+	const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->FindType( DECL_ENTITYDEF, classname, false ) );
+	idStr paint = def != NULL ? def->dict.GetString( "editor_paint" ) : "";
+	if( paint.Length() == 0 && idStr::Icmpn( classname, "trigger", 7 ) == 0 )
+	{
+		paint = "textures/common/trigger";
+	}
+	const idStr front = def != NULL ? def->dict.GetString( "editor_paint_front" ) : "";
 	for( int i = 0; i < moved.Num(); i++ )
 	{
+		if( moved[i]->GetType() == idMapPrimitive::TYPE_BRUSH && ( paint.Length() > 0 || front.Length() > 0 ) )
+		{
+			idMapBrush* brush = static_cast<idMapBrush*>( moved[i] );
+			// the front is across the brush's thinnest way
+			idBounds b;
+			int thin = 0;
+			if( PrimitiveBounds( brush, b ) )
+			{
+				const idVec3 size = b.GetSize();
+				thin = ( size.x <= size.y && size.x <= size.z ) ? 0 : ( size.y <= size.z ? 1 : 2 );
+			}
+			for( int k = 0; k < brush->GetNumSides(); k++ )
+			{
+				idMapBrushSide* side = brush->GetSide( k );
+				if( front.Length() > 0 && idMath::Fabs( side->GetPlane().Normal()[thin] ) > 0.9f )
+				{
+					side->SetMaterial( front );
+				}
+				else if( paint.Length() > 0 )
+				{
+					side->SetMaterial( paint );
+				}
+			}
+		}
 		ent->AddPrimitive( moved[i] );
 	}
 

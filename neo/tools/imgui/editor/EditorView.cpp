@@ -57,8 +57,10 @@ static const idVec4 COLOR_WIRE( 0.75f, 0.78f, 0.82f, 1.0f );
 static const idVec4 COLOR_FACE( 0.2f, 0.9f, 1.0f, 1.0f );
 static const idVec4 COLOR_DOOR( 0.72f, 0.55f, 1.0f, 1.0f );	// violet, apart from the selection
 static const char* TOOL_MATERIAL = "editor/toolsurface";
+static const char* TRIGGER_MATERIAL = "editor/triggersurface";
 
 idCVar editor_toolSurfaces( "editor_toolSurfaces", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "show surfaces that are invisible in the game (caulk, clip, portals, triggers) in the editor view" );
+idCVar editor_triggerSurfaces( "editor_triggerSurfaces", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "show trigger zones (surfaces that notice the player, invisible in the game) in see-through amber in the editor view" );
 idCVar editor_useAreas( "editor_useAreas", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "the editor view uses the areas and portals of the level's last build (its .proc) to draw only what the camera can see, as the game does" );
 idCVar editor_lightDistance( "editor_lightDistance", "2048", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NOCHEAT, "for a level with no build, the editor view leaves out lights whose reach is further than this from the camera (0 shows every light); with a build, its areas and portals decide", 0.0f, 100000.0f );
 idCVar editor_lookSensitivity( "editor_lookSensitivity", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NOCHEAT, "how fast the editor camera turns with the mouse", 0.1f, 10.0f );
@@ -191,6 +193,7 @@ idRenderModel* View::BuildBrushModel( const idMapEntity* ent, int entityNum, int
 	idList<Bucket*> buckets;
 
 	const idMaterial* toolMaterial = declManager->FindMaterial( TOOL_MATERIAL );
+	const idMaterial* triggerMaterial = declManager->FindMaterial( TRIGGER_MATERIAL );
 
 	// indexes are 16 bits: a big level's worldspawn can pass that in one material (caulk),
 	// so a full bucket hands on to a new one with the same material
@@ -198,7 +201,12 @@ idRenderModel* View::BuildBrushModel( const idMapEntity* ent, int entityNum, int
 	auto bucketFor = [&]( const char* materialName, int numVerts ) -> Bucket*
 	{
 		const idMaterial* material = declManager->FindMaterial( materialName );
-		if( material == NULL || !material->IsDrawn() )
+		if( material != NULL && !material->IsDrawn() && ( material->GetContentFlags() & CONTENTS_TRIGGER ) != 0 && editor_triggerSurfaces.GetBool() )
+		{
+			// trigger zones: invisible in the game, but what they cover is what they notice
+			material = triggerMaterial;
+		}
+		else if( material == NULL || !material->IsDrawn() )
 		{
 			// caulk, clip, visportals and the like are invisible in the game: shown as tool surfaces
 			// only when asked (a DOOM 3 level has them in every doorway and corridor)
@@ -458,12 +466,13 @@ void View::Sync( const Document& doc )
 	{
 		focus += focusOwners[i] + " ";
 	}
-	if( doc.Map() == builtMap && doc.Revision() == builtRevision && focus == builtFocus && editor_toolSurfaces.GetBool() == builtToolSurfaces )
+	if( doc.Map() == builtMap && doc.Revision() == builtRevision && focus == builtFocus && editor_toolSurfaces.GetBool() == builtToolSurfaces && editor_triggerSurfaces.GetBool() == builtTriggerSurfaces )
 	{
 		return;
 	}
 	builtFocus = focus;
 	builtToolSurfaces = editor_toolSurfaces.GetBool();
+	builtTriggerSurfaces = editor_triggerSurfaces.GetBool();
 
 	FreeAll();
 	FreeGrid();		// the world is cleared below; the grid goes back in on the next draw

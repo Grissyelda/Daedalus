@@ -1,0 +1,9 @@
+# the level builds and plays: the player starts in the trigger zone, which moves the mover
+seconds for dmap
+SpawnPlayer: 0
+idTrigger_Multi
+idDoor
+'lift_a' move done
+!Couldn't load gui
+!signal caught
+!Sys_Error
