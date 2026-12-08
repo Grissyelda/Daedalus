@@ -29,6 +29,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #if defined( DAEDALUS_EDITOR )
 
 #include "EditorDocument.h"
+#include "EditorRules.h"
 
 namespace DaedalusEditor
 {
@@ -665,6 +666,7 @@ idMapFile* ReadMapForEditing( const char* mapName )
 		return NULL;
 	}
 	MapToWorldSpace( loaded );
+	Rules::Strip( loaded );
 	return loaded;
 }
 
@@ -833,6 +835,8 @@ bool Document::Load( const char* mapName )
 	map = loaded;
 	name = mapName;
 	MapToWorldSpace( map );
+	// the rules' helpers were written for the game: the rules themselves are the keys
+	Rules::Strip( map );
 	ConvertValveSides();
 	revision++;
 	common->Printf( "Editor: opened %s (%d entities)\n", name.c_str(), map->GetNumEntities() );
@@ -852,7 +856,10 @@ bool Document::Save()
 		common->Warning( "Editor: couldn't save maps/%s.map", name.c_str() );
 		return false;
 	}
+	// rules go in as plain DOOM 3 helpers, for the game only (decision record 0006)
+	Rules::Expand( map );
 	WriteMapText( map, fp );
+	Rules::Strip( map );
 	fileSystem->CloseFile( fp );
 
 	dirty = false;

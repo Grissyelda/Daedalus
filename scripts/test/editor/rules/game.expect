@@ -1,0 +1,12 @@
+# the player starts in the zone: it sets off the light and its rules' helpers
+seconds for dmap
+SpawnPlayer: 0
+'lamp_c' activated by
+'zone_a_rule1_after' activated by
+'zone_a_rule1' activated by
+'zone_a_rule2' activated by
+'zone_a_rule3' activated by
+idTarget_Remove
+idTarget_LightFadeOut
+!signal caught
+!Sys_Error

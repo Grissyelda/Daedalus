@@ -12,7 +12,12 @@ The amber shows only in the editor; the player never sees it. **View > Trigger z
 
 ## The Trigger zone card
 
-- **Pick what it sets off...**: then click the thing in the view. Each one it sets off is listed; click a name to go to it, or the cross to stop setting it off.
+- **Do...**: what happens when it goes off. Pick what to do, then click the thing in the view:
+  - **Set off**: a mover moves, a door opens or closes, a light switches, a speaker plays.
+  - **Hide** takes a thing out of the level; **Show** brings back one that starts hidden.
+  - **Lock** and **Unlock** a door; **Fade out** and **Fade in** a light.
+
+  Each line can wait first: drag **at once** to wait some seconds. Click a name to go to it, or the cross to take the line away. Change what a line does from its list.
 - **Only the first time**: goes off once and never again, like a scare. Otherwise it goes off each time the player walks in.
 - **Anything sets it off**: monsters and moving things set it off too, not only the player.
 

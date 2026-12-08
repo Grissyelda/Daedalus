@@ -35,6 +35,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorProblems.h"
 #include "EditorMaterials.h"
 #include "EditorSounds.h"
+#include "EditorRules.h"
 #include "EditorHelp.h"
 #include "EditorView.h"
 #include "EditorShapes.h"
@@ -256,6 +257,7 @@ static void ModelsUpdate();
 static void EditorImport_f( const idCmdArgs& args );
 static void EditorImportSound_f( const idCmdArgs& args );
 static void EditorMakeThing_f( const idCmdArgs& args );
+static bool MakeBrushThingAt( const idDeclEntityDef* def, const idVec3& point, const idVec3& normal );
 static void EditorSoundSetting_f( const idCmdArgs& args );
 static void EditorListSounds_f( const idCmdArgs& args );
 static void EditorImportSize_f( const idCmdArgs& args );
@@ -3704,6 +3706,7 @@ static void DrawLevelLightingCard( idMapEntity* ent )
 // links: what this thing triggers, follows or is bound to, and what links to it
 static bool			linkPicking = false;	// the next click in the view picks what the selection links to
 static int			linkSource = -1;
+static int			linkRuleKind = -1;		// picking for a rule's Do (Rules::doKind_t), or -1 for a plain link
 
 static int EntityIndexByName( const char* name )
 {
@@ -3740,6 +3743,30 @@ static void FinishLinkPick( const Selection& hit )
 		target->epairs.Set( "name", map->GetUniqueEntityName( target->epairs.GetString( "classname" ) ) );
 	}
 	const idStr targetName = target->epairs.GetString( "name" );
+	if( linkRuleKind >= 0 )
+	{
+		// a rule's Do: Set off goes in a target key, the others in a rule key
+		Rules::do_t d;
+		d.kind = ( Rules::doKind_t )linkRuleKind;
+		d.thing = targetName;
+		linkRuleKind = -1;
+		idList<Rules::do_t> dos;
+		Rules::Read( source, dos );
+		for( int i = 0; i < dos.Num(); i++ )
+		{
+			if( dos[i].kind == d.kind && dos[i].thing.Icmp( d.thing ) == 0 && dos[i].after <= 0.0f )
+			{
+				document.EndChange();
+				Status( va( "%s already does that.", source->epairs.GetString( "name" ) ) );
+				return;
+			}
+		}
+		const idStr ruleKey = Rules::Add( source, d );
+		document.EndChange();
+		document.selection.Set( Selection( linkSource ) );
+		Status( va( "%s: %s (%s).", source->epairs.GetString( "name" ), Rules::Sentence( d ).c_str(), ruleKey.c_str() ) );
+		return;
+	}
 	idStr key = "target";
 	for( int n = 1; source->epairs.FindKey( key ) != NULL; n++ )
 	{
@@ -3838,6 +3865,7 @@ static void DrawLinksCard( idMapEntity* ent )
 		else if( ImGui::Button( ICON_PICK "  Link to..." ) )
 		{
 			linkPicking = true;
+			linkRuleKind = -1;
 			linkSource = document.selection.Primary().entity;
 		}
 		UI::Tip( showKeys ? "Then click a thing in the view: this one sets it off (adds a target key)" : "Then click a thing in the view: this one will set it off, as a switch opens a door" );
@@ -4087,61 +4115,112 @@ static void DrawSoundCard( idMapEntity* ent )
 	UI::EndCard();
 }
 
-// what a trigger zone or button sets off, at Create: its target links in plain words, and a pick in the view
-static void DrawSetsOff( idMapEntity* ent, const char* when )
+// a thing's rules, at Create: When it goes off, Do these (decision record 0006). Plain links show
+// as "Set off"; the other Dos and any wait go in rule keys, made into DOOM 3 helpers when saved
+static void DrawRules( idMapEntity* ent, const char* when )
 {
-	UI::FieldLabel( when );
+	UI::FieldLabel( va( "%s:", when ) );
 	const int self = document.selection.Primary().entity;
-	idStr removeKey;
-	bool any = false;
-	for( int i = 0; i < ent->epairs.GetNumKeyVals(); i++ )
+	idList<Rules::do_t> dos;
+	Rules::Read( ent, dos );
+	int removeIndex = -1;
+	int changeIndex = -1;
+	Rules::do_t changed;
+	static const char* words[Rules::DO_NUM];
+	for( int k = 0; k < Rules::DO_NUM; k++ )
 	{
-		const idKeyValue* kv = ent->epairs.GetKeyVal( i );
-		if( kv->GetKey().Icmpn( "target", 6 ) != 0 || !IsLinkKey( kv->GetKey(), kv->GetValue() ) )
-		{
-			continue;
-		}
-		any = true;
+		words[k] = Rules::DoWord( ( Rules::doKind_t )k );
+	}
+	for( int i = 0; i < dos.Num(); i++ )
+	{
+		const Rules::do_t& d = dos[i];
 		ImGui::PushID( i );
-		const int index = EntityIndexByName( kv->GetValue() );
+		int kind = d.kind;
+		ImGui::SetNextItemWidth( ImGui::GetFontSize() * 6.0f );
+		if( ImGui::Combo( "##do", &kind, words, Rules::DO_NUM ) && kind != d.kind )
+		{
+			changeIndex = i;
+			changed = d;
+			changed.kind = ( Rules::doKind_t )kind;
+		}
+		UI::Tip( Rules::DoHelp( d.kind ) );
+		ImGui::SameLine();
+		const int index = EntityIndexByName( d.thing );
 		if( index < 0 )
 		{
-			ImGui::TextColored( ImVec4( 1.0f, 0.7f, 0.2f, 1.0f ), "%s (nothing has that name)", kv->GetValue().c_str() );
+			ImGui::TextColored( ImVec4( 1.0f, 0.7f, 0.2f, 1.0f ), "%s (nothing has that name)", d.thing.c_str() );
 		}
-		else if( ImGui::SmallButton( va( ICON_FOCUS "  %s", kv->GetValue().c_str() ) ) )
+		else if( ImGui::SmallButton( va( ICON_FOCUS "  %s", d.thing.c_str() ) ) )
 		{
 			document.selection.Set( Selection( index ) );
 			FocusSelection();
 		}
 		ImGui::SameLine();
-		if( UI::IconButton( "unset", ICON_CLOSE, "Stop setting it off" ) )
+		float after = d.after;
+		ImGui::SetNextItemWidth( ImGui::GetFontSize() * 5.0f );
+		if( ImGui::DragFloat( "##after", &after, 0.1f, 0.0f, 600.0f, after > 0.0f ? "after %.1f s" : "at once" ) )
 		{
-			removeKey = kv->GetKey();
+			changeIndex = i;
+			changed = d;
+			changed.after = idMath::Rint( Max( 0.0f, after ) * 10.0f ) / 10.0f;
+		}
+		UndoBracket( "Rule wait" );
+		UI::Tip( "Drag to wait before doing it" );
+		ImGui::SameLine();
+		if( UI::IconButton( "remove", ICON_CLOSE, "Stop doing this" ) )
+		{
+			removeIndex = i;
 		}
 		ImGui::PopID();
 	}
-	if( removeKey.Length() > 0 )
+	if( changeIndex >= 0 )
 	{
-		document.BeginChange( "Stop setting off" );
-		ent->epairs.Delete( removeKey );
+		// a wait being dragged is already in a change; a new verb starts one
+		const bool dragging = ImGui::IsAnyItemActive();
+		if( !dragging )
+		{
+			document.BeginChange( "Change rule" );
+		}
+		Rules::Replace( ent, dos[changeIndex], changed );
+		document.EndChange();
+	}
+	if( removeIndex >= 0 )
+	{
+		document.BeginChange( "Remove rule" );
+		Rules::Remove( ent, dos[removeIndex] );
 		document.EndChange();
 	}
 	if( linkPicking && linkSource == self )
 	{
-		ImGui::TextColored( ImVec4( 1.0f, 0.85f, 0.2f, 1.0f ), "Click the thing it sets off in the view." );
+		ImGui::TextColored( ImVec4( 1.0f, 0.85f, 0.2f, 1.0f ), "Click the thing in the view." );
 		ImGui::SameLine();
 		if( ImGui::SmallButton( "Cancel" ) )
 		{
 			linkPicking = false;
+			linkRuleKind = -1;
 		}
+		return;
 	}
-	else if( ImGui::Button( any ? ICON_PICK "  Set off something else too..." : ICON_PICK "  Pick what it sets off..." ) )
+	ImGui::SetNextItemWidth( -FLT_MIN );
+	if( ImGui::BeginCombo( "##add", dos.Num() > 0 ? "Do something else too..." : "Do...", ImGuiComboFlags_HeightLarge ) )
 	{
-		linkPicking = true;
-		linkSource = self;
-		Status( "Click what it should set off in the view: a mover, a door, a light, a speaker..." );
+		for( int k = 0; k < Rules::DO_NUM; k++ )
+		{
+			if( ImGui::Selectable( va( "%s...", Rules::DoWord( ( Rules::doKind_t )k ) ) ) )
+			{
+				linkPicking = true;
+				linkSource = self;
+				linkRuleKind = k;
+				Status( va( "%s what? Click it in the view.", Rules::DoWord( ( Rules::doKind_t )k ) ) );
+			}
+			if( ImGui::IsItemHovered() )
+			{
+				ImGui::SetTooltip( "%s", Rules::DoHelp( ( Rules::doKind_t )k ) );
+			}
+		}
+		ImGui::EndCombo();
 	}
-	UI::Tip( "Then click a mover, door, light, speaker or anything else in the view. A mover moves, a door opens, a light switches, a speaker plays" );
+	UI::Tip( "Pick what to do, then click the thing it's done to in the view" );
 }
 
 static bool IsTriggerZone( const idDeclEntityDef* def )
@@ -4160,7 +4239,12 @@ static void DrawTriggerZoneCard( idMapEntity* ent, const idDeclEntityDef* def )
 	args.Copy( def->dict );
 	args.Copy( ent->epairs );
 
-	DrawSetsOff( ent, "When the player walks in, it sets off" );
+	{
+		idDict whenArgs;
+		whenArgs.Copy( def->dict );
+		whenArgs.Copy( ent->epairs );
+		DrawRules( ent, Rules::WhenWords( whenArgs ) );
+	}
 
 	bool once = args.GetFloat( "wait", "0.5" ) < 0.0f;
 	if( ImGui::Checkbox( "Only the first time", &once ) )
@@ -4311,7 +4395,7 @@ static void DrawButtonCard( idMapEntity* ent, const idDeclEntityDef* def )
 		document.EndChange();
 	}
 	UI::Tip( "The word on the button's screen" );
-	DrawSetsOff( ent, "When pressed, it sets off" );
+	DrawRules( ent, "When it's pressed" );
 	UI::EndCard();
 }
 
@@ -9563,10 +9647,11 @@ static void DrawContextBar()
 	bool drawOptions = false;
 	if( linkPicking )
 	{
-		hint = "Click the thing this one should set off. Esc cancels.";
+		hint = linkRuleKind >= 0 ? "Click the thing to do it to. Esc cancels." : "Click the thing this one should set off. Esc cancels.";
 		if( ImGui::IsKeyPressed( ImGuiKey_Escape ) )
 		{
 			linkPicking = false;
+			linkRuleKind = -1;
 		}
 	}
 	else if( gizmoMode == GIZMO_BRUSH )
@@ -12322,7 +12407,72 @@ static void EditorLink_f( const idCmdArgs& args )
 		return;
 	}
 	linkSource = from;
+	linkRuleKind = -1;
 	FinishLinkPick( Selection( to ) );
+}
+
+// editorRule <from> <do> <to> [after <seconds>]: adds a Do to a thing's rule, as its card does
+static void EditorRule_f( const idCmdArgs& args )
+{
+	int kind = -1;
+	for( int k = 0; args.Argc() >= 4 && k < Rules::DO_NUM; k++ )
+	{
+		if( idStr::Icmp( args.Argv( 2 ), Rules::DoName( ( Rules::doKind_t )k ) ) == 0 )
+		{
+			kind = k;
+		}
+	}
+	const int from = args.Argc() >= 4 ? EntityIndexByName( args.Argv( 1 ) ) : -1;
+	const int to = args.Argc() >= 4 ? EntityIndexByName( args.Argv( 3 ) ) : -1;
+	if( kind < 0 || from <= 0 || to <= 0 )
+	{
+		common->Printf( "usage: editorRule <from name> setoff|hide|show|lock|unlock|fadeout|fadein <to name> [after <seconds>]
+" );
+		return;
+	}
+	linkSource = from;
+	linkRuleKind = kind;
+	FinishLinkPick( Selection( to ) );
+	if( args.Argc() >= 6 && idStr::Icmp( args.Argv( 4 ), "after" ) == 0 )
+	{
+		idMapEntity* ent = document.Map()->GetEntity( from );
+		idList<Rules::do_t> dos;
+		Rules::Read( ent, dos );
+		for( int i = dos.Num() - 1; i >= 0; i-- )
+		{
+			if( dos[i].kind == kind && dos[i].thing.Icmp( args.Argv( 3 ) ) == 0 )
+			{
+				Rules::do_t d = dos[i];
+				d.after = Max( 0.0f, ( float )atof( args.Argv( 5 ) ) );
+				document.BeginChange( "Rule wait" );
+				Rules::Replace( ent, dos[i], d );
+				document.EndChange();
+				break;
+			}
+		}
+	}
+}
+
+// editorListRules <name>: what a thing does when it goes off
+static void EditorListRules_f( const idCmdArgs& args )
+{
+	const int index = args.Argc() >= 2 ? EntityIndexByName( args.Argv( 1 ) ) : -1;
+	if( index <= 0 )
+	{
+		common->Printf( "usage: editorListRules <name>
+" );
+		return;
+	}
+	const idMapEntity* ent = document.Map()->GetEntity( index );
+	idList<Rules::do_t> dos;
+	Rules::Read( ent, dos );
+	for( int i = 0; i < dos.Num(); i++ )
+	{
+		common->Printf( "rule %s: %s [%s]
+", args.Argv( 1 ), Rules::Sentence( dos[i] ).c_str(), dos[i].key.c_str() );
+	}
+	common->Printf( "%s does %d things
+", args.Argv( 1 ), dos.Num() );
 }
 
 static void EditorPlace_f( const idCmdArgs& args )
@@ -12414,6 +12564,8 @@ static void RegisterProblemCommands()
 	cmdSystem->AddCommand( "editorLightKind", EditorLightKind_f, CMD_FL_SYSTEM, "makes a light a point or a spot light: editorLightKind <light name> point|spot" );
 	cmdSystem->AddCommand( "editorRagdoll", EditorRagdoll_f, CMD_FL_SYSTEM, "makes the selected model's thing a ragdoll, as its Model card's Falls like a ragdoll does: editorRagdoll on|off" );
 	cmdSystem->AddCommand( "editorRagdollInfo", EditorRagdollInfo_f, CMD_FL_SYSTEM, "prints a model's ragdoll: editorRagdollInfo <model name>" );
+	cmdSystem->AddCommand( "editorRule", EditorRule_f, CMD_FL_SYSTEM, "adds a Do to a thing's rule, as its card does: editorRule <from> <do> <to> [after <seconds>]" );
+	cmdSystem->AddCommand( "editorListRules", EditorListRules_f, CMD_FL_SYSTEM, "lists what a thing does when it goes off: editorListRules <name>" );
 	cmdSystem->AddCommand( "editorLink", EditorLink_f, CMD_FL_SYSTEM, "links one thing to another as the Links card's Link to... does: editorLink <from name> <to name>" );
 	cmdSystem->AddCommand( "editorPlace", EditorPlace_f, CMD_FL_SYSTEM, "adds a thing: editorPlace <classname> <x> <y> <z> [key value]..." );
 	cmdSystem->AddCommand( "editorSetKey", EditorSetKey_f, CMD_FL_SYSTEM, "changes a setting of the selected thing" );

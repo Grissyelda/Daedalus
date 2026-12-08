@@ -477,7 +477,7 @@ int Document::GroupSelection( const char* classname )
 			int thin = 0;
 			if( PrimitiveBounds( brush, b ) )
 			{
-				const idVec3 size = b.GetSize();
+				const idVec3 size = b[1] - b[0];
 				thin = ( size.x <= size.y && size.x <= size.z ) ? 0 : ( size.y <= size.z ? 1 : 2 );
 			}
 			for( int k = 0; k < brush->GetNumSides(); k++ )

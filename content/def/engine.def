@@ -153,6 +153,59 @@ entityDef speaker
 	"spawnclass"			"idSound"
 }
 
+// Rule helpers (decision record 0006): saving a level makes these from its rules, named
+// <owner>_ruleN and tagged rule_owner, and the editor takes them out again when the level
+// opens. They have no editor_usage, so they aren't offered as things to place. DOOM 3 has
+// its own with the same names and classes, so levels with rules play there too.
+entityDef trigger_relay
+{
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"spawnclass"			"idTrigger_Multi"
+	"wait"					"0"
+}
+
+entityDef target_remove
+{
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"spawnclass"			"idTarget_Remove"
+}
+
+entityDef target_show
+{
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"spawnclass"			"idTarget_Show"
+}
+
+entityDef target_lockdoor
+{
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"spawnclass"			"idTarget_LockDoor"
+}
+
+entityDef target_lightfadein
+{
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"spawnclass"			"idTarget_LightFadeIn"
+}
+
+entityDef target_lightfadeout
+{
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"spawnclass"			"idTarget_LightFadeOut"
+}
+
 // where a copy of a piece (prefab) sits in a level; the editor's handle on it. The game never spawns these.
 entityDef func_prefab
 {

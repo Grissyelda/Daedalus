@@ -22,6 +22,7 @@ or (at your option) any later version.
 #include "EditorProblems.h"
 #include "EditorPrefabs.h"
 #include "EditorImport.h"
+#include "EditorRules.h"
 #include "EditorIcons.h"
 #include "renderer/RenderCommon.h"
 
@@ -533,6 +534,35 @@ void CheckLevel( const idMapFile* map, levelKind_t kind, idList<problem_t>& out 
 				p.text = va( "\"%s\" links to \"%s\" (%s), but nothing has that name.", label.c_str(), kv->GetValue().c_str(), key.c_str() );
 				p.next = "Point the link at something that exists in the Inspector, or remove it.";
 				p.subject = key;
+				p.fix = FIX_REMOVE_KEY;
+			}
+		}
+
+		// rules: what they act on is there (decision record 0006)
+		for( int k = 0; k < ent->epairs.GetNumKeyVals(); k++ )
+		{
+			const idKeyValue* kv = ent->epairs.GetKeyVal( k );
+			if( !Rules::IsRuleKey( kv->GetKey() ) )
+			{
+				continue;
+			}
+			Rules::do_t d;
+			if( !Rules::Parse( kv->GetValue(), d ) )
+			{
+				problem_t& p = Add( out, SEV_WARNING, "bad_rule", Selection( e ) );
+				p.text = va( "\"%s\" has a rule this editor can't read (%s): \"%s\". It does nothing in the game.", label.c_str(), kv->GetKey().c_str(), kv->GetValue().c_str() );
+				p.next = "Remove it, or write it as the editor does: when triggered do hide crate1 after 2.";
+				p.subject = kv->GetKey();
+				p.fix = FIX_REMOVE_KEY;
+			}
+			else if( findName( d.thing ) < 0 )
+			{
+				idStr verb = Rules::DoWord( d.kind );
+				verb.ToLower();
+				problem_t& p = Add( out, SEV_WARNING, "broken_rule", Selection( e ) );
+				p.text = va( "\"%s\" would %s \"%s\", but nothing has that name.", label.c_str(), verb.c_str(), d.thing.c_str() );
+				p.next = "Pick something that exists on its card, or remove that line.";
+				p.subject = kv->GetKey();
 				p.fix = FIX_REMOVE_KEY;
 			}
 		}

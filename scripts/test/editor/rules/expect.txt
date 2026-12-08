@@ -1,0 +1,15 @@
+# a plain Set off is a target key; the other Dos and waits are rule keys
+rule zone_a: Set off lamp_c [target]
+rule zone_a: Hide lamp_a after 0.2 s [rule1]
+rule zone_a: Fade out lamp_b [rule2]
+rule zone_a: Hide lamp_a [rule3]
+Editor: zone_a already does that.
+zone_a does 4 things
+before: problems: 0 errors, 0 warnings
+# the helpers saved for the game are gone when the level opens again
+opened rules_test (9 entities)
+# a rule that names something gone is a problem
+after: problem: warning broken_rule [zone_a]
+!usage: editorRule
+!signal caught
+!Sys_Error
