@@ -92,6 +92,10 @@ for name in "${TESTS[@]}"; do
 		grep -E "^Editor: |problem|^rule|opened |ERROR" "$WORK/editor.log" | head -n 80
 		echo "----- warnings, other than missing pictures and fonts -----"
 		grep -E "WARNING" "$WORK/editor.log" | grep -v -E "Couldn't load image|Could not load font|OSPathToRelativePath" | head -n 30
+		if [ "$LOG" != "$WORK/editor.log" ]; then
+			echo "----- the game's errors and warnings -----"
+			grep -n -B 3 -A 3 -E "Error|ERROR|WARNING" "$LOG" | grep -v -E "Couldn't load image|Could not load font" | head -n 60
+		fi
 		echo "----- last 40 lines -----"
 		tail -n 40 "$LOG"
 		failed=1

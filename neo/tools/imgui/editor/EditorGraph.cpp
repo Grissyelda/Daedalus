@@ -1554,6 +1554,12 @@ int Expand( idMapFile* map, idStr& script )
 	}
 	script += "// Made by Daedalus from the level's graphs when it was saved. Don't change it here:\n";
 	script += "// it's made again on every save. Your own script goes in the level's .script file.\n\n";
+	// every event the rules use is declared here too: a project of our own has no doom_events.script,
+	// and declaring one again the same way over DOOM 3's is allowed
+	script += "scriptEvent void wait( float time );\n";
+	script += "scriptEvent void trigger( entity entityToTrigger );\n";
+	script += "scriptEvent float random( float range );\n";
+	script += "scriptEvent entity getEntity( string name );\n";
 	script += "scriptEvent float playerHas( string item );\n";
 	script += "scriptEvent void playLog( string who, string what );\n\n";
 	script += "namespace " RULES_NAMESPACE "\n{\n";
