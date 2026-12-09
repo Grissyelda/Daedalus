@@ -1,0 +1,29 @@
+# the game's events, with what they take and who has them
+event: wait | void wait( float number ) | sys
+event: getEntity | entity getEntity( string text ) | sys
+# the template, in the level's namespace
+script panel: maps/testmaps/script_test.script
+script 6: namespace map_script_test
+script 8: 	void main()
+function: map_script_test::main (line 8)
+# a new function, and a name that can't be one
+script: added map_script_test::open_up
+script: can't add 2bad
+function: map_script_test::open_up (line 13)
+Editor: saved maps/testmaps/script_test.script
+script: maps/testmaps/script_test.script compiles
+script: open_up found
+# the mistake, by the game's own compiler, and in Problems
+script: error in
+Unknown value "not_a_thing"
+broken: problem: error script_error
+script: undone
+fixed: problems: 0 errors
+# a card that runs a function the script lacks
+calls: problem: warning missing_function [zone_s]
+script 10: 		sys.println( "script main ran" );
+script 15: 		sys.println( "script ran open_up" );
+script 16: 		$lamp_s.hide();
+Editor: saved maps/testmaps/script_test.map
+!fixed: problem: error script_error
+!Error: file

@@ -537,6 +537,13 @@ public:
 	bool										CompileText( const char* source, const char* text, bool console );
 	const function_t*							CompileFunction( const char* functionName, const char* text );
 	void										CompileFile( const char* filename );
+	// Daedalus: every event a script can call, declared the way DOOM 3's script/doom_events.script does,
+	// for projects of our own; and for the editor, one line each: "name<TAB>declaration<TAB>who has it"
+	static idStr								EventDeclarations();
+	static void									EventList( idStrList& out );
+	// Daedalus: compiles a script to see whether it would, then forgets it again. Only while no level is
+	// loaded (the program is as it was at start-up then). False with the compiler's words and line if not
+	bool										CheckText( const char* source, const char* text, idStr& error, int& line );
 	void										BeginCompilation();
 	void										FinishCompilation();
 	void										DisassembleStatement( idFile* file, int instructionPointer ) const;

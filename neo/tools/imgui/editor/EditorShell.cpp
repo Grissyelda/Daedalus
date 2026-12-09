@@ -38,6 +38,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorRules.h"
 #include "EditorGraph.h"
 #include "EditorGraphView.h"
+#include "EditorScript.h"
 #include "EditorAssets.h"
 #include "EditorProfiler.h"
 
@@ -239,6 +240,7 @@ static const char* WINDOW_GAMES			= ICON_PLAY "  Your games###Your games";
 static const char* WINDOW_PLAY_LOG			= ICON_MODE_LOGIC "  Play log###Play log";
 static const char* WINDOW_PERFORMANCE		= ICON_SPARKLES "  Performance###Performance";
 static const char* WINDOW_GRAPH			= ICON_MODE_LOGIC "  Graph###Graph";
+static const char* WINDOW_SCRIPT		= ICON_ADVANCED "  Script###Script";
 
 static void OpenGraph( const char* owner );
 
@@ -664,6 +666,8 @@ idCVar editor_playLogFeed( "editor_playLogFeed", "1", CVAR_SYSTEM | CVAR_ARCHIVE
 
 static bool		showPerformance = false;
 static bool		showGraph = false;
+static bool		showScriptPanel = false;
+static void		OpenScriptPanel( const char* path, int line );
 static bool		focusPerformance = false;
 static idStr	heavyLevel;				// the level the Performance panel's heavy places are in
 
@@ -4344,10 +4348,102 @@ static bool DrawDoValue( Rules::do_t& d, int line )
 			}
 			break;
 		}
+		case Rules::ARG_FUNCTION:
+		{
+			// the level script's functions that take nothing; a new one; or any name, typed
+			idList<Script::function_t> functions;
+			Script::Functions( functions );
+			const bool missing = d.arg.Length() > 0 && !Script::HasFunction( d.arg ) && d.arg.Find( "::" ) >= 0 && idStr::Icmpn( d.arg, "map_", 4 ) == 0;
+			ImGui::SetNextItemWidth( Max( 160.0f, ImGui::GetContentRegionAvail().x - 34.0f ) );
+			if( missing )
+			{
+				ImGui::PushStyleColor( ImGuiCol_Text, UI::Warn() );
+			}
+			const bool opened = ImGui::BeginCombo( "##function", d.arg.Length() > 0 ? d.arg.c_str() : "Pick a function" );
+			if( missing )
+			{
+				ImGui::PopStyleColor();
+			}
+			UI::Mark( "script_function" );
+			if( opened )
+			{
+				for( int i = 0; i < functions.Num(); i++ )
+				{
+					if( !functions[i].takesNothing )
+					{
+						continue;
+					}
+					if( ImGui::Selectable( functions[i].name, functions[i].name.Cmp( d.arg ) == 0 ) )
+					{
+						d.arg = functions[i].name;
+						changed = true;
+					}
+					if( ImGui::IsItemHovered() )
+					{
+						ImGui::SetTooltip( "%s\nline %d of the level's script", functions[i].signature.c_str(), functions[i].line );
+					}
+				}
+				if( functions.Num() == 0 )
+				{
+					ImGui::TextDisabled( Script::LevelHasScript() ? "The level's script has no functions yet." : "The level has no script yet." );
+				}
+				ImGui::Separator();
+				if( UI::Depth() >= 2 )
+				{
+					static char name[64];
+					ImGui::SetNextItemWidth( 180.0f );
+					const bool enter = ImGui::InputTextWithHint( "##newfunction", "new_function_name", name, sizeof( name ), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CharsNoBlank );
+					ImGui::SameLine();
+					if( ( ImGui::Button( ICON_PLUS "  New function" ) || enter ) && name[0] != '\0' )
+					{
+						const idStr full = Script::AddFunction( name );
+						if( full.Length() > 0 )
+						{
+							d.arg = full;
+							changed = true;
+							name[0] = '\0';
+							showScriptPanel = true;
+							ImGui::SetWindowFocus( WINDOW_SCRIPT );
+							ImGui::CloseCurrentPopup();
+						}
+					}
+					// any other name: DOOM 3's own scripts have functions the level's doesn't
+					static char typed[128];
+					ImGui::SetNextItemWidth( 180.0f );
+					if( ImGui::InputTextWithHint( "##typedfunction", "or type one: map_x::name", typed, sizeof( typed ), ImGuiInputTextFlags_EnterReturnsTrue ) && typed[0] != '\0' )
+					{
+						d.arg = typed;
+						changed = true;
+						typed[0] = '\0';
+						ImGui::CloseCurrentPopup();
+					}
+				}
+				ImGui::EndCombo();
+			}
+			ImGui::SameLine();
+			if( UI::IconButton( va( "openscript%d", line ), ICON_ADVANCED, "Open the level's script at this function", false, Script::LevelHasScript() || UI::Depth() >= 2 ) )
+			{
+				showScriptPanel = true;
+				int at = 0;
+				for( int i = 0; i < functions.Num(); i++ )
+				{
+					if( functions[i].name.Cmp( d.arg ) == 0 )
+					{
+						at = functions[i].line;
+					}
+				}
+				Script::OpenLevel( at );
+				ImGui::SetWindowFocus( WINDOW_SCRIPT );
+			}
+			if( missing )
+			{
+				UI::Tip( "The level's script doesn't have this function: New function makes it." );
+			}
+			break;
+		}
 		case Rules::ARG_TEXT:
 		case Rules::ARG_LEVEL:
 		case Rules::ARG_KEYVAL:
-		case Rules::ARG_FUNCTION:
 		{
 			// typed text is kept per line while it's typed, and goes in when the field is left
 			static char buffer[256];
@@ -10704,7 +10800,7 @@ static void DrawViewOverlay()
 static void HandleShortcuts()
 {
 	ImGuiIO& io = ImGui::GetIO();
-	if( io.WantTextInput || ImGui::IsMouseDown( ImGuiMouseButton_Right ) )
+	if( io.WantTextInput || ImGui::IsMouseDown( ImGuiMouseButton_Right ) || Script::HasFocus() )
 	{
 		return;
 	}
@@ -12217,6 +12313,8 @@ static void RefreshProblems( bool force )
 	}
 	// the project's assets: unused, copied, changed at the source (decision record 0007)
 	Assets::Check( problems, false );
+	// the level's script: the last check's error, cards running functions it lacks (decision record 0009)
+	Script::AddProblems( map, problems );
 	// the heavy places found the last time this level was played
 	if( Profiler::HeavyPlaces().Num() > 0 && heavyLevel.Icmp( document.Name() ) == 0 )
 	{
@@ -12408,6 +12506,10 @@ static idStr FixLabel( const Problems::problem_t& p )
 			return ICON_OK "  Use the new name";
 		case Problems::FIX_SHOW_PERFORMANCE:
 			return ICON_FOCUS "  Look at them";
+		case Problems::FIX_OPEN_SCRIPT:
+			return ICON_ADVANCED "  Open the script";
+		case Problems::FIX_ADD_FUNCTION:
+			return UI::Depth() >= 2 ? ICON_PLUS "  Make it" : ICON_ADVANCED "  Open the script";
 		default:
 			return "";
 	}
@@ -12615,6 +12717,28 @@ static bool ApplyFix( const Problems::problem_t problem )		// a copy: fixing cha
 			showPerformance = true;
 			focusPerformance = true;
 			return false;
+		case Problems::FIX_OPEN_SCRIPT:
+		{
+			const int bar = problem.subject.Find( '|' );
+			const idStr path = bar >= 0 ? problem.subject.Left( bar ) : problem.subject;
+			OpenScriptPanel( path, bar >= 0 ? atoi( problem.subject.c_str() + bar + 1 ) : 0 );
+			return false;
+		}
+		case Problems::FIX_ADD_FUNCTION:
+		{
+			const int colons = problem.subject.Find( "::" );
+			const idStr name = colons >= 0 ? idStr( problem.subject.c_str() + colons + 2 ) : problem.subject;
+			if( UI::Depth() >= 2 && Script::AddFunction( name ).Length() > 0 )
+			{
+				showScriptPanel = true;
+				ImGui::SetWindowFocus( WINDOW_SCRIPT );
+			}
+			else
+			{
+				OpenScriptPanel( NULL, 0 );
+			}
+			return false;
+		}
 		case Problems::FIX_NEW_ASSET_ID:
 		{
 			idStr message;
@@ -13305,6 +13429,42 @@ static void DrawGraphPanel()
 		}
 	}
 	GraphView::Draw( WINDOW_GRAPH, &showGraph );
+}
+
+static void DrawScriptPanel()
+{
+	// the first time, it docks beside the Graph or the Content browser
+	if( ImGui::FindWindowByName( WINDOW_SCRIPT ) == NULL )
+	{
+		ImGuiWindow* beside = ImGui::FindWindowByName( WINDOW_GRAPH );
+		if( beside == NULL || beside->DockId == 0 )
+		{
+			beside = ImGui::FindWindowByName( WINDOW_CONTENT_BROWSER );
+		}
+		if( beside != NULL && beside->DockId != 0 )
+		{
+			ImGui::SetNextWindowDockID( beside->DockId, ImGuiCond_FirstUseEver );
+		}
+		else
+		{
+			ImGui::SetNextWindowSize( ImVec2( 900.0f, 560.0f ), ImGuiCond_FirstUseEver );
+		}
+	}
+	Script::Draw( WINDOW_SCRIPT, &showScriptPanel );
+}
+
+static void OpenScriptPanel( const char* path, int line )
+{
+	showScriptPanel = true;
+	if( path == NULL || path[0] == '\0' )
+	{
+		Script::OpenLevel( line );
+	}
+	else
+	{
+		Script::OpenFile( path, line );
+	}
+	ImGui::SetWindowFocus( WINDOW_SCRIPT );
 }
 
 static void OpenGraph( const char* owner )
@@ -14214,6 +14374,178 @@ static void EditorRulesScript_f( const idCmdArgs& args )
 	common->Printf( "saving makes %d helpers and %d lines of script\n", made, lines );
 }
 
+// the script panel's commands (decision record 0009). Text to put in is one quoted argument, with
+// \n and \t for new lines and tabs and ` for a double quote
+static idStr ScriptArgText( const char* text )
+{
+	idStr out;
+	for( const char* c = text; *c != '\0'; c++ )
+	{
+		if( c[0] == '\\' && c[1] == 'n' )
+		{
+			out += '\n';
+			c++;
+		}
+		else if( c[0] == '\\' && c[1] == 't' )
+		{
+			out += '\t';
+			c++;
+		}
+		else if( *c == '`' )
+		{
+			out += '"';
+		}
+		else
+		{
+			out += *c;
+		}
+	}
+	return out;
+}
+
+// editorScript [level|rules|<path>] [line]
+static void EditorScript_f( const idCmdArgs& args )
+{
+	if( !document.IsOpen() )
+	{
+		common->Printf( "usage: editorScript [level|rules|<path>] [line], with a level open\n" );
+		return;
+	}
+	if( UI::Depth() < 2 )
+	{
+		UI::SetDepth( 2 );
+	}
+	const char* which = args.Argc() >= 2 ? args.Argv( 1 ) : "level";
+	const int line = args.Argc() >= 3 ? atoi( args.Argv( 2 ) ) : 0;
+	showScriptPanel = true;
+	if( idStr::Icmp( which, "level" ) == 0 )
+	{
+		Script::OpenLevel( line );
+	}
+	else if( idStr::Icmp( which, "rules" ) == 0 )
+	{
+		Script::OpenRules( line );
+	}
+	else
+	{
+		Script::OpenFile( which, line );
+	}
+	common->Printf( "script panel: %s\n", Script::CurrentPath().c_str() );
+}
+
+static void EditorScriptInsert_f( const idCmdArgs& args )
+{
+	if( args.Argc() != 2 )
+	{
+		common->Printf( "usage: editorScriptInsert \"text\" (\\n new line, \\t tab, ` for a double quote)\n" );
+		return;
+	}
+	Script::Insert( ScriptArgText( args.Argv( 1 ) ) );
+}
+
+static void EditorScriptGoto_f( const idCmdArgs& args )
+{
+	if( args.Argc() != 2 )
+	{
+		common->Printf( "usage: editorScriptGoto <line>\n" );
+		return;
+	}
+	Script::GoToLine( atoi( args.Argv( 1 ) ) );
+}
+
+static void EditorScriptFind_f( const idCmdArgs& args )
+{
+	if( args.Argc() != 2 )
+	{
+		common->Printf( "usage: editorScriptFind \"text\"\n" );
+		return;
+	}
+	common->Printf( "script: %s %s\n", args.Argv( 1 ), Script::Find( ScriptArgText( args.Argv( 1 ) ) ) ? "found" : "not found" );
+}
+
+static void EditorScriptUndo_f( const idCmdArgs& args )
+{
+	common->Printf( "script: %s\n", Script::Undo() ? "undone" : "nothing to undo" );
+}
+
+static void EditorScriptSave_f( const idCmdArgs& args )
+{
+	Script::SaveAll();
+}
+
+static void EditorScriptCheck_f( const idCmdArgs& args )
+{
+	Script::Check();
+}
+
+static void EditorScriptText_f( const idCmdArgs& args )
+{
+	const idStr text = Script::Text();
+	idStr line;
+	int number = 1;
+	for( int i = 0; i <= text.Length(); i++ )
+	{
+		if( i == text.Length() || text[i] == '\n' )
+		{
+			common->Printf( "script %d: %s\n", number++, line.c_str() );
+			line.Clear();
+		}
+		else
+		{
+			line.Append( text[i] );
+		}
+	}
+}
+
+static void EditorScriptFunctions_f( const idCmdArgs& args )
+{
+	idList<Script::function_t> functions;
+	Script::Functions( functions );
+	for( int i = 0; i < functions.Num(); i++ )
+	{
+		common->Printf( "function: %s (line %d%s)\n", functions[i].name.c_str(), functions[i].line, functions[i].takesNothing ? "" : ", takes values" );
+	}
+	common->Printf( "%d functions\n", functions.Num() );
+}
+
+static void EditorScriptNewFunction_f( const idCmdArgs& args )
+{
+	if( args.Argc() != 2 )
+	{
+		common->Printf( "usage: editorScriptNewFunction <name>\n" );
+		return;
+	}
+	if( UI::Depth() < 2 )
+	{
+		UI::SetDepth( 2 );
+	}
+	showScriptPanel = true;
+	if( Script::AddFunction( args.Argv( 1 ) ).Length() == 0 )
+	{
+		common->Printf( "script: can't add %s\n", args.Argv( 1 ) );
+	}
+}
+
+// editorScriptEvents <start>: the game's script events whose names start so
+static void EditorScriptEvents_f( const idCmdArgs& args )
+{
+	idStrList events;
+	gameEdit->ScriptEvents( events );
+	const char* start = args.Argc() >= 2 ? args.Argv( 1 ) : "";
+	int shown = 0;
+	for( int i = 0; i < events.Num(); i++ )
+	{
+		if( idStr::Icmpn( events[i], start, idStr::Length( start ) ) == 0 )
+		{
+			idStr line = events[i];
+			line.Replace( "\t", " | " );
+			common->Printf( "event: %s\n", line.c_str() );
+			shown++;
+		}
+	}
+	common->Printf( "%d of %d events\n", shown, events.Num() );
+}
+
 static void EditorPlace_f( const idCmdArgs& args )
 {
 	if( args.Argc() < 5 || ( args.Argc() - 5 ) % 2 != 0 || !document.IsOpen() )
@@ -14322,6 +14654,17 @@ static void RegisterProblemCommands()
 	cmdSystem->AddCommand( "editorGraph", EditorGraph_f, CMD_FL_SYSTEM, "shows a thing's graph in the Graph panel: editorGraph <owner>" );
 	cmdSystem->AddCommand( "editorListGraph", EditorListGraph_f, CMD_FL_SYSTEM, "lists a thing's graph and its keys: editorListGraph <owner>" );
 	cmdSystem->AddCommand( "editorRulesScript", EditorRulesScript_f, CMD_FL_SYSTEM, "prints what saving writes in the level's rules script" );
+	cmdSystem->AddCommand( "editorScript", EditorScript_f, CMD_FL_SYSTEM, "opens the Script panel: editorScript [level|rules|<path>] [line]" );
+	cmdSystem->AddCommand( "editorScriptInsert", EditorScriptInsert_f, CMD_FL_SYSTEM, "types into the Script panel at its cursor: editorScriptInsert \"text\"" );
+	cmdSystem->AddCommand( "editorScriptGoto", EditorScriptGoto_f, CMD_FL_SYSTEM, "puts the Script panel's cursor on a line" );
+	cmdSystem->AddCommand( "editorScriptFind", EditorScriptFind_f, CMD_FL_SYSTEM, "finds text in the Script panel" );
+	cmdSystem->AddCommand( "editorScriptUndo", EditorScriptUndo_f, CMD_FL_SYSTEM, "undoes the Script panel's last change" );
+	cmdSystem->AddCommand( "editorScriptSave", EditorScriptSave_f, CMD_FL_SYSTEM, "saves the Script panel's files and checks the level's script" );
+	cmdSystem->AddCommand( "editorScriptCheck", EditorScriptCheck_f, CMD_FL_SYSTEM, "checks the level's script with the game's compiler" );
+	cmdSystem->AddCommand( "editorScriptText", EditorScriptText_f, CMD_FL_SYSTEM, "prints the Script panel's text, line by line" );
+	cmdSystem->AddCommand( "editorScriptFunctions", EditorScriptFunctions_f, CMD_FL_SYSTEM, "lists the level script's functions" );
+	cmdSystem->AddCommand( "editorScriptNewFunction", EditorScriptNewFunction_f, CMD_FL_SYSTEM, "adds a function to the level's script: editorScriptNewFunction <name>" );
+	cmdSystem->AddCommand( "editorScriptEvents", EditorScriptEvents_f, CMD_FL_SYSTEM, "lists the game's script events: editorScriptEvents [start of a name]" );
 	cmdSystem->AddCommand( "editorLink", EditorLink_f, CMD_FL_SYSTEM, "links one thing to another as the Links card's Link to... does: editorLink <from name> <to name>" );
 	cmdSystem->AddCommand( "editorPlace", EditorPlace_f, CMD_FL_SYSTEM, "adds a thing: editorPlace <classname> <x> <y> <z> [key value]..." );
 	cmdSystem->AddCommand( "editorSetKey", EditorSetKey_f, CMD_FL_SYSTEM, "changes a setting of the selected thing" );
@@ -14538,6 +14881,7 @@ void DrawMainMenuBar()
 		ImGui::MenuItem( WINDOW_PLAY_LOG, NULL, &showPlayLog );
 		ImGui::MenuItem( WINDOW_PERFORMANCE, NULL, &showPerformance );
 		ImGui::MenuItem( WINDOW_GRAPH, NULL, &showGraph );
+		ImGui::MenuItem( WINDOW_SCRIPT, NULL, &showScriptPanel );
 		ImGui::MenuItem( WINDOW_MATERIAL, NULL, &showMaterialPanel );
 		ImGui::MenuItem( WINDOW_GAMES, NULL, &showGames );
 		{
@@ -14936,6 +15280,10 @@ void Draw( unsigned int mainDockSpaceId )
 	if( showGraph )
 	{
 		DrawGraphPanel();
+	}
+	if( showScriptPanel )
+	{
+		DrawScriptPanel();
 	}
 	if( showMaterialPanel )
 	{

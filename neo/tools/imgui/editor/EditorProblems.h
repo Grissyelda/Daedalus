@@ -66,7 +66,9 @@ enum fix_t
 	FIX_NEW_ASSET_ID,		// give the asset whose file is subject an id of its own
 	FIX_REIMPORT,			// bring the model named subject in again
 	FIX_USE_RENAMED,		// point every use of subject (a model, sound or material) at its new name
-	FIX_SHOW_PERFORMANCE	// open Performance, with the heavy places found while playing
+	FIX_SHOW_PERFORMANCE,	// open Performance, with the heavy places found while playing
+	FIX_OPEN_SCRIPT,		// open the script named by subject ("path|line") at its line
+	FIX_ADD_FUNCTION		// add the function named by subject to the level's script
 };
 
 struct problem_t

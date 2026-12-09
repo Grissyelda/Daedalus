@@ -309,6 +309,11 @@ public:
 	virtual int					PlayLogLines( int from, idStrList& lines ) const;
 	// Daedalus: graph nodes that went off ("<owner>	<node>"), every time; returns how many there have been
 	virtual int					PlayNodeLines( int from, idStrList& lines ) const;
+	// Daedalus: every script event, "name<TAB>declaration<TAB>who has it", for the script view
+	virtual void				ScriptEvents( idStrList& out ) const;
+	// Daedalus: whether a script compiles, by the game's own compiler; only while no level is loaded
+	// (false with "playing" in error otherwise). error and line say what's wrong
+	virtual bool				ScriptCheck( const char* source, const char* text, idStr& error, int& line ) const;
 
 	// In game map editing support.
 	virtual const idDict* 		MapGetEntityDict( const char* name ) const;

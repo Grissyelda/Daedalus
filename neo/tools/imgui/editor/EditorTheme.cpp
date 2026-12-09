@@ -169,6 +169,19 @@ static void LoadFonts()
 	big.OversampleV = 2;
 	fonts[FONT_ICON] = AddFont( "editor/fonts/lucide.ttf", idMath::Rint( 22.0f * scale ), IconRanges(), big );
 
+	// code: a monospace font if the content has one, else ImGui's own ProggyClean, which is
+	// drawn for 13 px and stays sharp at whole multiples of it
+	if( fileSystem->ReadFile( "editor/fonts/code.ttf", NULL, NULL ) > 0 )
+	{
+		fonts[FONT_CODE] = AddFont( "editor/fonts/code.ttf", idMath::Rint( 14.0f * scale ), TEXT_RANGES, ImFontConfig() );
+	}
+	if( fonts[FONT_CODE] == NULL )
+	{
+		ImFontConfig proggy;
+		proggy.SizePixels = 13.0f * Max( 1.0f, ( float )idMath::Rint( scale ) );
+		fonts[FONT_CODE] = io.Fonts->AddFontDefault( &proggy );
+	}
+
 	for( int i = 0; i < FONT_COUNT; i++ )
 	{
 		if( fonts[i] == NULL )

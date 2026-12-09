@@ -1178,6 +1178,27 @@ int idGameEdit::PlayNodeLines( int from, idStrList& lines ) const
 
 /*
 ================
+Daedalus: the script view
+================
+*/
+void idGameEdit::ScriptEvents( idStrList& out ) const
+{
+	idProgram::EventList( out );
+}
+
+bool idGameEdit::ScriptCheck( const char* source, const char* text, idStr& error, int& line ) const
+{
+	line = 0;
+	if( gameLocal.GameState() != GAMESTATE_NOMAP )
+	{
+		error = "playing";
+		return false;
+	}
+	return gameLocal.program.CheckText( source, text, error, line );
+}
+
+/*
+================
 idGameEdit::PlayerTeleport
 
 Daedalus: Play from the editor camera

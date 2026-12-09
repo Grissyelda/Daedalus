@@ -92,6 +92,31 @@ void idWorldspawn::Spawn()
 
 		// call the main function by default
 		func = gameLocal.program.FindFunction( "main" );
+
+		// Daedalus: a level's script made in the editor keeps to its own namespace, map_<level>
+		// (decision record 0009), so its main() runs too, unless a "call" key already runs it
+		if( func == NULL )
+		{
+			idStr file = gameLocal.GetMapName();
+			file.StripPath();
+			file.StripFileExtension();
+			idStr space = "map_";
+			for( int i = 0; i < file.Length(); i++ )
+			{
+				const char c = file[i];
+				space += ( idStr::CharIsAlpha( c ) || idStr::CharIsNumeric( c ) || c == '_' ) ? idStr::ToLower( c ) : '_';
+			}
+			const idStr levelMain = space + "::main";
+			bool called = false;
+			for( const idKeyValue* call = spawnArgs.MatchPrefix( "call" ); call != NULL; call = spawnArgs.MatchPrefix( "call", call ) )
+			{
+				called = called || call->GetValue().Icmp( levelMain ) == 0;
+			}
+			if( !called )
+			{
+				func = gameLocal.program.FindFunction( levelMain );
+			}
+		}
 		if( func != NULL )
 		{
 			thread = new idThread( func );

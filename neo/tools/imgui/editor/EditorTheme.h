@@ -54,6 +54,7 @@ enum font_t
 	FONT_TITLE,		// bigger SemiBold: dialog titles, the selection's name
 	FONT_SMALL,		// small Inter: tile labels, badges
 	FONT_ICON,		// big icons for tool tiles
+	FONT_CODE,		// monospace: the script view
 	FONT_COUNT
 };
 

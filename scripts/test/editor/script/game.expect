@@ -1,0 +1,9 @@
+# the level's own script runs: main() when the level starts (map_<level>::main), and the card's function
+seconds for dmap
+SpawnPlayer: 0
+script main ran
+script ran open_up
+!Error: file
+!signal caught
+!Sys_Error
+!calls unknown function

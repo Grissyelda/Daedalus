@@ -2305,6 +2305,11 @@ void idProgram::Startup( const char* defaultScript )
 	// load the default script
 	if( defaultScript && *defaultScript )
 	{
+		// Daedalus: a project of our own has no doom_events.script, so the game declares its events itself
+		if( idStr::Icmp( defaultScript, "script/doom_main.script" ) != 0 )
+		{
+			CompileText( "script/daedalus_events.script", EventDeclarations(), false );
+		}
 		CompileFile( defaultScript );
 
 		// Daedalus: Resurrection of Evil's game code compiled script/<game>_main.script after
@@ -2316,6 +2321,233 @@ void idProgram::Startup( const char* defaultScript )
 	}
 
 	FinishCompilation();
+}
+
+/*
+================
+Daedalus: script events
+================
+*/
+static const char* EventArgType( char c )
+{
+	switch( c )
+	{
+		case D_EVENT_INTEGER:
+		case D_EVENT_FLOAT:
+			return "float";
+		case D_EVENT_VECTOR:
+			return "vector";
+		case D_EVENT_STRING:
+			return "string";
+		case D_EVENT_ENTITY:
+		case D_EVENT_ENTITY_NULL:
+			return "entity";
+		case D_EVENT_VOID:
+			return "void";
+		default:
+			return NULL;
+	}
+}
+
+static const char* EventArgName( char c )
+{
+	switch( c )
+	{
+		case D_EVENT_INTEGER:
+		case D_EVENT_FLOAT:
+			return "number";
+		case D_EVENT_VECTOR:
+			return "vec";
+		case D_EVENT_STRING:
+			return "text";
+		case D_EVENT_ENTITY:
+		case D_EVENT_ENTITY_NULL:
+			return "thing";
+		default:
+			return "value";
+	}
+}
+
+// "float random( float number )", or empty when script can't call it
+static idStr EventDeclaration( const idEventDef* ev )
+{
+	const char* name = ev->GetName();
+	if( name == NULL || !( idStr::CharIsAlpha( name[0] ) ) )
+	{
+		return "";
+	}
+	for( const char* c = name; *c != '\0'; c++ )
+	{
+		if( !idStr::CharIsAlpha( *c ) && !idStr::CharIsNumeric( *c ) && *c != '_' )
+		{
+			return "";
+		}
+	}
+	const char* returns = EventArgType( ev->GetReturnType() );
+	if( returns == NULL )
+	{
+		return "";
+	}
+	const char* format = ev->GetArgFormat();
+	const int count = idStr::Length( format );
+	idStr out = va( "%s %s(", returns, name );
+	for( int i = 0; i < count; i++ )
+	{
+		const char* type = EventArgType( format[i] );
+		if( type == NULL || idStr::Cmp( type, "void" ) == 0 )
+		{
+			return "";
+		}
+		// the same kind twice: numbered
+		int same = 0;
+		int seen = 0;
+		for( int j = 0; j < count; j++ )
+		{
+			if( EventArgName( format[j] ) == EventArgName( format[i] ) )
+			{
+				same++;
+				if( j < i )
+				{
+					seen++;
+				}
+			}
+		}
+		out += i == 0 ? " " : ", ";
+		out += type;
+		out += " ";
+		out += EventArgName( format[i] );
+		if( same > 1 )
+		{
+			out += va( "%d", seen + 1 );
+		}
+	}
+	out += count > 0 ? " )" : ")";
+	return out;
+}
+
+idStr idProgram::EventDeclarations()
+{
+	idStr out = "// every event a script can call, declared by the game (Daedalus)\n";
+	for( int i = 0; i < idEventDef::NumEventCommands(); i++ )
+	{
+		const idStr declaration = EventDeclaration( idEventDef::GetEventCommand( i ) );
+		if( declaration.Length() > 0 )
+		{
+			out += "scriptEvent ";
+			out += declaration;
+			out += ";\n";
+		}
+	}
+	return out;
+}
+
+void idProgram::EventList( idStrList& out )
+{
+	out.Clear();
+	const int count = idEventDef::NumEventCommands();
+	idStrList owners;
+	owners.SetNum( count );
+	// who has each: the classes that bring it in, not every class after them
+	for( int t = 0; t < idClass::GetNumTypes(); t++ )
+	{
+		const idTypeInfo* type = idClass::GetType( t );
+		if( type == NULL || type->eventCallbacks == NULL )
+		{
+			continue;
+		}
+		for( int j = 0; type->eventCallbacks[j].event != NULL; j++ )
+		{
+			const idEventDef* ev = type->eventCallbacks[j].event;
+			if( type->super != NULL && type->super->RespondsTo( *ev ) )
+			{
+				continue;
+			}
+			const int num = ev->GetEventNum();
+			if( num < 0 || num >= count )
+			{
+				continue;
+			}
+			const char* who = type->classname;
+			if( idStr::Cmp( who, "idThread" ) == 0 )
+			{
+				who = "sys";
+			}
+			else if( idStr::Cmp( who, "idEntity" ) == 0 || idStr::Cmp( who, "idClass" ) == 0 )
+			{
+				who = "any thing";
+			}
+			else if( who[0] == 'i' && who[1] == 'd' )
+			{
+				who += 2;
+			}
+			if( owners[num].Find( who ) < 0 )
+			{
+				if( owners[num].Length() > 0 )
+				{
+					owners[num] += ", ";
+				}
+				owners[num] += who;
+			}
+		}
+	}
+	for( int i = 0; i < count; i++ )
+	{
+		const idEventDef* ev = idEventDef::GetEventCommand( i );
+		const idStr declaration = EventDeclaration( ev );
+		if( declaration.Length() == 0 || owners[i].Length() == 0 )
+		{
+			continue;
+		}
+		out.Append( va( "%s\t%s\t%s", ev->GetName(), declaration.c_str(), owners[i].c_str() ) );
+	}
+}
+
+/*
+================
+Daedalus: idProgram::CheckText
+================
+*/
+bool idProgram::CheckText( const char* source, const char* text, idStr& error, int& line )
+{
+	error.Clear();
+	line = 0;
+	idCompiler compiler;
+	const idStr ospath = fileSystem->RelativePathToOSPath( source );
+	filenum = GetFilenum( ospath );
+	bool ok = true;
+#if defined(USE_EXCEPTIONS)
+	try
+	{
+		compiler.CompileFile( text, ospath.c_str(), false );
+		for( int i = 0; i < varDefs.Num(); i++ )
+		{
+			const idVarDef* def = varDefs[ i ];
+			if( ( def->Type() == ev_function ) && ( ( def->scope->Type() == ev_namespace ) || def->scope->TypeDef()->Inherits( &type_object ) ) )
+			{
+				if( !def->value.functionPtr->eventdef && !def->value.functionPtr->firstStatement )
+				{
+					throw idCompileError( va( "function %s was not defined", def->GlobalName().c_str() ) );
+				}
+			}
+		}
+	}
+	catch( idCompileError& err )
+	{
+		error = err.GetError();
+		ok = false;
+	}
+#else
+	ok = CompileText( source, text, true );
+#endif
+	// back as it was at start-up
+	Restart();
+	error.StripTrailingWhitespace();
+	const int at = error.Find( ", line " );
+	if( at >= 0 )
+	{
+		line = atoi( error.c_str() + at + 7 );
+	}
+	return ok;
 }
 
 /*

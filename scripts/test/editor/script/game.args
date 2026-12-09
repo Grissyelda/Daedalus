@@ -1,0 +1,1 @@
++set g_playLog 1 +set g_debugTriggers 1 +dmap testmaps/script_test +map testmaps/script_test +wait 200
