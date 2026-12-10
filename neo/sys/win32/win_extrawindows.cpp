@@ -385,6 +385,10 @@ void Sys_ExtraWindowFocus( void* handle )
 		SetForegroundWindow( hwnd );	// queued to the window's thread; keyboard focus follows it
 		return;
 	}
+	if( win_background.GetBool() )
+	{
+		return;	// Daedalus: running beside other work: never take the keyboard
+	}
 	BringWindowToTop( hwnd );
 	SetForegroundWindow( hwnd );
 	SetFocus( hwnd );

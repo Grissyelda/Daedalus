@@ -134,5 +134,8 @@ struct Win32Vars_t
 };
 
 extern Win32Vars_t	win32;
+extern idCVar win_startX;
+extern idCVar win_startY;
+extern idCVar win_background;
 
 #endif /* !__WIN_LOCAL_H__ */

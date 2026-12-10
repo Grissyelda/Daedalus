@@ -750,6 +750,12 @@ bool DeviceManager::CreateWindowDeviceAndSwapChain( const glimpParms_t& parms, c
 		{
 			return false;
 		}
+		// Daedalus: a window that starts somewhere else (another monitor), for tests run beside other work
+		if( win_startX.GetInteger() >= 0 && win_startY.GetInteger() >= 0 )
+		{
+			x = win_startX.GetInteger();
+			y = win_startY.GetInteger();
+		}
 	}
 
 	int	stylebits;
@@ -792,7 +798,16 @@ bool DeviceManager::CreateWindowDeviceAndSwapChain( const glimpParms_t& parms, c
 	DragAcceptFiles( win32.hWnd, TRUE );
 
 	// Daedalus: the editor opens maximized, like other editors
-	ShowWindow( win32.hWnd, ( parms.fullScreen == 0 && cvarSystem->GetCVarBool( "editor" ) ) ? SW_MAXIMIZE : SW_SHOW );
+	if( win_background.GetBool() )
+	{
+		// Daedalus: shown without taking the keyboard from what the user is doing
+		ShowWindow( win32.hWnd, ( parms.fullScreen == 0 && cvarSystem->GetCVarBool( "editor" ) ) ? SW_SHOWMAXIMIZED : SW_SHOWNOACTIVATE );
+		SetWindowPos( win32.hWnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE );
+	}
+	else
+	{
+		ShowWindow( win32.hWnd, ( parms.fullScreen == 0 && cvarSystem->GetCVarBool( "editor" ) ) ? SW_MAXIMIZE : SW_SHOW );
+	}
 	UpdateWindow( win32.hWnd );
 	common->Printf( "...created window @ %d,%d (%dx%d)\n", x, y, w, h );
 
@@ -824,8 +839,11 @@ bool DeviceManager::CreateWindowDeviceAndSwapChain( const glimpParms_t& parms, c
 		return false;
 	}
 
-	SetForegroundWindow( win32.hWnd );
-	SetFocus( win32.hWnd );
+	if( !win_background.GetBool() )
+	{
+		SetForegroundWindow( win32.hWnd );
+		SetFocus( win32.hWnd );
+	}
 
 	return true;
 }
