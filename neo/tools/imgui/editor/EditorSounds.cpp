@@ -795,7 +795,8 @@ bool Import( const char* osPath, const char* name, idStr& message, bool& existed
 		message = error;
 		return false;
 	}
-	message = va( "%s the sound %s: %.1f s, %s%s.", existedBefore ? "Updated" : "Brought in", name, s.seconds, pcm.channels > 1 ? "stereo" : "mono", s.ogg ? va( ", saved as Ogg (quality %d)", s.quality ) : "" );
+	const idStr savedAs = s.ogg ? idStr( va( ", saved as Ogg (quality %d)", s.quality ) ) : idStr();
+	message = va( "%s the sound %s: %.1f s, %s%s.", existedBefore ? "Updated" : "Brought in", name, s.seconds, pcm.channels > 1 ? "stereo" : "mono", savedAs.c_str() );
 	return true;
 }
 
