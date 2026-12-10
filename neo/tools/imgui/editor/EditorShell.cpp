@@ -11156,6 +11156,17 @@ bool IsPlayPaused()
 	return IsEditorMode() && IsPlaying() && playPaused;
 }
 
+// a script error the game stopped on: Problems and the Script panel show it at the next frame
+static bool scriptErrorShown = true;
+
+void NoteGameError( const char* message )
+{
+	if( IsEditorMode() && message != NULL && Script::NoteGameError( message ) )
+	{
+		scriptErrorShown = false;
+	}
+}
+
 /*
 ===============================================================================
 
@@ -13450,6 +13461,7 @@ static void DrawScriptPanel()
 			ImGui::SetNextWindowSize( ImVec2( 900.0f, 560.0f ), ImGuiCond_FirstUseEver );
 		}
 	}
+	Script::SetSelectThing( GraphSelectThing );
 	Script::Draw( WINDOW_SCRIPT, &showScriptPanel );
 }
 
@@ -14473,6 +14485,17 @@ static void EditorScriptSave_f( const idCmdArgs& args )
 	Script::SaveAll();
 }
 
+// editorScriptGameError "message": as if the game had stopped on it (for tests)
+static void EditorScriptGameError_f( const idCmdArgs& args )
+{
+	if( args.Argc() != 2 )
+	{
+		common->Printf( "usage: editorScriptGameError \"message\"\n" );
+		return;
+	}
+	NoteGameError( ScriptArgText( args.Argv( 1 ) ) );
+}
+
 static void EditorScriptCheck_f( const idCmdArgs& args )
 {
 	Script::Check();
@@ -14660,6 +14683,7 @@ static void RegisterProblemCommands()
 	cmdSystem->AddCommand( "editorScriptFind", EditorScriptFind_f, CMD_FL_SYSTEM, "finds text in the Script panel" );
 	cmdSystem->AddCommand( "editorScriptUndo", EditorScriptUndo_f, CMD_FL_SYSTEM, "undoes the Script panel's last change" );
 	cmdSystem->AddCommand( "editorScriptSave", EditorScriptSave_f, CMD_FL_SYSTEM, "saves the Script panel's files and checks the level's script" );
+	cmdSystem->AddCommand( "editorScriptGameError", EditorScriptGameError_f, CMD_FL_SYSTEM, "as if the game had stopped on this error (for tests)" );
 	cmdSystem->AddCommand( "editorScriptCheck", EditorScriptCheck_f, CMD_FL_SYSTEM, "checks the level's script with the game's compiler" );
 	cmdSystem->AddCommand( "editorScriptText", EditorScriptText_f, CMD_FL_SYSTEM, "prints the Script panel's text, line by line" );
 	cmdSystem->AddCommand( "editorScriptFunctions", EditorScriptFunctions_f, CMD_FL_SYSTEM, "lists the level script's functions" );
@@ -15134,6 +15158,15 @@ void Draw( unsigned int mainDockSpaceId )
 	RegisterCommands();
 	BuildUpdate();
 	Sys_FileDropped = FileDropped;
+	if( !scriptErrorShown && !IsPlaying() && document.IsOpen() )
+	{
+		// the game stopped on a script error: its line, and the row in Problems
+		scriptErrorShown = true;
+		const Script::check_t& error = Script::LastCheck();
+		OpenScriptPanel( error.file, error.line );
+		showProblems = true;
+		RefreshProblems( true );
+	}
 	ModelsUpdate();
 	MaterialsUpdate();
 	RefreshProblems( false );

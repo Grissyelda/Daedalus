@@ -62,7 +62,11 @@ struct check_t
 	idStr	file;			// the file the error is in
 	int		line = 0;		// counted from 1; 0 when the compiler didn't say
 	idStr	error;			// the compiler's words, file and line taken off
+	bool	playing = false;	// the game stopped on it while playing, rather than a check
 };
+
+// how the panel shows a $thing (Ctrl+click, F12) in the view: the shell's
+void		SetSelectThing( void ( *select )( const char* name ) );
 
 void		Draw( const char* title, bool* open );
 bool		HasFocus();
@@ -90,6 +94,9 @@ bool		AnyUnsaved();
 // the game's compiler on the level's script as it stands (only while nothing plays)
 const check_t& Check();
 const check_t& LastCheck();
+// an error the game stopped on while playing; true when it was a script's ("Error: file f, line n: ..."
+// from the compiler, "f(n): Thread 't': ..." from a running script)
+bool		NoteGameError( const char* message );
 
 // for commands and tests
 void		Insert( const char* text );

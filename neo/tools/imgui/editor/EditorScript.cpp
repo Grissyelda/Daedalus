@@ -68,6 +68,7 @@ static idStr			levelPath;
 static idStr			openLevel;			// the level the tabs belong to
 static bool				focused = false;
 static char				newFunction[64] = {};
+static void ( *selectThing )( const char* name ) = NULL;
 static bool				newFunctionOpen = false;
 
 // what completes: the game's events (once), the level's things (when the level changes)
@@ -587,6 +588,12 @@ static void ShowMarks()
 	}
 }
 
+// a full path ("C:/..." or "/home/..."), not one the game's folders are searched for
+static bool IsOSPath( const char* path )
+{
+	return path[0] == '/' || ( path[0] != '\0' && path[1] == ':' );
+}
+
 const check_t& Check()
 {
 	lastCheck = check_t();
@@ -619,7 +626,7 @@ const check_t& Check()
 		{
 			idStr path = words.Mid( file + 5, comma - file - 5 );
 			path.BackSlashesToSlashes();
-			const char* relative = fileSystem->OSPathToRelativePath( path );
+			const char* relative = IsOSPath( path ) ? fileSystem->OSPathToRelativePath( path ) : "";
 			lastCheck.file = ( relative != NULL && relative[0] != '\0' ) ? relative : path.c_str();
 		}
 		else
@@ -646,6 +653,56 @@ const check_t& Check()
 const check_t& LastCheck()
 {
 	return lastCheck;
+}
+
+bool NoteGameError( const char* message )
+{
+	idStr text = message;
+	text.StripTrailingWhitespace();
+	idStr path;
+	int line = 0;
+	idStr words;
+	const int file = text.Find( "file " );
+	const int comma = text.Find( ", line " );
+	if( idStr::Icmpn( text, "Error: file ", 12 ) == 0 && comma > file )
+	{
+		// the compiler's
+		path = text.Mid( file + 5, comma - file - 5 );
+		line = atoi( text.c_str() + comma + 7 );
+		const int colon = text.Find( ": ", true, comma );
+		words = colon >= 0 ? text.c_str() + colon + 2 : text.c_str();
+	}
+	else
+	{
+		// a running script's: "maps/x.script(12): Thread 'main': words"
+		const int thread = text.Find( "): Thread '" );
+		int open = thread - 1;
+		while( open >= 0 && text[open] != '(' )
+		{
+			open--;
+		}
+		if( thread < 0 || open < 0 )
+		{
+			return false;
+		}
+		path = text.Left( open );
+		line = atoi( text.c_str() + open + 1 );
+		const int close = text.Find( "': ", true, thread + 11 );
+		words = close >= 0 ? text.c_str() + close + 3 : text.c_str() + thread + 3;
+		words = idStr( "running " ) + words;
+	}
+	path.BackSlashesToSlashes();
+	const char* relative = IsOSPath( path ) ? fileSystem->OSPathToRelativePath( path ) : "";
+	lastCheck = check_t();
+	lastCheck.checked = true;
+	lastCheck.ok = false;
+	lastCheck.playing = true;
+	lastCheck.file = ( relative != NULL && relative[0] != '\0' ) ? relative : path.c_str();
+	lastCheck.line = line;
+	lastCheck.error = words;
+	common->Printf( "script: the game stopped on %s line %d: %s\n", lastCheck.file.c_str(), line, words.c_str() );
+	ShowMarks();
+	return true;
 }
 
 /*
@@ -874,6 +931,11 @@ bool HasFocus()
 	return focused;
 }
 
+void SetSelectThing( void ( *select )( const char* name ) )
+{
+	selectThing = select;
+}
+
 /*
 ===============================================================================
 
@@ -895,9 +957,11 @@ void AddProblems( const idMapFile* map, idList<Problems::problem_t>& out )
 		p = Problems::problem_t();
 		p.severity = Problems::SEV_ERROR;
 		p.code = "script_error";
-		p.text = lastCheck.line > 0 ? va( "The level's script won't compile: %s (%s, line %d).", lastCheck.error.c_str(), lastCheck.file.c_str(), lastCheck.line ) :
-				 va( "The level's script won't compile: %s.", lastCheck.error.c_str() );
-		p.next = "Open the script at that line and put it right; the level won't start until it compiles.";
+		const char* what = lastCheck.playing ? "The game stopped on a script error" : "The level's script won't compile";
+		p.text = lastCheck.line > 0 ? va( "%s: %s (%s, line %d).", what, lastCheck.error.c_str(), lastCheck.file.c_str(), lastCheck.line ) :
+				 va( "%s: %s.", what, lastCheck.error.c_str() );
+		p.next = lastCheck.playing ? "Open the script at that line and put it right, then play again." :
+				 "Open the script at that line and put it right; the level won't start until it compiles.";
 		p.subject = va( "%s|%d", lastCheck.file.c_str(), lastCheck.line );
 		p.fix = Problems::FIX_OPEN_SCRIPT;
 	}
@@ -976,29 +1040,137 @@ void AddProblems( const idMapFile* map, idList<Problems::problem_t>& out )
 ===============================================================================
 */
 
+// which things' cards and graphs run each function, by its full name (kept until the level changes)
+static idStrList	callNames;
+static idStrList	callers;
+static int			callsRevision = -1;
+
+static void ReadCalls()
+{
+	const idMapFile* map = document.Map();
+	if( map == NULL || callsRevision == document.Revision() )
+	{
+		return;
+	}
+	callsRevision = document.Revision();
+	callNames.Clear();
+	callers.Clear();
+	auto add = [&]( const idStr& function, const char* thing )
+	{
+		int index = callNames.FindIndex( function );
+		if( index < 0 )
+		{
+			index = callNames.Append( function );
+			callers.Append( "" );
+		}
+		if( callers[index].Find( thing ) < 0 )
+		{
+			callers[index] += callers[index].Length() > 0 ? ", " : "";
+			callers[index] += thing;
+		}
+	};
+	for( int e = 1; e < map->GetNumEntities(); e++ )
+	{
+		const idMapEntity* ent = map->GetEntity( e );
+		const char* name = ent->epairs.GetString( "name" );
+		idList<Rules::do_t> dos;
+		Rules::Read( ent, dos );
+		for( int i = 0; i < dos.Num(); i++ )
+		{
+			if( dos[i].kind == Rules::DO_SCRIPT && dos[i].arg.Length() > 0 )
+			{
+				add( dos[i].arg, name );
+			}
+		}
+		if( Graph::HasNodes( ent ) )
+		{
+			Graph::graph_t graph;
+			Graph::Load( ent, graph );
+			for( int n = 0; n < graph.nodes.Num(); n++ )
+			{
+				const Graph::node_t& node = graph.nodes[n];
+				if( node.kind == Graph::NODE_DO && node.act.kind == Rules::DO_SCRIPT && node.act.arg.Length() > 0 )
+				{
+					add( node.act.arg, name );
+				}
+			}
+		}
+		// DOOM 3's own way: a "call" key on worldspawn or a trigger
+		for( const idKeyValue* kv = ent->epairs.MatchPrefix( "call" ); kv != NULL; kv = ent->epairs.MatchPrefix( "call", kv ) )
+		{
+			add( kv->GetValue(), e == 0 ? "the level" : name );
+		}
+	}
+}
+
 static void DrawOutline( tab_t& tab, float width )
 {
 	ImGui::BeginChild( "##outline", ImVec2( width, 0 ), true );
 	idList<CodeView::outline_t> outline;
 	CodeView::Outline( tab.view, outline );
+	ReadCalls();
 	if( outline.Num() == 0 )
 	{
 		ImGui::TextDisabled( "No functions yet" );
 	}
+	// full names, as cards call them
+	idStrList spaces;
+	idList<int> spaceDepth;
 	for( int i = 0; i < outline.Num(); i++ )
 	{
 		const CodeView::outline_t& o = outline[i];
+		while( spaceDepth.Num() > 0 && spaceDepth[spaceDepth.Num() - 1] >= o.depth )
+		{
+			spaces.RemoveIndex( spaces.Num() - 1 );
+			spaceDepth.RemoveIndex( spaceDepth.Num() - 1 );
+		}
+		idStr full;
+		for( int s = 0; s < spaces.Num(); s++ )
+		{
+			full += spaces[s] + "::";
+		}
+		full += o.name;
+		if( o.kind == "namespace" )
+		{
+			spaces.Append( o.name );
+			spaceDepth.Append( o.depth );
+		}
+		const int called = o.kind == "function" ? callNames.FindIndex( full ) : -1;
+		const bool runsAtStart = o.kind == "function" && o.name == "main" && full == LevelNamespace() + "::main";
+
 		ImGui::PushID( i );
 		ImGui::Indent( o.depth * 10.0f + 1.0f );
 		const char* icon = o.kind == "namespace" ? ICON_GRID : ( o.kind == "variable" ? ICON_INSPECTOR : ( o.kind == "object" ? ICON_ADVANCED : ICON_CHEVRON_RIGHT ) );
 		const bool here = tab.view.cursor.line >= o.line && ( i + 1 >= outline.Num() || tab.view.cursor.line < outline[i + 1].line );
+		if( called >= 0 || runsAtStart )
+		{
+			ImGui::PushStyleColor( ImGuiCol_Text, UI::Accent() );
+		}
 		if( ImGui::Selectable( va( "%s  %s", icon, o.name.c_str() ), here ) )
 		{
 			CodeView::GoTo( tab.view, o.line, 0 );
 		}
-		if( ImGui::IsItemHovered() && o.signature.Length() > 0 )
+		if( called >= 0 || runsAtStart )
 		{
-			ImGui::SetTooltip( "%s\nline %d", o.signature.c_str(), o.line + 1 );
+			ImGui::PopStyleColor();
+		}
+		if( ImGui::IsItemHovered() )
+		{
+			idStr tip = o.signature.Length() > 0 ? o.signature : o.name;
+			tip += va( "\nline %d", o.line + 1 );
+			if( runsAtStart )
+			{
+				tip += "\nRuns when the level starts";
+			}
+			else if( called >= 0 )
+			{
+				tip += "\nRun by " + callers[called];
+			}
+			else if( o.kind == "function" )
+			{
+				tip += "\nNo card or graph runs it: only script does";
+			}
+			ImGui::SetTooltip( "%s", tip.c_str() );
 		}
 		ImGui::Unindent( o.depth * 10.0f + 1.0f );
 		ImGui::PopID();
@@ -1078,7 +1250,7 @@ static void DrawToolbar( tab_t* tab )
 	ImGui::SameLine();
 	if( tab != NULL )
 	{
-		ImGui::TextDisabled( "Line %d, column %d", tab->view.cursor.line + 1, CodeView::HasSelection( tab->view ) ? Abs( tab->view.cursor.col - tab->view.anchor.col ) : tab->view.cursor.col + 1 );
+		ImGui::TextDisabled( "Line %d, column %d", tab->view.cursor.line + 1, CodeView::HasSelection( tab->view ) ? idMath::Abs( tab->view.cursor.col - tab->view.anchor.col ) : tab->view.cursor.col + 1 );
 		ImGui::SameLine();
 	}
 	if( lastCheck.checked )
@@ -1219,6 +1391,31 @@ void Draw( const char* title, bool* open )
 		// what was wrong may be right now; marks stay until the next check
 	}
 	ImGui::EndGroup();
+	// Ctrl+click or F12 on an #include or a $thing
+	if( tab->view.followFile.Length() > 0 )
+	{
+		const idStr path = tab->view.followFile;
+		tab->view.followFile.Clear();
+		bool found = false;
+		ReadScriptFile( path, found );
+		if( found )
+		{
+			OpenFile( path );
+		}
+		else
+		{
+			common->Printf( "script: no %s\n", path.c_str() );
+		}
+	}
+	if( tab->view.followThing.Length() > 0 )
+	{
+		const idStr name = tab->view.followThing;
+		tab->view.followThing.Clear();
+		if( selectThing != NULL )
+		{
+			selectThing( name );
+		}
+	}
 	focused = tab->view.focused;
 	if( focused && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed( ImGuiKey_S, false ) )
 	{

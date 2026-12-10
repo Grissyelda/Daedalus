@@ -1196,7 +1196,8 @@ static void Tokenize( const char* text, idList<token_t>& out )
 			token_t& t = out.Alloc();
 			t.line = line;
 			t.word = false;
-			t.text = *c;
+			t.text.Clear();
+			t.text += *c;
 		}
 		c++;
 	}
@@ -1371,6 +1372,75 @@ void Outline( const char* text, idList<outline_t>& out )
 void Outline( const view_t& view, idList<outline_t>& out )
 {
 	Outline( GetText( view ).c_str(), out );
+}
+
+bool Follow( view_t& view, const pos_t& at )
+{
+	const pos_t p = Clamp( view, at );
+	const idStr& text = view.lines[p.line];
+	// #include "script/file.script"
+	const int indent = Indentation( text );
+	if( idStr::Cmpn( text.c_str() + indent, "#include", 8 ) == 0 )
+	{
+		const int open = text.Find( '"' );
+		const int close = open >= 0 ? text.Find( '"', open + 1 ) : -1;
+		if( close > open + 1 )
+		{
+			view.followFile = text.Mid( open + 1, close - open - 1 );
+			return true;
+		}
+		return false;
+	}
+	pos_t a, b;
+	WordAt( view, p, a, b );
+	if( b.col <= a.col || !IsWordChar( CharAt( view, a ) ) )
+	{
+		return false;
+	}
+	const idStr word = text.Mid( a.col, b.col - a.col );
+	// $thing, or sys.getEntity( "thing" )
+	if( a.col > 0 && text[a.col - 1] == '$' )
+	{
+		view.followThing = word;
+		return true;
+	}
+	if( a.col > 0 && text[a.col - 1] == '"' && text.Find( "getEntity" ) >= 0 )
+	{
+		view.followThing = word;
+		return true;
+	}
+	// a function or global in the file: its definition (a prototype only when there's no body)
+	idList<outline_t> outline;
+	Outline( view, outline );
+	int best = -1;
+	for( int i = 0; i < outline.Num(); i++ )
+	{
+		const outline_t& o = outline[i];
+		const int colons = o.name.Find( "::" );
+		const char* last = o.name.c_str();
+		for( int c = o.name.Length() - 2; c >= 0 && colons >= 0; c-- )
+		{
+			if( o.name[c] == ':' && o.name[c + 1] == ':' )
+			{
+				last = o.name.c_str() + c + 2;
+				break;
+			}
+		}
+		if( idStr::Cmp( last, word ) != 0 || o.kind == "namespace" )
+		{
+			continue;
+		}
+		if( best < 0 || ( outline[best].kind == "prototype" && o.kind != "prototype" ) )
+		{
+			best = i;
+		}
+	}
+	if( best < 0 || outline[best].line == p.line )
+	{
+		return false;
+	}
+	GoTo( view, outline[best].line, Max( 0, view.lines[outline[best].line].Find( word ) ) );
+	return true;
 }
 
 /*
@@ -2033,6 +2103,11 @@ static void HandleKeys( view_t& view, int pageLines )
 			return;
 		}
 	}
+	if( Pressed( ImGuiKey_F12, false ) )
+	{
+		Follow( view, view.cursor );
+		return;
+	}
 	if( Pressed( ImGuiKey_F3 ) )
 	{
 		FindNext( view, view.find, view.matchCase, view.wholeWord, shift );
@@ -2501,6 +2576,10 @@ bool Draw( view_t& view, const char* id, const ImVec2& size )
 			else
 			{
 				view.cursor = view.anchor = p;
+			}
+			if( io.KeyCtrl && !inGutter )
+			{
+				Follow( view, p );
 			}
 		}
 		else if( view.clicks == 2 )

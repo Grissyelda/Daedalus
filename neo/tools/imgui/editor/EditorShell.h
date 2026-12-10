@@ -65,6 +65,9 @@ void	Draw( unsigned int mainDockSpaceId );
 // the 3D view of the level being edited; drawn in place of the game view while editing
 void	DrawWorld();
 
+// an error the game stopped on (common->Error): a script's goes to the Script panel and Problems
+void	NoteGameError( const char* message );
+
 #else
 
 inline bool	IsEditorMode()
@@ -82,6 +85,7 @@ inline bool	IsPlayPaused()
 inline void	DrawMainMenuBar() {}
 inline void	Draw( unsigned int ) {}
 inline void	DrawWorld() {}
+inline void	NoteGameError( const char* ) {}
 
 #endif
 

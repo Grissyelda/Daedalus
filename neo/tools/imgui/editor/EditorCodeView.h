@@ -26,6 +26,8 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #ifndef __EDITOR_CODEVIEW_H__
 #define __EDITOR_CODEVIEW_H__
 
+#include "../../../libs/imgui/imgui.h"
+
 /*
 ===============================================================================
 
@@ -165,6 +167,10 @@ struct view_t
 	idList<char>		blockState;			// per line: inside a /* comment at its start
 	bool				statesStale = true;
 	int					hoverLine = -1;		// a line the mouse is on, for hover help
+
+	// Ctrl+click or F12 on an #include or a $thing: the panel showing the view acts on these
+	idStr				followFile;
+	idStr				followThing;
 };
 
 void		SetText( view_t& view, const char* text );
@@ -186,6 +192,9 @@ bool		Undo( view_t& view );
 bool		Redo( view_t& view );
 void		ToggleComment( view_t& view );
 void		Indent( view_t& view, bool out );
+// goes to what's at p: a function or global's definition in the file; an #include or a $thing
+// is left in followFile or followThing for the panel. False when there's nothing to go to
+bool		Follow( view_t& view, const pos_t& p );
 
 // Doom Script, read loosely: its namespaces, functions, objects and globals
 void		Outline( const view_t& view, idList<outline_t>& out );

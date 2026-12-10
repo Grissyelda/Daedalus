@@ -21,6 +21,9 @@ script: undone
 fixed: problems: 0 errors
 # a card that runs a function the script lacks
 calls: problem: warning missing_function [zone_s]
+# a running script's error, from the game
+script: the game stopped on maps/testmaps/script_test.script line 15: running NULL entity
+played: problem: error script_error [] The game stopped on a script error: running NULL entity
 script 10: 		sys.println( "script main ran" );
 script 15: 		sys.println( "script ran open_up" );
 script 16: 		$lamp_s.hide();

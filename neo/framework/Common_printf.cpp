@@ -30,6 +30,7 @@ If you have questions concerning this license or the applicable additional terms
 #pragma hdrstop
 
 #include "Common_local.h"
+#include "../tools/imgui/editor/EditorShell.h"
 
 // Daedalus: on by default, because a game's own default.cfg replaces Daedalus's in a project over that game
 idCVar com_logFile( "logFile", "2", CVAR_SYSTEM | CVAR_NOCHEAT, "1 = buffer log, 2 = flush after each print", 0, 2, idCmdSystem::ArgCompletion_Integer<0, 2> );
@@ -622,6 +623,9 @@ void idCommonLocal::Error( const char* fmt, ... )
 
 	// add the message to the error list
 	errorList.AddUnique( errorMessage );
+
+	// Daedalus: a script's error leads back to its line in the editor
+	DaedalusEditor::NoteGameError( errorMessage );
 
 	Stop();
 
