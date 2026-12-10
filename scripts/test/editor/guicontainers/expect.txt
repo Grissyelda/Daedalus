@@ -27,5 +27,5 @@ layout:     A 560 5 100 40
 layout:     C 110 30 80 40
 layout:     B 420 30 60 40
 # only a Daedalus GUI arranges, so it can't be made classic
-it can't be classic while it uses Bar: anchor; Bar: layout
+Bar: anchor; Bar: layout
 gui: Bar arranges its children: none

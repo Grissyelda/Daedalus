@@ -1,0 +1,10 @@
+# rounded corners and a nine-slice picture, read by the game (saved, drawn, a screenshot taken)
+gui: Round corners = 32
+gui: Frame slice = "16, 16, 16, 16"
+Editor: saved guis/looks.gui
+Wrote screenshots/
+# the templates' buttons are rounded too, so a classic file can't have them
+it can't be classic while it uses Press: corners; Round: corners; Frame: slice; Frame: slicescale
+!Couldn't load image: guis/assets/test/frame
+!signal caught
+!Sys_Error

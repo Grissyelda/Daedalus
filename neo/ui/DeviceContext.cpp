@@ -302,6 +302,215 @@ void idDeviceContext::DrawWinding( idWinding& w, const idMaterial* mat )
 	}
 }
 
+/*
+================
+idDeviceContext::DrawPolygon
+
+Daedalus: clipped to each clip rect (as ClippedCoords does a rectangle), then turned by the
+window's transform, then drawn as a fan
+================
+*/
+void idDeviceContext::DrawPolygon( idFixedWinding& w, const idMaterial* shader )
+{
+	if( enableClipping )
+	{
+		idPlane p;
+		for( int c = 1; c < clipRects.Num() && w.GetNumPoints() >= 3; c++ )
+		{
+			const idRectangle& r = clipRects[c];
+			p.Normal().Set( 1.0f, 0.0f, 0.0f );
+			p.SetDist( r.x );
+			w.ClipInPlace( p );
+			p.Normal().Set( -1.0f, 0.0f, 0.0f );
+			p.SetDist( -( r.x + r.w ) );
+			w.ClipInPlace( p );
+			p.Normal().Set( 0.0f, 1.0f, 0.0f );
+			p.SetDist( r.y );
+			w.ClipInPlace( p );
+			p.Normal().Set( 0.0f, -1.0f, 0.0f );
+			p.SetDist( -( r.y + r.h ) );
+			w.ClipInPlace( p );
+		}
+	}
+	if( w.GetNumPoints() < 3 )
+	{
+		return;
+	}
+	if( !matIsIdentity )
+	{
+		for( int i = 0; i < w.GetNumPoints(); i++ )
+		{
+			w[i].ToVec3() -= origin;
+			w[i].ToVec3() *= mat;
+			w[i].ToVec3() += origin;
+		}
+	}
+	int numIndexes = 0;
+	triIndex_t indexes[( MAX_POINTS_ON_WINDING - 2 ) * 3];
+	for( int j = 2; j < w.GetNumPoints(); j++ )
+	{
+		indexes[numIndexes++] = 0;
+		indexes[numIndexes++] = j - 1;
+		indexes[numIndexes++] = j;
+	}
+	idDrawVert* verts = renderSystem->AllocTris( w.GetNumPoints(), indexes, numIndexes, shader );
+	if( verts == NULL )
+	{
+		return;
+	}
+	const uint32 currentColor = renderSystem->GetColor();
+	for( int j = 0; j < w.GetNumPoints(); j++ )
+	{
+		verts[j].xyz.x = xOffset + w[j].x * xScale;
+		verts[j].xyz.y = yOffset + w[j].y * yScale;
+		verts[j].xyz.z = 0.0f;
+		verts[j].SetTexCoord( w[j].s, w[j].t );
+		verts[j].SetColor( currentColor );
+		verts[j].ClearColor2();
+		verts[j].SetNormal( 0.0f, 0.0f, 1.0f );
+		verts[j].SetTangent( 1.0f, 0.0f, 0.0f );
+		verts[j].SetBiTangent( 0.0f, 1.0f, 0.0f );
+	}
+}
+
+/*
+================
+idDeviceContext::RoundedPoints
+
+Daedalus: the outline of a rounded rectangle, clockwise from the top left corner's start; more
+points for corners bigger on the screen. points has room for 4 * 13
+================
+*/
+int idDeviceContext::RoundedPoints( float x, float y, float w, float h, float radius, idVec2* points ) const
+{
+	const float r = Min( Max( radius, 0.0f ), Min( w, h ) * 0.5f );
+	const float onScreen = r * Max( idMath::Fabs( xScale ), idMath::Fabs( yScale ) );
+	const int steps = idMath::ClampInt( 2, 12, ( int )( onScreen * 0.5f ) + 1 );
+	const idVec2 centers[4] = { idVec2( x + r, y + r ), idVec2( x + w - r, y + r ), idVec2( x + w - r, y + h - r ), idVec2( x + r, y + h - r ) };
+	int n = 0;
+	for( int c = 0; c < 4; c++ )
+	{
+		const float start = idMath::PI * ( 1.0f + c * 0.5f );	// left, top, right, bottom
+		for( int i = 0; i <= steps; i++ )
+		{
+			const float a = start + idMath::HALF_PI * i / steps;
+			points[n++] = idVec2( centers[c].x + idMath::Cos( a ) * r, centers[c].y + idMath::Sin( a ) * r );
+		}
+	}
+	return n;
+}
+
+void idDeviceContext::DrawRoundedRect( float x, float y, float w, float h, float radius, const idVec4& color, const idMaterial* shader, float s0, float t0, float s1, float t1 )
+{
+	if( color.w == 0.0f || w <= 0.0f || h <= 0.0f )
+	{
+		return;
+	}
+	renderSystem->SetColor( color );
+	if( radius <= 0.0f )
+	{
+		if( shader == NULL )
+		{
+			DrawFilledRect( x, y, w, h, color );
+			return;
+		}
+	}
+	idVec2 points[4 * 13];
+	const int n = RoundedPoints( x, y, w, h, radius, points );
+	idFixedWinding winding;
+	for( int i = 0; i < n; i++ )
+	{
+		const float u = ( points[i].x - x ) / w;
+		const float v = ( points[i].y - y ) / h;
+		winding.AddPoint( idVec5( points[i].x, points[i].y, 0.0f, s0 + ( s1 - s0 ) * u, t0 + ( t1 - t0 ) * v ) );
+	}
+	DrawPolygon( winding, shader != NULL ? shader : whiteImage );
+}
+
+void idDeviceContext::DrawRoundedBorder( float x, float y, float w, float h, float radius, float size, const idVec4& color )
+{
+	if( color.w == 0.0f || size <= 0.0f || w <= 0.0f || h <= 0.0f )
+	{
+		return;
+	}
+	if( radius <= 0.0f )
+	{
+		DrawRect( x, y, w, h, size, color );
+		return;
+	}
+	renderSystem->SetColor( color );
+	// the band between the outline and one size inside it, as quads (each convex, so each clips)
+	idVec2 outer[4 * 13], inner[4 * 13];
+	const int n = RoundedPoints( x, y, w, h, radius, outer );
+	// the inner outline with as many points, its corners size smaller
+	const float r = Min( Max( radius, 0.0f ), Min( w, h ) * 0.5f );
+	for( int i = 0; i < n; i++ )
+	{
+		const int corner = i * 4 / n;
+		const idVec2 centers[4] = { idVec2( x + r, y + r ), idVec2( x + w - r, y + r ), idVec2( x + w - r, y + h - r ), idVec2( x + r, y + h - r ) };
+		idVec2 d = outer[i] - centers[corner];
+		const float len = d.Length();
+		inner[i] = len > 0.0f ? centers[corner] + d * ( Max( len - size, 0.0f ) / len ) : centers[corner];
+		if( r < size )
+		{
+			// a thick border on a small radius: the inside is square, size in from each edge
+			inner[i].x = idMath::ClampFloat( x + size, x + w - size, inner[i].x );
+			inner[i].y = idMath::ClampFloat( y + size, y + h - size, inner[i].y );
+		}
+	}
+	for( int i = 0; i < n; i++ )
+	{
+		const int j = ( i + 1 ) % n;
+		idFixedWinding quad;
+		quad.AddPoint( idVec5( outer[i].x, outer[i].y, 0.0f, 0.0f, 0.0f ) );
+		quad.AddPoint( idVec5( outer[j].x, outer[j].y, 0.0f, 0.0f, 0.0f ) );
+		quad.AddPoint( idVec5( inner[j].x, inner[j].y, 0.0f, 0.0f, 0.0f ) );
+		quad.AddPoint( idVec5( inner[i].x, inner[i].y, 0.0f, 0.0f, 0.0f ) );
+		DrawPolygon( quad, whiteImage );
+	}
+}
+
+void idDeviceContext::DrawNineSlice( float x, float y, float w, float h, const idMaterial* shader, const idVec4& color, const idVec4& slice, float sliceScale )
+{
+	if( shader == NULL || color.w == 0.0f || w <= 0.0f || h <= 0.0f )
+	{
+		return;
+	}
+	const float iw = Max( ( float )shader->GetImageWidth(), 1.0f );
+	const float ih = Max( ( float )shader->GetImageHeight(), 1.0f );
+	// the picture's edges in its pixels (s, t), and as drawn (x, y), never more than half the window
+	const float scale = sliceScale > 0.0f ? sliceScale : 1.0f;
+	float l = slice.x * scale, t = slice.y * scale, r = slice.z * scale, b = slice.w * scale;
+	const float fitX = ( l + r ) > w ? w / ( l + r ) : 1.0f;
+	const float fitY = ( t + b ) > h ? h / ( t + b ) : 1.0f;
+	l *= fitX;
+	r *= fitX;
+	t *= fitY;
+	b *= fitY;
+	const float xs[4] = { x, x + l, x + w - r, x + w };
+	const float ys[4] = { y, y + t, y + h - b, y + h };
+	const float ss[4] = { 0.0f, slice.x / iw, 1.0f - slice.z / iw, 1.0f };
+	const float ts[4] = { 0.0f, slice.y / ih, 1.0f - slice.w / ih, 1.0f };
+	renderSystem->SetColor( color );
+	for( int row = 0; row < 3; row++ )
+	{
+		for( int col = 0; col < 3; col++ )
+		{
+			float px = xs[col], py = ys[row], pw = xs[col + 1] - xs[col], ph = ys[row + 1] - ys[row];
+			float s0 = ss[col], t0 = ts[row], s1 = ss[col + 1], t1 = ts[row + 1];
+			if( pw <= 0.0f || ph <= 0.0f )
+			{
+				continue;
+			}
+			if( ClippedCoords( &px, &py, &pw, &ph, &s0, &t0, &s1, &t1 ) )
+			{
+				continue;
+			}
+			DrawStretchPic( px, py, pw, ph, s0, t0, s1, t1, shader );
+		}
+	}
+}
+
 void idDeviceContext::DrawStretchPic( float x, float y, float w, float h, float s1, float t1, float s2, float t2, const idMaterial* shader )
 {
 	if( matIsIdentity )

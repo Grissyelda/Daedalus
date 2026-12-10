@@ -90,7 +90,7 @@ kind_t KindFromName( const char* name )
 }
 
 // a button of the templates' look; the statements go in its onAction
-static idStr ButtonLines( const char* name, const char* rect, const char* words, const char* indent, const char* action, const char* anchor = NULL )
+static idStr ButtonLines( const char* name, const char* rect, const char* words, const char* indent, const char* action, const char* anchor = NULL, float corners = 0.0f )
 {
 	idStr out;
 	out += va( "%swindowDef %s\n%s{\n", indent, name, indent );
@@ -98,6 +98,10 @@ static idStr ButtonLines( const char* name, const char* rect, const char* words,
 	if( anchor != NULL )
 	{
 		out += va( "%s\tanchor\t\t\"%s\"\n", indent, anchor );
+	}
+	if( corners > 0.0f )
+	{
+		out += va( "%s\tcorners\t\t%g\n", indent, corners );	// a Daedalus GUI's (the templates')
 	}
 	out += va( "%s\tbackcolor\t0.2, 0.83, 0.6, 1\n", indent );
 	out += va( "%s\tforecolor\t0.04, 0.06, 0.07, 1\n", indent );
@@ -156,13 +160,13 @@ idStr KindText( kind_t kind )
 			out += "\t\twindowDef MainTitle\n\t\t{\n\t\t\trect\t\t32, 32, 576, 64\n\t\t\tanchor\t\t\"left right top\"\n\t\t\ttext\t\t\"Menu\"\n\t\t\tforecolor\t0.3, 0.7, 0.95, 1\n\t\t\ttextscale\t0.8\n\t\t\tnoevents\t1\n\t\t}\n";
 			// the buttons in a column: one stamped in lines up under the others
 			out += "\t\twindowDef MainButtons\n\t\t{\n\t\t\trect\t\t192, 176, 256, 136\n\t\t\tanchor\t\t\"hcenter vcenter\"\n\t\t\tlayout\t\t\"column\"\n\t\t\tgap\t\t\t24\n\n";
-			out += ButtonLines( "Go", "0, 0, 256, 56", "Go", "\t\t\t", "" );
-			out += ButtonLines( "More", "0, 0, 256, 56", "More", "\t\t\t", "set \"Main::visible\" \"0\" ;\nset \"MorePage::visible\" \"1\" ;" );
+			out += ButtonLines( "Go", "0, 0, 256, 56", "Go", "\t\t\t", "", NULL, 10.0f );
+			out += ButtonLines( "More", "0, 0, 256, 56", "More", "\t\t\t", "set \"Main::visible\" \"0\" ;\nset \"MorePage::visible\" \"1\" ;", NULL, 10.0f );
 			out += "\t\t}\n";
 			out += "\t}\n";
 			out += "\twindowDef MorePage\n\t{\n\t\trect\t\t0, 0, 640, 480\n\t\tanchor\t\t\"left right top bottom\"\n\t\tvisible\t\t0\n\n";
 			out += "\t\twindowDef MoreTitle\n\t\t{\n\t\t\trect\t\t32, 32, 576, 64\n\t\t\tanchor\t\t\"left right top\"\n\t\t\ttext\t\t\"More\"\n\t\t\tforecolor\t0.3, 0.7, 0.95, 1\n\t\t\ttextscale\t0.8\n\t\t\tnoevents\t1\n\t\t}\n";
-			out += ButtonLines( "Back", "192, 336, 256, 56", "Back", "\t\t", "set \"MorePage::visible\" \"0\" ;\nset \"Main::visible\" \"1\" ;", "hcenter vcenter" );
+			out += ButtonLines( "Back", "192, 336, 256, 56", "Back", "\t\t", "set \"MorePage::visible\" \"0\" ;\nset \"Main::visible\" \"1\" ;", "hcenter vcenter", 10.0f );
 			out += "\t}\n}\n";
 			break;
 		case KIND_SCREEN:
@@ -170,7 +174,7 @@ idStr KindText( kind_t kind )
 			out += "windowDef Desktop\n{\n\trect\t\t0, 0, 640, 480\n\tbackcolor\t0.06, 0.08, 0.1, 1\n\tmenugui\t\t0\n\n";
 			out += "\twindowDef Title\n\t{\n\t\trect\t\t32, 32, 576, 64\n\t\ttext\t\t\"Screen\"\n\t\tforecolor\t0.3, 0.7, 0.95, 1\n\t\ttextscale\t0.8\n\t\tnoevents\t1\n\t}\n";
 			out += "\twindowDef Words\n\t{\n\t\trect\t\t32, 112, 576, 192\n\t\ttext\t\t\"Press the button.\"\n\t\tforecolor\t0.85, 0.88, 0.9, 1\n\t\ttextscale\t0.4\n\t\tnoevents\t1\n\t}\n";
-			out += ButtonLines( "Press", "192, 352, 256, 64", "Press", "\t", "" );
+			out += ButtonLines( "Press", "192, 352, 256, 64", "Press", "\t", "", NULL, 10.0f );
 			out += "}\n";
 			break;
 		case KIND_READABLE:

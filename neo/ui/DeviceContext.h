@@ -66,6 +66,14 @@ public:
 	void				DrawStretchPicRotated( float x, float y, float w, float h, float s0, float t0, float s1, float t1, const idMaterial* mat, float angle = 0.0f );
 	void				DrawWinding( idWinding& w, const idMaterial* mat );
 
+	// Daedalus (3.9c3): rounded rectangles, their borders, and nine-slice pictures, clipped as
+	// everything else is. A material over a rounded rectangle is cut to its corners
+	void				DrawRoundedRect( float x, float y, float w, float h, float radius, const idVec4& color, const idMaterial* mat = NULL, float s0 = 0.0f, float t0 = 0.0f, float s1 = 1.0f, float t1 = 1.0f );
+	void				DrawRoundedBorder( float x, float y, float w, float h, float radius, float size, const idVec4& color );
+	// slice: the picture's edges that keep their size (left, top, right, bottom, in its pixels), drawn
+	// sliceScale GUI units a pixel; the middle stretches
+	void				DrawNineSlice( float x, float y, float w, float h, const idMaterial* mat, const idVec4& color, const idVec4& slice, float sliceScale );
+
 	int					CharWidth( const char c, float scale );
 	int					TextWidth( const char* text, float scale, int limit );
 	int					TextHeight( const char* text, float scale, int limit );
@@ -179,6 +187,9 @@ protected:
 
 	idMat3				mat;
 	bool				matIsIdentity;
+	// Daedalus: a convex polygon (x, y, s, t), clipped to the clip rects and drawn transformed
+	void				DrawPolygon( idFixedWinding& w, const idMaterial* mat );
+	int					RoundedPoints( float x, float y, float w, float h, float radius, idVec2* points ) const;
 	idVec3				origin;
 	bool				initialized;
 };

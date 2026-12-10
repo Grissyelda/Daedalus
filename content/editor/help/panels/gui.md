@@ -84,10 +84,17 @@ On the screen, a picked row, column or grid shows its places, numbered in order.
 
 A row, column or grid follows a wider screen like any window, and places its windows again in the room it then has.
 
+## Rounded corners and frames
+
+Under **Look** in a window's settings:
+
+- **Corners** rounds its colour, its picture and its border. The templates' buttons come rounded.
+- **Keep edges** (at **Understand**, for a window with a picture) keeps the picture's left, top, right and bottom edges at their size and stretches only the middle. Give it the width of the picture's border, in the picture's pixels: a frame or a panel then looks right however big the window is. `slicescale` in the settings draws those edges bigger or smaller.
+
 ## Classic files
 
 **Classic** on the toolbar keeps a file to what stock DOOM 3 reads: a 640 by 480 screen and nothing else new. DOOM 3's own GUIs are classic. A GUI made in Daedalus starts with the line `// daedalus gui 1`, which turns on what's new. You can't make a file classic while it still uses something new: hover over Classic to see what to take away first.
 
 ## Coming next
 
-Rounded and stretched backgrounds, sharp text at any size (Inter by default, your own fonts, or DOOM 3's), styles shared between widgets, states like hover and pressed, animation, pretend game values, and previews at the Steam Deck's size.
+Sharp text at any size (Inter by default, your own fonts, or DOOM 3's), styles shared between widgets, states like hover and pressed, animation, pretend game values, and previews at the Steam Deck's size.

@@ -275,7 +275,7 @@ static bool SetRect( int window, const idVec4& rect )
 ===============================================================================
 */
 
-static const char* const daedalusKeys[] = { "anchor", "safe", "layout", "gap", "padding", "columns", "align", "justify", "grow", NULL };
+static const char* const daedalusKeys[] = { "anchor", "safe", "layout", "gap", "padding", "columns", "align", "justify", "grow", "corners", "slice", "slicescale", NULL };
 
 // where the first line starts, past a byte-order mark and blank lines
 static int FirstLineStart( const idStr& text )
@@ -1455,6 +1455,9 @@ static const char* const commonKeys[][2] =
 	{ "align", "Where each child sits across a row or column, or in its grid cell: start, center, end or stretch" },
 	{ "justify", "Where a row's or column's children sit together when there's room to spare: start, center or end" },
 	{ "grow", "In a row or column: its share of the room to spare (0 keeps its own size)" },
+	{ "corners", "Rounds its corners: the radius. Daedalus GUIs only" },
+	{ "slice", "Its picture's edges that keep their size: left, top, right, bottom, in the picture's pixels. Daedalus GUIs only" },
+	{ "slicescale", "How big those edges are drawn: GUI units a pixel (1 as they are)" },
 	{ "visible", "1 shows it, 0 hides it until something shows it" },
 	{ "backcolor", "The colour behind it: red, green, blue, see-through (0 to 1)" },
 	{ "forecolor", "The colour of its text" },
@@ -1753,6 +1756,51 @@ static bool DrawArrange( int window )
 	return changed;
 }
 
+// rounded corners, and a picture whose edges keep their size (nine-slice)
+static bool DrawLook( int window )
+{
+	if( !IsDaedalusFile() )
+	{
+		return false;
+	}
+	const GuiDoc::window_t& w = doc.windows[window];
+	ImGui::Spacing();
+	ImGui::TextColored( UI::Accent(), ICON_PAINT "  Look" );
+	bool changed = false;
+	const GuiDoc::setting_t* s = GuiDoc::FindSetting( w, "corners" );
+	float corners = s != NULL ? ( float )atof( s->value ) : 0.0f;
+	ImGui::SetNextItemWidth( 10.0f * ImGui::GetFontSize() );
+	ImGui::SliderFloat( "Corners##look", &corners, 0.0f, 64.0f, corners > 0.0f ? "%.0f" : "Square" );
+	if( ImGui::IsItemDeactivatedAfterEdit() )
+	{
+		corners = idMath::Floor( corners + 0.5f );
+		changed = SetArrange( window, "corners", corners > 0.0f ? va( "%g", corners ) : "" );
+	}
+	UI::Tip( "Rounds its colour, picture and border" );
+	if( GuiDoc::FindSetting( w, "background" ) != NULL && !changed && UI::Depth() >= 1 )
+	{
+		const GuiDoc::setting_t* sl = GuiDoc::FindSetting( w, "slice" );
+		idStr words = sl != NULL ? sl->value : "";
+		words.StripLeading( '"' );
+		words.StripTrailing( '"' );
+		float v[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		sscanf( words.c_str(), "%f , %f , %f , %f", &v[0], &v[1], &v[2], &v[3] );
+		if( words.Length() > 0 && words.Find( ',' ) < 0 )
+		{
+			v[1] = v[2] = v[3] = v[0];
+		}
+		ImGui::SetNextItemWidth( 14.0f * ImGui::GetFontSize() );
+		ImGui::DragFloat4( "Keep edges##look", v, 0.5f, 0.0f, 512.0f, "%.0f" );
+		if( ImGui::IsItemDeactivatedAfterEdit() )
+		{
+			const bool none = v[0] <= 0.0f && v[1] <= 0.0f && v[2] <= 0.0f && v[3] <= 0.0f;
+			changed = SetArrange( window, "slice", none ? "" : va( "\"%g, %g, %g, %g\"", v[0], v[1], v[2], v[3] ) );
+		}
+		UI::Tip( "Its picture's left, top, right and bottom edges (in the picture's pixels) keep their size, and only the middle stretches: a frame or a panel that looks right at any size" );
+	}
+	return changed;
+}
+
 // a window a container places: its share of spare room, and its place in the order
 static bool DrawArranged( int window )
 {
@@ -1826,6 +1874,11 @@ static void DrawSettings( float width )
 		return;
 	}
 	if( UI::Depth() >= 1 && DrawArrange( selected ) )
+	{
+		ImGui::EndChild();
+		return;
+	}
+	if( DrawLook( selected ) )
 	{
 		ImGui::EndChild();
 		return;

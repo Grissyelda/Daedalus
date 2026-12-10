@@ -126,6 +126,9 @@ void idWindow::CommonInit()
 	arrange = arrange_t();
 	grow = 0.0f;
 	childSlots.Clear();
+	corners = 0.0f;
+	slice.Zero();
+	sliceScale = 1.0f;
 	matScalex = 1;
 	matScaley = 1;
 	borderSize = 0;
@@ -1318,6 +1321,28 @@ idWindow::DrawBackground
 */
 void idWindow::DrawBackground( const idRectangle& drawRect )
 {
+	// Daedalus (3.9c3): rounded corners and nine-slice pictures
+	const bool sliced = background != NULL && ( slice.x > 0.0f || slice.y > 0.0f || slice.z > 0.0f || slice.w > 0.0f );
+	if( corners > 0.0f || sliced )
+	{
+		if( backColor.w() )
+		{
+			dc->DrawRoundedRect( drawRect.x, drawRect.y, drawRect.w, drawRect.h, corners, backColor );
+		}
+		if( background && matColor.w() )
+		{
+			if( sliced )
+			{
+				dc->DrawNineSlice( drawRect.x, drawRect.y, drawRect.w, drawRect.h, background, matColor, slice, sliceScale );
+			}
+			else
+			{
+				dc->DrawRoundedRect( drawRect.x, drawRect.y, drawRect.w, drawRect.h, corners, matColor, background, 0.0f, 0.0f, matScalex, matScaley );
+			}
+		}
+		return;
+	}
+
 	if( backColor.w() )
 	{
 		dc->DrawFilledRect( drawRect.x, drawRect.y, drawRect.w, drawRect.h, backColor );
@@ -1349,7 +1374,14 @@ void idWindow::DrawBorderAndCaption( const idRectangle& drawRect )
 {
 	if( flags & WIN_BORDER && borderSize && borderColor.w() )
 	{
-		dc->DrawRect( drawRect.x, drawRect.y, drawRect.w, drawRect.h, borderSize, borderColor );
+		if( corners > 0.0f )
+		{
+			dc->DrawRoundedBorder( drawRect.x, drawRect.y, drawRect.w, drawRect.h, corners, borderSize, borderColor );
+		}
+		else
+		{
+			dc->DrawRect( drawRect.x, drawRect.y, drawRect.w, drawRect.h, borderSize, borderColor );
+		}
 	}
 }
 
@@ -2739,6 +2771,44 @@ bool idWindow::ParseInternalVar( const char* _name, idTokenParser* src )
 		if( idStr::Icmp( _name, "grow" ) == 0 )
 		{
 			grow = src->ParseFloat();
+			return true;
+		}
+		// looks (3.9c3)
+		if( idStr::Icmp( _name, "corners" ) == 0 )
+		{
+			corners = Max( src->ParseFloat(), 0.0f );
+			return true;
+		}
+		if( idStr::Icmp( _name, "slice" ) == 0 )
+		{
+			// "left, top, right, bottom" (one number: all four)
+			idToken token;
+			src->ReadToken( &token );
+			idLexer numbers( token.c_str(), token.Length(), "slice", LEXFL_NOERRORS | LEXFL_NOWARNINGS );
+			float v[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+			int n = 0;
+			idToken part;
+			while( n < 4 && numbers.ReadToken( &part ) )
+			{
+				if( part.type == TT_NUMBER )
+				{
+					v[n++] = Max( part.GetFloatValue(), 0.0f );
+				}
+				else if( part == "-" && numbers.ReadToken( &part ) )
+				{
+					v[n++] = 0.0f;
+				}
+			}
+			if( n == 1 )
+			{
+				v[1] = v[2] = v[3] = v[0];
+			}
+			slice.Set( v[0], v[1], v[2], v[3] );
+			return true;
+		}
+		if( idStr::Icmp( _name, "slicescale" ) == 0 )
+		{
+			sliceScale = Max( src->ParseFloat(), 0.01f );
 			return true;
 		}
 	}
@@ -4657,7 +4727,8 @@ bool idWindow::IsSimple()
 		return false;
 	}
 	// Daedalus: a simple window has no layout of its own, and isn't placed by a container
-	if( anchor != 0 || safeArea || arrange.layout != LAYOUT_NONE || grow != 0.0f || ( parent != NULL && parent->arrange.layout != LAYOUT_NONE ) )
+	if( anchor != 0 || safeArea || arrange.layout != LAYOUT_NONE || grow != 0.0f || ( parent != NULL && parent->arrange.layout != LAYOUT_NONE ) ||
+			corners > 0.0f || slice.x > 0.0f || slice.y > 0.0f || slice.z > 0.0f || slice.w > 0.0f )
 	{
 		return false;
 	}
