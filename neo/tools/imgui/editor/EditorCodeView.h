@@ -171,6 +171,11 @@ struct view_t
 	// Ctrl+click or F12 on an #include or a $thing: the panel showing the view acts on these
 	idStr				followFile;
 	idStr				followThing;
+	// the debugger: clicking the marks column or F9 asks for a breakpoint on a line (the panel
+	// keeps them, as MARK_BREAK marks); hovering a name asks hoverValue for what it holds
+	bool				breakpoints = false;
+	int					toggleBreak = -1;
+	bool				( *hoverValue )( const char* name, idStr& value ) = NULL;
 };
 
 void		SetText( view_t& view, const char* text );

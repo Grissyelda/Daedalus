@@ -196,6 +196,116 @@ void idInterpreter::Reset()
 
 	threadDying 	= false;
 	doneProcessing	= true;
+
+	debugLine		= -1;
+	debugFunction	= NULL;
+	idScriptDebug::Forget( this );
+}
+
+/*
+================
+idInterpreter::DebugFrames
+
+Daedalus: the script debugger's view of the call stack. Each callStack entry keeps the caller's
+function, where it carries on and its locals; the running function is currentFunction.
+================
+*/
+int idInterpreter::DebugFrames() const
+{
+	if( currentFunction == NULL )
+	{
+		return 0;
+	}
+	int frames = 1;
+	for( int i = callStackDepth - 1; i >= 0; i-- )
+	{
+		if( callStack[i].f != NULL )
+		{
+			frames++;
+		}
+	}
+	return frames;
+}
+
+int idInterpreter::DebugFrameIndex( int frame ) const
+{
+	if( frame <= 0 )
+	{
+		return -1;
+	}
+	for( int i = callStackDepth - 1; i >= 0; i-- )
+	{
+		if( callStack[i].f != NULL && --frame == 0 )
+		{
+			return i;
+		}
+	}
+	return -2;
+}
+
+const function_t* idInterpreter::DebugFrameFunction( int frame ) const
+{
+	const int index = DebugFrameIndex( frame );
+	return index == -1 ? currentFunction : ( index >= 0 ? callStack[index].f : NULL );
+}
+
+int idInterpreter::DebugFrameStatement( int frame ) const
+{
+	const int index = DebugFrameIndex( frame );
+	if( index == -1 )
+	{
+		return instructionPointer + 1;	// held: it backed up to run this one again
+	}
+	return index >= 0 ? callStack[index].s - 1 : -1;	// the call it's in
+}
+
+bool idInterpreter::DebugValue( const idVarDef* def, int frame, idStr& out ) const
+{
+	out.Empty();
+	const int index = DebugFrameIndex( frame );
+	if( def == NULL || index < -1 )
+	{
+		return false;
+	}
+	const int base = index == -1 ? localstackBase : callStack[index].stackbase;
+	varEval_t reg;
+	if( def->initialized == idVarDef::stackVariable )
+	{
+		const int at = base + def->value.stackOffset;
+		if( at < 0 || at >= LOCALSTACK_SIZE )
+		{
+			return false;
+		}
+		reg.intPtr = ( int* )&localstack[ at ];
+	}
+	else
+	{
+		reg = def->value;
+	}
+	switch( def->Type() )
+	{
+		case ev_float:
+			out = reg.floatPtr != NULL ? va( "%g", *reg.floatPtr ) : "0";
+			return true;
+		case ev_boolean:
+			out = reg.intPtr != NULL ? ( *reg.intPtr ? "true" : "false" ) : "false";
+			return true;
+		case ev_vector:
+			out = reg.vectorPtr != NULL ? va( "'%g %g %g'", reg.vectorPtr->x, reg.vectorPtr->y, reg.vectorPtr->z ) : "'0 0 0'";
+			return true;
+		case ev_string:
+			out = va( "\"%s\"", reg.stringPtr != NULL ? reg.stringPtr : "" );
+			return true;
+		case ev_entity:
+		case ev_object:
+		{
+			const idEntity* ent = reg.entityNumberPtr != NULL ? GetEntity( *reg.entityNumberPtr ) : NULL;
+			out = ent != NULL ? va( "$%s", ent->GetName() ) : "$null_entity";
+			return true;
+		}
+		default:
+			return false;
+	}
 }
 
 /*
@@ -1143,6 +1253,12 @@ bool idInterpreter::Execute()
 		return true;
 	}
 
+	// Daedalus: held by the script debugger, as if waiting
+	if( idScriptDebug::IsHeld( this ) )
+	{
+		return false;
+	}
+
 	if( multiFrameEvent )
 	{
 		// move to previous instruction and call it again
@@ -1163,6 +1279,13 @@ bool idInterpreter::Execute()
 
 		// next statement
 		st = &gameLocal.program.GetStatement( instructionPointer );
+
+		// Daedalus: a breakpoint or a step stops here, before the line runs, until the editor continues it
+		if( idScriptDebug::Active() && !multiFrameEvent && idScriptDebug::Arrive( this, *st ) )
+		{
+			instructionPointer--;
+			return false;
+		}
 
 		switch( st->op )
 		{

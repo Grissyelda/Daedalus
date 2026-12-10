@@ -2735,6 +2735,7 @@ void idProgram::Restart()
 	int i;
 
 	idThread::Restart();
+	idScriptDebug::ProgramChanged();
 
 	//
 	// since there may have been a script loaded by the map or the user may

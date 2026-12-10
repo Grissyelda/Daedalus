@@ -2108,6 +2108,11 @@ static void HandleKeys( view_t& view, int pageLines )
 		Follow( view, view.cursor );
 		return;
 	}
+	if( view.breakpoints && Pressed( ImGuiKey_F9, false ) )
+	{
+		view.toggleBreak = view.cursor.line;
+		return;
+	}
 	if( Pressed( ImGuiKey_F3 ) )
 	{
 		FindNext( view, view.find, view.matchCase, view.wholeWord, shift );
@@ -2563,11 +2568,20 @@ bool Draw( view_t& view, const char* id, const ImVec2& size )
 		view.completing = false;
 		view.preferredX = -1.0f;
 		const bool inGutter = io.MousePos.x < winPos.x + gutterW;
-		if( inGutter )
+		if( inGutter && view.breakpoints && io.MousePos.x < winPos.x + markW && p.line < view.lines.Num() )
+		{
+			// the marks column: a breakpoint on or off, nothing selected
+			view.toggleBreak = p.line;
+			view.clicks = 0;
+		}
+		else if( inGutter )
 		{
 			view.clicks = 3;
 		}
-		if( view.clicks == 1 )
+		if( view.clicks == 0 )
+		{
+		}
+		else if( view.clicks == 1 )
 		{
 			if( io.KeyShift )
 			{
@@ -2890,6 +2904,12 @@ bool Draw( view_t& view, const char* id, const ImVec2& size )
 				const idStr word = text.Mid( a.col, b.col - a.col );
 				const bool afterDot = a.col > 0 && text[a.col - 1] == '.';
 				const word_t* w = HelpFor( view, word, afterDot );
+				idStr value;
+				const bool isThing = a.col > 0 && text[a.col - 1] == '$';
+				if( view.hoverValue != NULL && !afterDot && view.hoverValue( isThing ? va( "$%s", word.c_str() ) : word.c_str(), value ) )
+				{
+					tip += va( "%s%s = %s\n", isThing ? "$" : "", word.c_str(), value.c_str() );
+				}
 				if( w != NULL )
 				{
 					if( tip.Length() > 0 )

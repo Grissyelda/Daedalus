@@ -314,6 +314,20 @@ public:
 	// Daedalus: whether a script compiles, by the game's own compiler; only while no level is loaded
 	// (false with "playing" in error otherwise). error and line say what's wrong
 	virtual bool				ScriptCheck( const char* source, const char* text, idStr& error, int& line ) const;
+	// Daedalus: the script debugger. Breakpoints by file (maps/x.script) and line from 1; kept until changed
+	virtual void				ScriptBreakpoints( const idStrList& files, const idList<int>& lines );
+	// where a script is held at a breakpoint or step; false when none is
+	virtual bool				ScriptHeld( idStr& file, int& line, idStr& thread, idStr& reason ) const;
+	// the held script's call stack, innermost first: "function<TAB>file<TAB>line"
+	virtual void				ScriptFrames( idStrList& out ) const;
+	// a frame's parameters and variables: "name<TAB>type<TAB>value"
+	virtual void				ScriptLocals( int frame, idStrList& out ) const;
+	// a name as the frame sees it (its own, its namespace's, the level's), or a $thing; false when there's none
+	virtual bool				ScriptValue( int frame, const char* name, idStr& out ) const;
+	// let the held script go: 0 on to the next breakpoint, 1 step into, 2 step over, 3 step out
+	virtual void				ScriptContinue( int how );
+	// Play stopped: nothing held or stepping (the breakpoints stay)
+	virtual void				ScriptDebugStop();
 
 	// In game map editing support.
 	virtual const idDict* 		MapGetEntityDict( const char* name ) const;

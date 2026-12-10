@@ -364,6 +364,8 @@ static void KeepToLevel()
 	}
 }
 
+static void ShowMarks();
+
 static tab_t* Open( const char* path, tabKind_t kind, int line )
 {
 	KeepToLevel();
@@ -401,6 +403,7 @@ static tab_t* Open( const char* path, tabKind_t kind, int line )
 	{
 		tab->view.wantFocus = true;
 	}
+	ShowMarks();
 	return tab;
 }
 
@@ -572,6 +575,39 @@ bool SaveAll()
 ===============================================================================
 */
 
+/*
+===============================================================================
+
+	The debugger's state on the editor's side
+
+===============================================================================
+*/
+
+struct breakpoint_t
+{
+	idStr	path;
+	int		line = 0;		// from 0, as the view counts
+};
+static idList<breakpoint_t>	breakpoints;
+static int					breakpointsRevision = 0;
+static int					breakpointsSent = -1;
+
+struct debug_t
+{
+	bool		held = false;
+	idStr		file;
+	int			line = 0;			// from 1
+	idStr		thread;
+	idStr		reason;
+	idStrList	frames;				// "function<TAB>file<TAB>line", innermost first
+	int			frame = 0;			// the one the values are for
+	idStrList	values;				// "name<TAB>type<TAB>value"
+	idStrList	watches;			// names to keep an eye on (kept between stops)
+	char		watchName[64] = {};
+};
+static debug_t	debug;
+static void ( *resumePlay )() = NULL;
+
 static void ShowMarks()
 {
 	for( int i = 0; i < tabs.Num(); i++ )
@@ -584,6 +620,29 @@ static void ShowMarks()
 			m.line = lastCheck.line - 1;
 			m.kind = CodeView::MARK_ERROR;
 			m.text = lastCheck.error;
+		}
+		for( int b = 0; b < breakpoints.Num(); b++ )
+		{
+			if( breakpoints[b].path.Icmp( tab.path ) == 0 )
+			{
+				CodeView::mark_t& m = tab.view.marks.Alloc();
+				m.line = breakpoints[b].line;
+				m.kind = CodeView::MARK_BREAK;
+				m.text = "Breakpoint: a script that gets here stops, and Play pauses";
+			}
+		}
+		if( debug.held && debug.frame < debug.frames.Num() )
+		{
+			idStr frame = debug.frames[debug.frame];
+			const int tab1 = frame.Find( '\t' );
+			const int tab2 = tab1 >= 0 ? frame.Find( '\t', tab1 + 1 ) : -1;
+			if( tab2 > tab1 && frame.Mid( tab1 + 1, tab2 - tab1 - 1 ).Icmp( tab.path ) == 0 )
+			{
+				CodeView::mark_t& m = tab.view.marks.Alloc();
+				m.line = atoi( frame.c_str() + tab2 + 1 ) - 1;
+				m.kind = CodeView::MARK_CURRENT;
+				m.text = debug.frame == 0 ? va( "Stopped here (%s)", debug.reason.c_str() ) : "Waiting here for the function it called";
+			}
 		}
 	}
 }
@@ -1178,6 +1237,407 @@ static void DrawOutline( tab_t& tab, float width )
 	ImGui::EndChild();
 }
 
+/*
+===============================================================================
+
+	The debugger
+
+===============================================================================
+*/
+
+static void FrameParts( const idStr& frame, idStr& function, idStr& file, int& line )
+{
+	const int tab1 = frame.Find( '\t' );
+	const int tab2 = tab1 >= 0 ? frame.Find( '\t', tab1 + 1 ) : -1;
+	function = tab1 >= 0 ? frame.Left( tab1 ) : frame;
+	file = tab2 > tab1 ? frame.Mid( tab1 + 1, tab2 - tab1 - 1 ) : "";
+	line = tab2 > tab1 ? atoi( frame.c_str() + tab2 + 1 ) : 0;
+}
+
+static void ForgetHold()
+{
+	debug.held = false;
+	debug.frames.Clear();
+	debug.values.Clear();
+	debug.frame = 0;
+	ShowMarks();
+}
+
+void SetResume( void ( *resume )() )
+{
+	resumePlay = resume;
+}
+
+bool DebugHeld()
+{
+	return debug.held;
+}
+
+const char* DebugFile()
+{
+	return debug.file;
+}
+
+int DebugLine()
+{
+	return debug.line;
+}
+
+int NumBreakpoints()
+{
+	return breakpoints.Num();
+}
+
+bool ToggleBreakpoint( const char* path, int line )
+{
+	idStr p = path;
+	p.BackSlashesToSlashes();
+	for( int i = 0; i < breakpoints.Num(); i++ )
+	{
+		if( breakpoints[i].line == line - 1 && breakpoints[i].path.Icmp( p ) == 0 )
+		{
+			breakpoints.RemoveIndex( i );
+			breakpointsRevision++;
+			ShowMarks();
+			common->Printf( "script: breakpoint off at %s line %d\n", p.c_str(), line );
+			return false;
+		}
+	}
+	breakpoint_t& b = breakpoints.Alloc();
+	b.path = p;
+	b.line = line - 1;
+	breakpointsRevision++;
+	ShowMarks();
+	common->Printf( "script: breakpoint on at %s line %d\n", p.c_str(), line );
+	return true;
+}
+
+// lines added or taken away above a breakpoint move it with its line
+static void MoveBreakpoints( const idStr& path, int fromLine, int delta )
+{
+	bool moved = false;
+	for( int i = 0; i < breakpoints.Num(); i++ )
+	{
+		if( breakpoints[i].path.Icmp( path ) != 0 || breakpoints[i].line <= fromLine )
+		{
+			continue;
+		}
+		breakpoints[i].line = Max( fromLine, breakpoints[i].line + delta );
+		moved = true;
+	}
+	if( moved )
+	{
+		// two on one line are one
+		for( int i = 0; i < breakpoints.Num(); i++ )
+		{
+			for( int j = breakpoints.Num() - 1; j > i; j-- )
+			{
+				if( breakpoints[j].line == breakpoints[i].line && breakpoints[j].path.Icmp( breakpoints[i].path ) == 0 )
+				{
+					breakpoints.RemoveIndex( j );
+				}
+			}
+		}
+		breakpointsRevision++;
+	}
+}
+
+static void ReadValues()
+{
+	debug.values.Clear();
+	if( debug.held )
+	{
+		gameEdit->ScriptLocals( debug.frame, debug.values );
+	}
+}
+
+static void SelectFrame( int frame )
+{
+	if( frame < 0 || frame >= debug.frames.Num() )
+	{
+		return;
+	}
+	debug.frame = frame;
+	ReadValues();
+	idStr function, file;
+	int line = 0;
+	FrameParts( debug.frames[frame], function, file, line );
+	if( file.Length() > 0 )
+	{
+		OpenFile( file, line );
+	}
+	ShowMarks();
+}
+
+void DebugStep( int how )
+{
+	if( !debug.held )
+	{
+		return;
+	}
+	static const char* const words[] = { "carries on", "steps into", "steps over", "steps out" };
+	common->Printf( "script: %s from %s line %d\n", words[idMath::ClampInt( 0, 3, how )], debug.file.c_str(), debug.line );
+	gameEdit->ScriptContinue( how );
+	ForgetHold();
+	if( resumePlay != NULL )
+	{
+		resumePlay();
+	}
+}
+
+void DebugPlayResumed()
+{
+	if( debug.held )
+	{
+		gameEdit->ScriptContinue( 0 );
+		ForgetHold();
+	}
+}
+
+void DebugStopped()
+{
+	if( debug.held )
+	{
+		ForgetHold();
+	}
+	gameEdit->ScriptDebugStop();
+}
+
+bool DebugUpdate( bool playing )
+{
+	if( breakpointsSent != breakpointsRevision )
+	{
+		breakpointsSent = breakpointsRevision;
+		idStrList files;
+		idList<int> lines;
+		for( int i = 0; i < breakpoints.Num(); i++ )
+		{
+			files.Append( breakpoints[i].path );
+			lines.Append( breakpoints[i].line + 1 );
+		}
+		gameEdit->ScriptBreakpoints( files, lines );
+	}
+	if( !playing )
+	{
+		if( debug.held )
+		{
+			ForgetHold();
+		}
+		return false;
+	}
+	idStr file, thread, reason;
+	int line = 0;
+	if( !gameEdit->ScriptHeld( file, line, thread, reason ) )
+	{
+		if( debug.held )
+		{
+			ForgetHold();
+		}
+		return false;
+	}
+	if( debug.held )
+	{
+		// the keys a debugger has
+		if( !ImGui::GetIO().WantTextInput )
+		{
+			if( ImGui::IsKeyPressed( ImGuiKey_F5, false ) )
+			{
+				DebugStep( 0 );
+			}
+			else if( ImGui::IsKeyPressed( ImGuiKey_F10, false ) )
+			{
+				DebugStep( 2 );
+			}
+			else if( ImGui::IsKeyPressed( ImGuiKey_F11, false ) )
+			{
+				DebugStep( ImGui::GetIO().KeyShift ? 3 : 1 );
+			}
+		}
+		return false;
+	}
+	// it has just stopped
+	debug.held = true;
+	debug.file = file;
+	debug.line = line;
+	debug.thread = thread;
+	debug.reason = reason;
+	gameEdit->ScriptFrames( debug.frames );
+	debug.frame = 0;
+	ReadValues();
+	ShowMarks();
+	return true;
+}
+
+idStr DebugValue( const char* name )
+{
+	idStr value;
+	if( !gameEdit->ScriptValue( debug.held ? debug.frame : 0, name, value ) )
+	{
+		return value.Length() > 0 ? "(" + value + ")" : idStr( "(none)" );
+	}
+	return value;
+}
+
+void DebugPrint()
+{
+	if( !debug.held )
+	{
+		common->Printf( "debug: running, %d breakpoint%s\n", breakpoints.Num(), breakpoints.Num() == 1 ? "" : "s" );
+		return;
+	}
+	common->Printf( "debug: stopped at %s line %d (%s, thread '%s')\n", debug.file.c_str(), debug.line, debug.reason.c_str(), debug.thread.c_str() );
+	for( int i = 0; i < debug.frames.Num(); i++ )
+	{
+		idStr function, file;
+		int line = 0;
+		FrameParts( debug.frames[i], function, file, line );
+		common->Printf( "debug frame %d: %s %s line %d\n", i, function.c_str(), file.c_str(), line );
+	}
+	for( int i = 0; i < debug.values.Num(); i++ )
+	{
+		idStr v = debug.values[i];
+		v.Replace( "\t", " " );
+		common->Printf( "debug value: %s\n", v.c_str() );
+	}
+	for( int i = 0; i < debug.watches.Num(); i++ )
+	{
+		common->Printf( "debug watch: %s = %s\n", debug.watches[i].c_str(), DebugValue( debug.watches[i] ).c_str() );
+	}
+}
+
+static bool HoverValue( const char* name, idStr& value )
+{
+	return debug.held && gameEdit->ScriptValue( debug.frame, name, value );
+}
+
+// below the code while a script is stopped: where, the way on, the call stack, values, watches
+static void DrawDebug()
+{
+	ImGui::Separator();
+	ImGui::PushStyleColor( ImGuiCol_Text, UI::Accent() );
+	ImGui::TextUnformatted( va( ICON_PAUSE "  Stopped at line %d of %s", debug.line, debug.file.c_str() ) );
+	ImGui::PopStyleColor();
+	ImGui::SameLine();
+	ImGui::TextDisabled( "%s, in '%s'", debug.reason == "step" ? "a step" : "a breakpoint", debug.thread.c_str() );
+
+	if( ImGui::Button( ICON_PLAY "  Continue" ) )
+	{
+		DebugStep( 0 );
+		return;
+	}
+	if( ImGui::IsItemHovered() )
+	{
+		ImGui::SetTooltip( "On to the next breakpoint (F5)" );
+	}
+	ImGui::SameLine();
+	if( ImGui::Button( "Step over" ) )
+	{
+		DebugStep( 2 );
+		return;
+	}
+	if( ImGui::IsItemHovered() )
+	{
+		ImGui::SetTooltip( "Run this line, functions it calls and all, and stop at the next (F10)" );
+	}
+	ImGui::SameLine();
+	if( ImGui::Button( "Step into" ) )
+	{
+		DebugStep( 1 );
+		return;
+	}
+	if( ImGui::IsItemHovered() )
+	{
+		ImGui::SetTooltip( "Go into the function this line calls, or on to the next line (F11)" );
+	}
+	ImGui::SameLine();
+	if( ImGui::Button( "Step out" ) )
+	{
+		DebugStep( 3 );
+		return;
+	}
+	if( ImGui::IsItemHovered() )
+	{
+		ImGui::SetTooltip( "Finish this function and stop where it was called from (Shift+F11)" );
+	}
+
+	if( !ImGui::BeginTable( "##debug", 3, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY, ImGui::GetContentRegionAvail() ) )
+	{
+		return;
+	}
+	ImGui::TableSetupColumn( "Inside" );
+	ImGui::TableSetupColumn( "Values" );
+	ImGui::TableSetupColumn( "Watch" );
+	ImGui::TableHeadersRow();
+	ImGui::TableNextRow();
+
+	// the functions it's inside, innermost first
+	ImGui::TableSetColumnIndex( 0 );
+	for( int i = 0; i < debug.frames.Num(); i++ )
+	{
+		idStr function, file;
+		int line = 0;
+		FrameParts( debug.frames[i], function, file, line );
+		if( ImGui::Selectable( va( "%s  line %d##frame%d", function.c_str(), line, i ), debug.frame == i ) )
+		{
+			SelectFrame( i );
+		}
+		if( ImGui::IsItemHovered() )
+		{
+			ImGui::SetTooltip( "%s, line %d%s", file.c_str(), line, i == 0 ? "\nWhere it stopped" : "\nWaiting for the function it called" );
+		}
+	}
+
+	// the chosen function's parameters and variables
+	ImGui::TableSetColumnIndex( 1 );
+	if( debug.values.Num() == 0 )
+	{
+		ImGui::TextDisabled( "No variables of its own" );
+	}
+	for( int i = 0; i < debug.values.Num(); i++ )
+	{
+		const idStr& v = debug.values[i];
+		const int tab1 = v.Find( '\t' );
+		const int tab2 = tab1 >= 0 ? v.Find( '\t', tab1 + 1 ) : -1;
+		if( tab2 < 0 )
+		{
+			continue;
+		}
+		ImGui::TextUnformatted( v.Left( tab1 ) );
+		if( ImGui::IsItemHovered() )
+		{
+			ImGui::SetTooltip( "a %s", v.Mid( tab1 + 1, tab2 - tab1 - 1 ).c_str() );
+		}
+		ImGui::SameLine( ImGui::GetColumnWidth() * 0.45f );
+		ImGui::TextUnformatted( v.c_str() + tab2 + 1 );
+	}
+
+	// names to keep an eye on: variables, the level's globals, $things
+	ImGui::TableSetColumnIndex( 2 );
+	for( int i = 0; i < debug.watches.Num(); i++ )
+	{
+		ImGui::PushID( i );
+		if( ImGui::SmallButton( ICON_CLOSE ) )
+		{
+			debug.watches.RemoveIndex( i );
+			ImGui::PopID();
+			break;
+		}
+		ImGui::SameLine();
+		ImGui::TextUnformatted( debug.watches[i] );
+		ImGui::SameLine( ImGui::GetColumnWidth() * 0.45f );
+		ImGui::TextUnformatted( DebugValue( debug.watches[i] ) );
+		ImGui::PopID();
+	}
+	ImGui::SetNextItemWidth( -1 );
+	if( ImGui::InputTextWithHint( "##watch", "A name, or a $thing", debug.watchName, sizeof( debug.watchName ), ImGuiInputTextFlags_EnterReturnsTrue ) && debug.watchName[0] != '\0' )
+	{
+		debug.watches.AddUnique( debug.watchName );
+		debug.watchName[0] = '\0';
+		ImGui::SetKeyboardFocusHere( -1 );
+	}
+	ImGui::EndTable();
+}
+
 static void DrawToolbar( tab_t* tab )
 {
 	const bool control = UI::Depth() >= 2;
@@ -1385,10 +1845,25 @@ void Draw( const char* title, bool* open )
 	}
 	ImGui::BeginGroup();
 	const int revision = tab->view.revision;
-	CodeView::Draw( tab->view, tab->path );
-	if( tab->view.revision != revision && lastCheck.checked && !lastCheck.ok )
+	const int linesBefore = tab->view.lines.Num();
+	const int editLine = Min( tab->view.cursor.line, tab->view.anchor.line );
+	tab->view.breakpoints = UI::Depth() >= 1;
+	tab->view.hoverValue = HoverValue;
+	const float debugHeight = debug.held ? Max( 160.0f, ImGui::GetContentRegionAvail().y * 0.38f ) : 0.0f;
+	CodeView::Draw( tab->view, tab->path, ImVec2( 0, -debugHeight ) );
+	if( tab->view.revision != revision && tab->view.lines.Num() != linesBefore )
 	{
-		// what was wrong may be right now; marks stay until the next check
+		MoveBreakpoints( tab->path, editLine, tab->view.lines.Num() - linesBefore );
+		ShowMarks();
+	}
+	if( tab->view.toggleBreak >= 0 )
+	{
+		ToggleBreakpoint( tab->path, tab->view.toggleBreak + 1 );
+		tab->view.toggleBreak = -1;
+	}
+	if( debug.held )
+	{
+		DrawDebug();
 	}
 	ImGui::EndGroup();
 	// Ctrl+click or F12 on an #include or a $thing

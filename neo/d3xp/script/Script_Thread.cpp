@@ -370,6 +370,7 @@ idThread::~idThread()
 		gameLocal.Printf( "%d: end thread (%d) '%s'\n", gameLocal.time, threadNum, threadName.c_str() );
 	}
 	threadList.Remove( this );
+	idScriptDebug::Forget( &interpreter );
 	n = threadList.Num();
 	for( i = 0; i < n; i++ )
 	{

@@ -1,0 +1,36 @@
+# the level's script compiles
+checked: problems: 0 errors
+script 16: 		float count = 0;
+script 20: 			count = twice( count );
+# a breakpoint on and off
+script: breakpoint on at maps/testmaps/debug_test.script line 21
+script: breakpoint off at maps/testmaps/debug_test.script line 21
+script: breakpoint on at maps/testmaps/debug_test.script line 4
+debug: running, 1 breakpoint
+# stopped at the breakpoint while playing
+Editor: playing testmaps/debug_test
+script: breakpoint on at maps/testmaps/debug_test.script line 19
+script: stopped at maps/testmaps/debug_test.script line 19 (breakpoint
+debug: stopped at maps/testmaps/debug_test.script line 19 (breakpoint
+debug frame 0: map_debug_test::main maps/testmaps/debug_test.script line 19
+debug value: count float
+debug watch: count = 
+debug watch: $player1 = 
+!debug watch: $player1 = (no such thing)
+debug watch: not_a_name = (not a variable here)
+# over, into, out
+script: steps over from maps/testmaps/debug_test.script line 19
+debug: stopped at maps/testmaps/debug_test.script line 20 (step
+script: steps into from maps/testmaps/debug_test.script line 20
+debug: stopped at maps/testmaps/debug_test.script line 10 (step
+debug frame 0: map_debug_test::twice maps/testmaps/debug_test.script line 10
+debug frame 1: map_debug_test::main maps/testmaps/debug_test.script line 20
+debug value: n float
+debug watch: n = 
+script: steps out from maps/testmaps/debug_test.script line 10
+# carries on
+script: breakpoint off at maps/testmaps/debug_test.script line 19
+script: carries on from
+debug: running, 0 breakpoints
+!Error: file
+!debug: no script is stopped

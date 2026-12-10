@@ -37,6 +37,11 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 	script while nothing plays; errors show on their line and in Problems. A
 	card's "Run my script" picks from the functions found here.
 
+	The debugger (Understand and up): breakpoints on lines, kept by the editor
+	and given to the game; a script that reaches one stops there and Play pauses.
+	The panel then shows its line, the functions it's inside, their values and
+	any names watched, and lets it carry on or go a line at a time.
+
 ===============================================================================
 */
 
@@ -97,6 +102,25 @@ const check_t& LastCheck();
 // an error the game stopped on while playing; true when it was a script's ("Error: file f, line n: ..."
 // from the compiler, "f(n): Thread 't': ..." from a running script)
 bool		NoteGameError( const char* message );
+
+// the debugger. The shell's Play: how a step lets the game go on
+void		SetResume( void ( *resume )() );
+// every frame; playing: the game is up. True when a script has just stopped (the shell pauses Play)
+bool		DebugUpdate( bool playing );
+bool		DebugHeld();
+const char*	DebugFile();
+int			DebugLine();				// from 1
+// let the stopped script go: 0 on to the next breakpoint, 1 step into, 2 step over, 3 step out
+void		DebugStep( int how );
+// Play resumed some other way, or stopped: the script carries on, or is let go
+void		DebugPlayResumed();
+void		DebugStopped();
+// a breakpoint on or off (line from 1); returns whether it's on now
+bool		ToggleBreakpoint( const char* path, int line );
+int			NumBreakpoints();
+// for tests: what's stopped, where, its call stack and values; a name's value
+void		DebugPrint();
+idStr		DebugValue( const char* name );
 
 // for commands and tests
 void		Insert( const char* text );

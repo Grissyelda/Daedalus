@@ -58,6 +58,8 @@ private:
 	const function_t*	currentFunction;
 	int 				instructionPointer;
 
+	int					DebugFrameIndex( int frame ) const;	// -1 for the running function
+
 	int					popParms;
 	const idEventDef*	multiFrameEvent;
 	idEntity*			eventEntity;
@@ -93,6 +95,16 @@ public:
 	bool				threadDying;
 	bool				terminateOnExit;
 	bool				debug;
+
+	// Daedalus: the script debugger. The line and function last arrived at, so it stops once a line
+	int					debugLine;
+	const function_t*	debugFunction;
+	// the call stack while held, innermost (the running function) first
+	int					DebugFrames() const;
+	const function_t*	DebugFrameFunction( int frame ) const;
+	int					DebugFrameStatement( int frame ) const;
+	// a variable's value in a frame, in words; false when it can't be read
+	bool				DebugValue( const idVarDef* def, int frame, idStr& out ) const;
 
 	idInterpreter();
 

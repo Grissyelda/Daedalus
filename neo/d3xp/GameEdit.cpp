@@ -1197,6 +1197,133 @@ bool idGameEdit::ScriptCheck( const char* source, const char* text, idStr& error
 	return gameLocal.program.CheckText( source, text, error, line );
 }
 
+void idGameEdit::ScriptBreakpoints( const idStrList& files, const idList<int>& lines )
+{
+	idScriptDebug::SetBreakpoints( files, lines );
+}
+
+bool idGameEdit::ScriptHeld( idStr& file, int& line, idStr& thread, idStr& reason ) const
+{
+	return idScriptDebug::Where( file, line, thread, reason );
+}
+
+void idGameEdit::ScriptFrames( idStrList& out ) const
+{
+	out.Clear();
+	const idInterpreter* interpreter = idScriptDebug::Held();
+	if( interpreter == NULL )
+	{
+		return;
+	}
+	for( int frame = 0; frame < interpreter->DebugFrames(); frame++ )
+	{
+		const function_t* function = interpreter->DebugFrameFunction( frame );
+		const int s = interpreter->DebugFrameStatement( frame );
+		if( function == NULL || s < 0 )
+		{
+			continue;
+		}
+		const statement_t& st = gameLocal.program.GetStatement( s );
+		out.Append( va( "%s\t%s\t%d", function->Name(), idScriptDebug::FileName( st.file ).c_str(), st.linenumber ) );
+	}
+}
+
+void idGameEdit::ScriptLocals( int frame, idStrList& out ) const
+{
+	out.Clear();
+	const idInterpreter* interpreter = idScriptDebug::Held();
+	const function_t* function = interpreter != NULL ? interpreter->DebugFrameFunction( frame ) : NULL;
+	if( function == NULL || function->def == NULL )
+	{
+		return;
+	}
+	// a vector's x, y and z are variables of their own ("v_x"): shown as part of it
+	idStrList vectors;
+	for( int i = 0; i < gameLocal.program.NumVarDefs(); i++ )
+	{
+		const idVarDef* def = gameLocal.program.GetVarDef( i );
+		if( def->scope == function->def && def->initialized == idVarDef::stackVariable && def->Type() == ev_vector )
+		{
+			vectors.Append( def->Name() );
+		}
+	}
+	for( int i = 0; i < gameLocal.program.NumVarDefs(); i++ )
+	{
+		const idVarDef* def = gameLocal.program.GetVarDef( i );
+		if( def->scope != function->def || def->initialized != idVarDef::stackVariable )
+		{
+			continue;
+		}
+		const idStr name = def->Name();
+		if( name.Length() == 0 || name[0] == '<' || def->Type() == ev_function )
+		{
+			continue;	// the compiler's own (results, temporaries)
+		}
+		if( def->Type() == ev_float && name.Length() > 2 && name[name.Length() - 2] == '_' && vectors.FindIndex( name.Left( name.Length() - 2 ) ) >= 0 )
+		{
+			continue;
+		}
+		idStr value;
+		if( !interpreter->DebugValue( def, frame, value ) )
+		{
+			value = "?";
+		}
+		out.Append( va( "%s\t%s\t%s", name.c_str(), def->TypeDef() != NULL ? def->TypeDef()->Name() : "", value.c_str() ) );
+	}
+}
+
+bool idGameEdit::ScriptValue( int frame, const char* name, idStr& out ) const
+{
+	out.Empty();
+	if( name == NULL || name[0] == '\0' )
+	{
+		return false;
+	}
+	if( name[0] == '$' )
+	{
+		// a thing in the level
+		const idEntity* ent = gameLocal.FindEntity( name + 1 );
+		if( ent == NULL )
+		{
+			out = "no such thing";
+			return false;
+		}
+		const idVec3& origin = ent->GetPhysics()->GetOrigin();
+		out = va( "%s at '%.0f %.0f %.0f'%s", ent->GetEntityDefName(), origin.x, origin.y, origin.z, ent->IsHidden() ? ", hidden" : "" );
+		return true;
+	}
+	const idInterpreter* interpreter = idScriptDebug::Held();
+	const function_t* function = interpreter != NULL ? interpreter->DebugFrameFunction( frame ) : NULL;
+	const idVarDef* scope = function != NULL && function->def != NULL ? function->def : &def_namespace;
+	const idVarDef* def = gameLocal.program.GetDef( NULL, name, scope );
+	if( def == NULL || def->Type() == ev_function || def->Type() == ev_namespace )
+	{
+		out = "not a variable here";
+		return false;
+	}
+	if( interpreter == NULL && def->initialized == idVarDef::stackVariable )
+	{
+		out = "only while a script is stopped";
+		return false;
+	}
+	if( interpreter != NULL )
+	{
+		return interpreter->DebugValue( def, frame, out );
+	}
+	idInterpreter none;
+	return none.DebugValue( def, 0, out );
+}
+
+void idGameEdit::ScriptContinue( int how )
+{
+	idScriptDebug::Continue( ( idScriptDebug::step_t )idMath::ClampInt( 0, 3, how ) );
+}
+
+void idGameEdit::ScriptDebugStop()
+{
+	idScriptDebug::Stop();
+}
+
 /*
 ================
 idGameEdit::PlayerTeleport

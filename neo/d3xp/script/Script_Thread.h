@@ -244,6 +244,11 @@ public:
 	static void					KillThread( const char* name );
 	static void					KillThread( int num );
 	bool						Execute();
+	// Daedalus: its owner runs it every frame (an actor's), rather than its own events
+	bool						IsManualControl() const
+	{
+		return manualControl;
+	}
 	void						ManualControl()
 	{
 		manualControl = true;

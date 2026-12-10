@@ -814,6 +814,7 @@ static void Stop()
 	{
 		cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "disconnect\n" );
 	}
+	Script::DebugStopped();
 }
 
 /*
@@ -1325,6 +1326,7 @@ static void ResumePlay()
 		}
 		return;
 	}
+	Script::DebugPlayResumed();		// a script stopped at a breakpoint carries on
 	playPaused = false;
 	liveChanges.Clear();		// they're in the game now
 	liveChangesOpen = false;
@@ -14485,6 +14487,53 @@ static void EditorScriptSave_f( const idCmdArgs& args )
 	Script::SaveAll();
 }
 
+// editorScriptBreak <line> [file]: a breakpoint on or off (the open file, or the level's script)
+static void EditorScriptBreak_f( const idCmdArgs& args )
+{
+	if( args.Argc() < 2 )
+	{
+		common->Printf( "usage: editorScriptBreak <line> [file]\n" );
+		return;
+	}
+	idStr path = args.Argc() > 2 ? args.Argv( 2 ) : Script::CurrentPath().c_str();
+	if( path.Length() == 0 )
+	{
+		path = Script::LevelPath();
+	}
+	Script::ToggleBreakpoint( path, atoi( args.Argv( 1 ) ) );
+}
+
+// editorScriptDebug: what's stopped, where, the functions it's inside and their values
+static void EditorScriptDebug_f( const idCmdArgs& args )
+{
+	Script::DebugPrint();
+}
+
+// editorScriptStep [run|into|over|out]: lets a stopped script go
+static void EditorScriptStep_f( const idCmdArgs& args )
+{
+	const char* how = args.Argc() > 1 ? args.Argv( 1 ) : "run";
+	if( !Script::DebugHeld() )
+	{
+		common->Printf( "debug: no script is stopped\n" );
+		return;
+	}
+	Script::DebugStep( idStr::Icmp( how, "into" ) == 0 ? 1 : ( idStr::Icmp( how, "over" ) == 0 ? 2 : ( idStr::Icmp( how, "out" ) == 0 ? 3 : 0 ) ) );
+}
+
+// editorScriptWatch <name>: a name's value as the stopped script sees it (or a $thing)
+static void EditorScriptWatch_f( const idCmdArgs& args )
+{
+	if( args.Argc() < 2 )
+	{
+		common->Printf( "usage: editorScriptWatch <name>\n" );
+		return;
+	}
+	// "$thing" comes in as "$" and "thing"
+	const idStr name = args.Argc() > 2 && idStr::Cmp( args.Argv( 1 ), "$" ) == 0 ? va( "$%s", args.Argv( 2 ) ) : args.Argv( 1 );
+	common->Printf( "debug watch: %s = %s\n", name.c_str(), Script::DebugValue( name ).c_str() );
+}
+
 // editorScriptGameError "message": as if the game had stopped on it (for tests)
 static void EditorScriptGameError_f( const idCmdArgs& args )
 {
@@ -14683,6 +14732,10 @@ static void RegisterProblemCommands()
 	cmdSystem->AddCommand( "editorScriptFind", EditorScriptFind_f, CMD_FL_SYSTEM, "finds text in the Script panel" );
 	cmdSystem->AddCommand( "editorScriptUndo", EditorScriptUndo_f, CMD_FL_SYSTEM, "undoes the Script panel's last change" );
 	cmdSystem->AddCommand( "editorScriptSave", EditorScriptSave_f, CMD_FL_SYSTEM, "saves the Script panel's files and checks the level's script" );
+	cmdSystem->AddCommand( "editorScriptBreak", EditorScriptBreak_f, CMD_FL_SYSTEM, "a breakpoint on or off: line [file]" );
+	cmdSystem->AddCommand( "editorScriptDebug", EditorScriptDebug_f, CMD_FL_SYSTEM, "prints where a stopped script is, its call stack and values" );
+	cmdSystem->AddCommand( "editorScriptStep", EditorScriptStep_f, CMD_FL_SYSTEM, "lets a stopped script go: run, into, over or out" );
+	cmdSystem->AddCommand( "editorScriptWatch", EditorScriptWatch_f, CMD_FL_SYSTEM, "prints a name's value as the stopped script sees it" );
 	cmdSystem->AddCommand( "editorScriptGameError", EditorScriptGameError_f, CMD_FL_SYSTEM, "as if the game had stopped on this error (for tests)" );
 	cmdSystem->AddCommand( "editorScriptCheck", EditorScriptCheck_f, CMD_FL_SYSTEM, "checks the level's script with the game's compiler" );
 	cmdSystem->AddCommand( "editorScriptText", EditorScriptText_f, CMD_FL_SYSTEM, "prints the Script panel's text, line by line" );
@@ -15223,6 +15276,18 @@ void Draw( unsigned int mainDockSpaceId )
 	if( IsPlaying() && inGame && !playReloading )
 	{
 		PlayLogPoll();
+	}
+	// the script debugger: a script stopped at a breakpoint or a step pauses Play at its line
+	Script::SetResume( ResumePlay );
+	if( Script::DebugUpdate( IsPlaying() && inGame && !playReloading ) )
+	{
+		if( !playPaused )
+		{
+			PausePlay();
+		}
+		Status( va( "A script stopped at line %d of %s. Continue or step it in the Script panel.", Script::DebugLine(), Script::DebugFile() ) );
+		OpenScriptPanel( Script::DebugFile(), Script::DebugLine() );
+		Help::Event( "script.stopped" );
 	}
 	if( IsPlaying() && playPaused && !wasPaused && playLogNew )
 	{

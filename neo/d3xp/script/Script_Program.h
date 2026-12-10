@@ -594,6 +594,16 @@ public:
 	{
 		return fileList.Num();
 	}
+
+	// Daedalus: every variable, for the script debugger's values
+	int											NumVarDefs() const
+	{
+		return varDefs.Num();
+	}
+	const idVarDef*								GetVarDef( int index ) const
+	{
+		return varDefs[ index ];
+	}
 };
 
 /*
