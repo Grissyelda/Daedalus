@@ -75,7 +75,8 @@ enum drag_t
 {
 	DRAG_NONE,
 	DRAG_MOVE,
-	DRAG_RESIZE
+	DRAG_RESIZE,
+	DRAG_ORDER		// a window in a container: dragged to another place in its order
 };
 static drag_t			dragging = DRAG_NONE;
 static int				dragCorner = 0;		// 0 top-left .. 3 bottom-left
@@ -274,7 +275,7 @@ static bool SetRect( int window, const idVec4& rect )
 ===============================================================================
 */
 
-static const char* const daedalusKeys[] = { "anchor", "safe", NULL };
+static const char* const daedalusKeys[] = { "anchor", "safe", "layout", "gap", "padding", "columns", "align", "justify", "grow", NULL };
 
 // where the first line starts, past a byte-order mark and blank lines
 static int FirstLineStart( const idStr& text )
@@ -360,6 +361,93 @@ bool SetClassic( bool classic )
 		common->Printf( "gui: %s is a Daedalus GUI\n", doc.path.c_str() );
 	}
 	return true;
+}
+
+// where a window dragged inside its container would go: the place among its parent's children
+// before the first arranged child the point is ahead of (row: left of its middle; column and grid:
+// above its middle, or level with it and left of its middle)
+static int OrderAt( int window, float gx, float gy )
+{
+	const GuiDoc::window_t& w = doc.windows[window];
+	const GuiDoc::window_t& p = doc.windows[w.parent];
+	const int layout = GuiDoc::ArrangeOf( p ).layout;
+	for( int i = 0; i < p.children.Num(); i++ )
+	{
+		const GuiDoc::window_t& c = doc.windows[p.children[i]];
+		if( !c.arranged || p.children[i] == window )
+		{
+			continue;
+		}
+		const float mx = c.absolute.x + c.absolute.z * 0.5f;
+		const float my = c.absolute.y + c.absolute.w * 0.5f;
+		bool ahead;
+		if( layout == idWindow::LAYOUT_ROW )
+		{
+			ahead = gx < mx;
+		}
+		else if( layout == idWindow::LAYOUT_COLUMN )
+		{
+			ahead = gy < my;
+		}
+		else
+		{
+			ahead = gy < c.absolute.y || ( gy < c.absolute.y + c.absolute.w && gx < mx );
+		}
+		if( ahead )
+		{
+			const int from = p.children.FindIndex( window );
+			return from < i ? i - 1 : i;
+		}
+	}
+	return p.children.Num() - 1;
+}
+
+bool SetOrder( int window, int position )
+{
+	if( window <= 0 || window >= doc.windows.Num() )
+	{
+		return false;
+	}
+	const idStr name = doc.windows[window].name;
+	Remember();
+	if( !GuiDoc::MoveWindowOrder( doc, window, position ) )
+	{
+		undoText.RemoveIndex( undoText.Num() - 1 );
+		return false;
+	}
+	selected = GuiDoc::FindWindow( doc, name );
+	Changed();
+	return true;
+}
+
+// a container's setting; value "" takes it off (the engine's default)
+bool SetArrange( int window, const char* key, const char* value )
+{
+	if( window < 0 || window >= doc.windows.Num() || !IsDaedalusFile() )
+	{
+		return false;
+	}
+	Remember();
+	bool done = true;
+	if( value == NULL || value[0] == '\0' )
+	{
+		GuiDoc::RemoveSetting( doc, window, key );
+	}
+	else
+	{
+		done = GuiDoc::SetValue( doc, window, key, value );
+	}
+	if( idStr::Icmp( key, "layout" ) == 0 && ( value == NULL || value[0] == '\0' ) )
+	{
+		// no longer a container: its settings go with it
+		static const char* const containerKeys[] = { "gap", "padding", "columns", "align", "justify" };
+		for( int i = 0; i < 5; i++ )
+		{
+			GuiDoc::RemoveSetting( doc, window, containerKeys[i] );
+		}
+	}
+	Changed();
+	return done;
 }
 
 // the window's anchor as written ("left top" when there's none, DOOM 3's way)
@@ -1168,6 +1256,49 @@ static void DrawCanvas( const ImVec2& size )
 		draw->AddRect( ImVec2( lo.x - grow, lo.y - grow ), ImVec2( hi.x + grow, hi.y + grow ), ImGui::GetColorU32( ImVec4( accent.x, accent.y, accent.z, 1.0f - landT ) ), 3.0f * UI::Scale(), 0, 2.0f );
 	}
 
+	// a selected container shows where its children go, with its gaps
+	if( selected >= 0 && doc.windows[selected].rectKnown && GuiDoc::ArrangeOf( doc.windows[selected] ).layout != idWindow::LAYOUT_NONE && IsDaedalusFile() )
+	{
+		const GuiDoc::window_t& c = doc.windows[selected];
+		for( int i = 0; i < c.children.Num(); i++ )
+		{
+			const GuiDoc::window_t& child = doc.windows[c.children[i]];
+			if( !child.arranged )
+			{
+				continue;
+			}
+			const idVec4& a = child.absolute;
+			const ImVec4 accent = UI::Accent();
+			draw->AddRectFilled( toScreen( a.x, a.y ), toScreen( a.x + a.z, a.y + a.w ), ImGui::GetColorU32( ImVec4( accent.x, accent.y, accent.z, 0.10f ) ) );
+			draw->AddText( toScreen( a.x + 2.0f, a.y + 1.0f ), ImGui::GetColorU32( ImVec4( accent.x, accent.y, accent.z, 0.8f ) ), va( "%d", i + 1 ) );
+		}
+	}
+	// dragging inside a container: a bar where it would go
+	if( dragging == DRAG_ORDER && selected > 0 )
+	{
+		const GuiDoc::window_t& w = doc.windows[selected];
+		const GuiDoc::window_t& p = doc.windows[w.parent];
+		const int to = OrderAt( selected, gx, gy );
+		const int layout = GuiDoc::ArrangeOf( p ).layout;
+		const int target = p.children[to];
+		if( target != selected && doc.windows[target].arranged )
+		{
+			const idVec4& a = doc.windows[target].absolute;
+			const bool after = to > p.children.FindIndex( selected );
+			const ImU32 bar = ImGui::GetColorU32( UI::Accent() );
+			if( layout == idWindow::LAYOUT_COLUMN )
+			{
+				const float y = after ? a.y + a.w : a.y;
+				draw->AddLine( toScreen( a.x, y ), toScreen( a.x + a.z, y ), bar, 3.0f );
+			}
+			else
+			{
+				const float x = after ? a.x + a.z : a.x;
+				draw->AddLine( toScreen( x, a.y ), toScreen( x, a.y + a.w ), bar, 3.0f );
+			}
+		}
+	}
+
 	// the selected window's outline and handles
 	const float handle = 4.0f * UI::Scale();
 	int hoverCorner = -1;
@@ -1229,6 +1360,10 @@ static void DrawCanvas( const ImVec2& size )
 		{
 			selected = under >= 0 ? under : selected;
 			dragging = selected > 0 && doc.windows[selected].rectKnown ? DRAG_MOVE : DRAG_NONE;
+			if( dragging == DRAG_MOVE && doc.windows[selected].arranged && IsDaedalusFile() )
+			{
+				dragging = DRAG_ORDER;	// its container places it: dragging changes its order
+			}
 		}
 		if( dragging != DRAG_NONE )
 		{
@@ -1239,7 +1374,26 @@ static void DrawCanvas( const ImVec2& size )
 	}
 	if( dragging != DRAG_NONE )
 	{
-		if( !ImGui::IsMouseDown( ImGuiMouseButton_Left ) )
+		if( !ImGui::IsMouseDown( ImGuiMouseButton_Left ) && dragging == DRAG_ORDER )
+		{
+			dragging = DRAG_NONE;
+			if( undoText.Num() > 0 && undoText[undoText.Num() - 1] == doc.text )
+			{
+				undoText.RemoveIndex( undoText.Num() - 1 );
+			}
+			const float moved = idMath::Fabs( io.MousePos.x - dragMouse.x ) + idMath::Fabs( io.MousePos.y - dragMouse.y );
+			const int from = doc.windows[selected].parent >= 0 ? doc.windows[doc.windows[selected].parent].children.FindIndex( selected ) : -1;
+			const int to = OrderAt( selected, gx, gy );
+			if( moved > 4.0f && to != from )
+			{
+				SetOrder( selected, to );
+			}
+		}
+		else if( dragging == DRAG_ORDER )
+		{
+			// nothing moves until it's let go
+		}
+		else if( !ImGui::IsMouseDown( ImGuiMouseButton_Left ) )
 		{
 			dragging = DRAG_NONE;
 			if( undoText.Num() > 0 && undoText[undoText.Num() - 1] == doc.text )
@@ -1294,6 +1448,13 @@ static const char* const commonKeys[][2] =
 	{ "rect", "Where and how big: x, y, width, height (on a 640 by 480 screen)" },
 	{ "anchor", "How it follows a wider screen: left, right, hcenter, top, bottom, vcenter (left and right together stretch). Daedalus GUIs only" },
 	{ "safe", "1 keeps it inside the safe area, away from the screen's edges. Daedalus GUIs only" },
+	{ "layout", "Arranges the windows inside it: row, column or grid. Daedalus GUIs only" },
+	{ "gap", "The space between the windows a row, column or grid arranges" },
+	{ "padding", "The space inside a row's, column's or grid's edges" },
+	{ "columns", "How many columns a grid has" },
+	{ "align", "Where each child sits across a row or column, or in its grid cell: start, center, end or stretch" },
+	{ "justify", "Where a row's or column's children sit together when there's room to spare: start, center or end" },
+	{ "grow", "In a row or column: its share of the room to spare (0 keeps its own size)" },
 	{ "visible", "1 shows it, 0 hides it until something shows it" },
 	{ "backcolor", "The colour behind it: red, green, blue, see-through (0 to 1)" },
 	{ "forecolor", "The colour of its text" },
@@ -1450,6 +1611,12 @@ static bool DrawFollows( int window )
 	ImGui::Spacing();
 	ImGui::TextColored( UI::Accent(), ICON_MOVE "  On a wider screen" );
 	const bool daedalus = IsDaedalusFile();
+	if( daedalus && doc.windows[window].arranged )
+	{
+		const GuiDoc::window_t& p = doc.windows[doc.windows[window].parent];
+		ImGui::TextDisabled( "%s places it (a %s), so it follows %s.", p.name.c_str(), idWindow::LayoutWord( GuiDoc::ArrangeOf( p ).layout ), p.name.c_str() );
+		return false;
+	}
 	ImGui::BeginDisabled( !daedalus );
 	const int bits = WindowAnchor( window );
 	static const char* const across[] = { "Left", "Middle", "Right", "Stretch" };
@@ -1493,6 +1660,143 @@ static bool DrawFollows( int window )
 	return changed;
 }
 
+// a window that arranges its children: none, a row, a column or a grid, and its spacing
+static bool DrawArrange( int window )
+{
+	const bool daedalus = IsDaedalusFile();
+	if( !daedalus )
+	{
+		return false;
+	}
+	const GuiDoc::window_t& w = doc.windows[window];
+	ImGui::Spacing();
+	ImGui::TextColored( UI::Accent(), ICON_GRID "  Children" );
+	UI::Tip( "Puts the windows inside this one in a row, a column or a grid, in order, so they keep their spacing on any screen" );
+	const idWindow::arrange_t a = GuiDoc::ArrangeOf( w );
+	static const char* const layouts[] = { "Free", "Row", "Column", "Grid" };
+	static const char* const layoutTips[] =
+	{
+		"Each one where you put it",
+		"Side by side, left to right",
+		"One under another, top to bottom",
+		"In columns of equal width, row by row"
+	};
+	bool changed = false;
+	for( int i = 0; i < 4 && !changed; i++ )
+	{
+		if( i > 0 )
+		{
+			ImGui::SameLine();
+		}
+		if( ImGui::RadioButton( va( "%s##layout", layouts[i] ), a.layout == i ) && a.layout != i )
+		{
+			changed = SetArrange( window, "layout", i == 0 ? "" : va( "\"%s\"", idWindow::LayoutWord( i ) ) );
+		}
+		UI::Tip( layoutTips[i] );
+	}
+	if( changed || a.layout == idWindow::LAYOUT_NONE )
+	{
+		return changed;
+	}
+	const float field = 6.0f * ImGui::GetFontSize();
+	float gap = a.gap, padding = a.padding;
+	ImGui::SetNextItemWidth( field );
+	ImGui::DragFloat( "Gap##arrange", &gap, 0.5f, 0.0f, 200.0f, "%g" );
+	if( ImGui::IsItemDeactivatedAfterEdit() )
+	{
+		changed = SetArrange( window, "gap", gap > 0.0f ? va( "%g", gap ) : "" );
+	}
+	UI::Tip( "The space between children" );
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth( field );
+	ImGui::DragFloat( "Padding##arrange", &padding, 0.5f, 0.0f, 200.0f, "%g" );
+	if( ImGui::IsItemDeactivatedAfterEdit() && !changed )
+	{
+		changed = SetArrange( window, "padding", padding > 0.0f ? va( "%g", padding ) : "" );
+	}
+	UI::Tip( "The space inside this window's edges" );
+	if( a.layout == idWindow::LAYOUT_GRID && !changed )
+	{
+		int columns = a.columns;
+		ImGui::SetNextItemWidth( field );
+		if( ImGui::InputInt( "Columns##arrange", &columns ) && columns >= 1 && columns != a.columns )
+		{
+			changed = SetArrange( window, "columns", va( "%d", columns ) );
+		}
+	}
+	if( UI::Depth() >= 1 && !changed )
+	{
+		static const char* const places[] = { "Start", "Middle", "End", "Fill" };
+		const char* alignLabel = a.layout == idWindow::LAYOUT_ROW ? "Down" : ( a.layout == idWindow::LAYOUT_COLUMN ? "Across" : "In cells" );
+		ImGui::TextDisabled( "%-8s", alignLabel );
+		for( int i = 0; i < 4 && !changed; i++ )
+		{
+			ImGui::SameLine();
+			if( ImGui::RadioButton( va( "%s##align", places[i] ), a.align == i ) && a.align != i )
+			{
+				changed = SetArrange( window, "align", i == idWindow::PLACE_STRETCH ? "" : va( "\"%s\"", idWindow::PlaceWord( i ) ) );
+			}
+		}
+		UI::Tip( "Where each child sits across the row, column or cell; Fill stretches it" );
+		const char* justifyLabel = a.layout == idWindow::LAYOUT_ROW ? "Along" : "Down";
+		ImGui::TextDisabled( "%-8s", justifyLabel );
+		for( int i = 0; i < 3 && !changed; i++ )
+		{
+			ImGui::SameLine();
+			if( ImGui::RadioButton( va( "%s##justify", places[i] ), a.justify == i ) && a.justify != i )
+			{
+				changed = SetArrange( window, "justify", i == idWindow::PLACE_START ? "" : va( "\"%s\"", idWindow::PlaceWord( i ) ) );
+			}
+		}
+		UI::Tip( "Where the children sit together when there's room to spare (a child that grows takes the room instead)" );
+	}
+	return changed;
+}
+
+// a window a container places: its share of spare room, and its place in the order
+static bool DrawArranged( int window )
+{
+	const GuiDoc::window_t& w = doc.windows[window];
+	if( !w.arranged || w.parent < 0 )
+	{
+		return false;
+	}
+	const GuiDoc::window_t& p = doc.windows[w.parent];
+	const int layout = GuiDoc::ArrangeOf( p ).layout;
+	ImGui::Spacing();
+	ImGui::TextColored( UI::Accent(), ICON_GRID "  In %s", p.name.c_str() );
+	bool changed = false;
+	const int at = p.children.FindIndex( window );
+	ImGui::BeginDisabled( at <= 0 );
+	if( ImGui::Button( layout == idWindow::LAYOUT_ROW ? "Earlier##order" : "Up##order" ) )
+	{
+		changed = SetOrder( window, at - 1 );
+	}
+	ImGui::EndDisabled();
+	ImGui::SameLine();
+	ImGui::BeginDisabled( at >= p.children.Num() - 1 );
+	if( ImGui::Button( layout == idWindow::LAYOUT_ROW ? "Later##order" : "Down##order" ) && !changed )
+	{
+		changed = SetOrder( window, at + 1 );
+	}
+	ImGui::EndDisabled();
+	UI::Tip( "Its place in the order (or drag it on the screen)" );
+	if( layout != idWindow::LAYOUT_GRID && !changed )
+	{
+		const GuiDoc::setting_t* s = GuiDoc::FindSetting( w, "grow" );
+		float grow = s != NULL ? ( float )atof( s->value ) : 0.0f;
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth( 5.0f * ImGui::GetFontSize() );
+		ImGui::DragFloat( "Grow##arranged", &grow, 0.05f, 0.0f, 10.0f, "%g" );
+		if( ImGui::IsItemDeactivatedAfterEdit() )
+		{
+			changed = SetArrange( window, "grow", grow > 0.0f ? va( "%g", grow ) : "" );
+		}
+		UI::Tip( "Its share of the room to spare: 1 takes it all, two at 1 share it equally, 0 keeps its own size" );
+	}
+	return changed;
+}
+
 static void DrawSettings( float width )
 {
 	ImGui::BeginChild( "##guisettings", ImVec2( width, 0 ), true );
@@ -1512,6 +1816,16 @@ static void DrawSettings( float width )
 		return;	// the windows were read again
 	}
 	if( selected > 0 && DrawFollows( selected ) )
+	{
+		ImGui::EndChild();
+		return;
+	}
+	if( selected > 0 && DrawArranged( selected ) )
+	{
+		ImGui::EndChild();
+		return;
+	}
+	if( UI::Depth() >= 1 && DrawArrange( selected ) )
 	{
 		ImGui::EndChild();
 		return;
@@ -2099,6 +2413,63 @@ static void EditorGuiLayout_f( const idCmdArgs& args )
 	uiManager->DeAlloc( gui );
 }
 
+// editorGuiArrange <window> <none|row|column|grid> [gap [padding [columns]]]
+static void EditorGuiArrange_f( const idCmdArgs& args )
+{
+	if( args.Argc() < 3 )
+	{
+		common->Printf( "usage: editorGuiArrange <window> <none|row|column|grid> [gap [padding [columns]]]\n" );
+		return;
+	}
+	const int window = GuiDoc::FindWindow( doc, args.Argv( 1 ) );
+	if( window < 0 )
+	{
+		common->Printf( "gui: no window %s\n", args.Argv( 1 ) );
+		return;
+	}
+	const int layout = idWindow::LayoutFromWord( args.Argv( 2 ) );
+	bool ok = SetArrange( window, "layout", layout == idWindow::LAYOUT_NONE ? "" : va( "\"%s\"", idWindow::LayoutWord( layout ) ) );
+	if( ok && layout != idWindow::LAYOUT_NONE )
+	{
+		if( args.Argc() > 3 )
+		{
+			ok = SetArrange( window, "gap", atof( args.Argv( 3 ) ) > 0.0f ? args.Argv( 3 ) : "" );
+		}
+		if( ok && args.Argc() > 4 )
+		{
+			ok = SetArrange( window, "padding", atof( args.Argv( 4 ) ) > 0.0f ? args.Argv( 4 ) : "" );
+		}
+		if( ok && args.Argc() > 5 )
+		{
+			ok = SetArrange( window, "columns", args.Argv( 5 ) );
+		}
+	}
+	if( !ok )
+	{
+		common->Printf( "gui: %s can't arrange its children%s\n", args.Argv( 1 ), IsDaedalusFile() ? "" : " (a classic file: turn Classic off first)" );
+		return;
+	}
+	common->Printf( "gui: %s arranges its children: %s\n", args.Argv( 1 ), idWindow::LayoutWord( layout ) );
+}
+
+// editorGuiOrder <window> <place>
+static void EditorGuiOrder_f( const idCmdArgs& args )
+{
+	if( args.Argc() < 3 )
+	{
+		common->Printf( "usage: editorGuiOrder <window> <place, 1 first>\n" );
+		return;
+	}
+	const int window = GuiDoc::FindWindow( doc, args.Argv( 1 ) );
+	if( window <= 0 || !SetOrder( window, atoi( args.Argv( 2 ) ) - 1 ) )
+	{
+		common->Printf( "gui: %s can't move\n", args.Argv( 1 ) );
+		return;
+	}
+	const int now = GuiDoc::FindWindow( doc, args.Argv( 1 ) );
+	common->Printf( "gui: %s is number %d in %s\n", args.Argv( 1 ), doc.windows[doc.windows[now].parent].children.FindIndex( now ) + 1, doc.windows[doc.windows[now].parent].name.c_str() );
+}
+
 // editorGuiAnchor <window> <words...>|safe|unsafe
 static void EditorGuiAnchor_f( const idCmdArgs& args )
 {
@@ -2179,6 +2550,8 @@ void RegisterCommands()
 	cmdSystem->AddCommand( "editorGuiUseAsHud", EditorGuiUseAsHud_f, CMD_FL_SYSTEM, "makes the open GUI the level's HUD" );
 	cmdSystem->AddCommand( "editorGuiLayout", EditorGuiLayout_f, CMD_FL_SYSTEM, "editorGuiLayout [width/height]: prints the saved GUI's windows laid out at that shape" );
 	cmdSystem->AddCommand( "editorGuiClassic", EditorGuiClassic_f, CMD_FL_SYSTEM, "editorGuiClassic [0|1]: a Daedalus GUI or classic" );
+	cmdSystem->AddCommand( "editorGuiArrange", EditorGuiArrange_f, CMD_FL_SYSTEM, "editorGuiArrange <window> <none|row|column|grid> [gap [padding [columns]]]: arranges its children" );
+	cmdSystem->AddCommand( "editorGuiOrder", EditorGuiOrder_f, CMD_FL_SYSTEM, "editorGuiOrder <window> <place>: moves a window among its parent's children (1 first)" );
 	cmdSystem->AddCommand( "editorGuiAnchor", EditorGuiAnchor_f, CMD_FL_SYSTEM, "editorGuiAnchor <window> <left right hcenter top bottom vcenter|safe|unsafe>" );
 	cmdSystem->AddCommand( "editorGuiPlace", EditorGuiPlace_f, CMD_FL_SYSTEM, "puts the open GUI on a wall, on a Screen: editorGuiPlace [x y z nx ny nz]" );
 }

@@ -200,6 +200,49 @@ public:
 		return rect;
 	}
 	static idStr	AnchorWords( int anchor );
+
+	// Daedalus (3.9c2): a window that arranges its children in a row, a column or a grid
+	enum
+	{
+		LAYOUT_NONE,
+		LAYOUT_ROW,
+		LAYOUT_COLUMN,
+		LAYOUT_GRID
+	};
+	enum
+	{
+		PLACE_START,
+		PLACE_CENTER,
+		PLACE_END,
+		PLACE_STRETCH
+	};
+	struct arrange_t
+	{
+		int		layout = LAYOUT_NONE;
+		float	gap = 0.0f;				// between children
+		float	padding = 0.0f;			// inside the window's edges
+		int		columns = 2;			// a grid's
+		int		align = PLACE_STRETCH;	// across a row (down a column, both ways in a grid's cells)
+		int		justify = PLACE_START;	// the children together along a row or column (down a grid)
+	};
+	struct arrangeChild_t
+	{
+		float	w = 0.0f;				// as written
+		float	h = 0.0f;
+		float	grow = 0.0f;			// its share of a row's or column's spare room
+	};
+	// where each child goes (from the window's corner) in a window size big; out has count rects
+	static void		Arrange( const arrange_t& arrange, const idVec2& size, const arrangeChild_t* children, int count, idRectangle* out );
+	static int		LayoutFromWord( const char* word );
+	static const char* LayoutWord( int layout );
+	static int		PlaceFromWord( const char* word, int otherwise );
+	static const char* PlaceWord( int place );
+	const arrange_t& GetArrange() const
+	{
+		return arrange;
+	}
+	// a Daedalus GUI's arranged children, from the window's own size (each child's slot, by index)
+	void			ArrangeChildren( const idVec2& size, idList<idRectangle>& slots ) const;
 	virtual ~idWindow();
 
 	enum
@@ -440,6 +483,9 @@ protected:
 	float forceAspectHeight;
 	int anchor;						// Daedalus: ANCHOR_ bits, how the window follows its parent's size
 	bool safeArea;					// Daedalus: kept inside the safe area
+	arrange_t arrange;				// Daedalus: how it arranges its children
+	float grow;						// Daedalus: its share of its container's spare room
+	idList<idRectangle> childSlots;	// Daedalus: where arranged children go, from the last CalcClientRect
 	float matScalex;
 	float matScaley;
 	float borderSize;

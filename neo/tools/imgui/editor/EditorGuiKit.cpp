@@ -154,8 +154,11 @@ idStr KindText( kind_t kind )
 			out += "windowDef Desktop\n{\n\trect\t\t0, 0, 640, 480\n\tbackcolor\t0.06, 0.08, 0.1, 1\n\tmenugui\t\t0\n\n";
 			out += "\twindowDef Main\n\t{\n\t\trect\t\t0, 0, 640, 480\n\t\tanchor\t\t\"left right top bottom\"\n\t\tvisible\t\t1\n\n";
 			out += "\t\twindowDef MainTitle\n\t\t{\n\t\t\trect\t\t32, 32, 576, 64\n\t\t\tanchor\t\t\"left right top\"\n\t\t\ttext\t\t\"Menu\"\n\t\t\tforecolor\t0.3, 0.7, 0.95, 1\n\t\t\ttextscale\t0.8\n\t\t\tnoevents\t1\n\t\t}\n";
-			out += ButtonLines( "Go", "192, 176, 256, 56", "Go", "\t\t", "", "hcenter vcenter" );
-			out += ButtonLines( "More", "192, 256, 256, 56", "More", "\t\t", "set \"Main::visible\" \"0\" ;\nset \"MorePage::visible\" \"1\" ;", "hcenter vcenter" );
+			// the buttons in a column: one stamped in lines up under the others
+			out += "\t\twindowDef MainButtons\n\t\t{\n\t\t\trect\t\t192, 176, 256, 136\n\t\t\tanchor\t\t\"hcenter vcenter\"\n\t\t\tlayout\t\t\"column\"\n\t\t\tgap\t\t\t24\n\n";
+			out += ButtonLines( "Go", "0, 0, 256, 56", "Go", "\t\t\t", "" );
+			out += ButtonLines( "More", "0, 0, 256, 56", "More", "\t\t\t", "set \"Main::visible\" \"0\" ;\nset \"MorePage::visible\" \"1\" ;" );
+			out += "\t\t}\n";
 			out += "\t}\n";
 			out += "\twindowDef MorePage\n\t{\n\t\trect\t\t0, 0, 640, 480\n\t\tanchor\t\t\"left right top bottom\"\n\t\tvisible\t\t0\n\n";
 			out += "\t\twindowDef MoreTitle\n\t\t{\n\t\t\trect\t\t32, 32, 576, 64\n\t\t\tanchor\t\t\"left right top\"\n\t\t\ttext\t\t\"More\"\n\t\t\tforecolor\t0.3, 0.7, 0.95, 1\n\t\t\ttextscale\t0.8\n\t\t\tnoevents\t1\n\t\t}\n";

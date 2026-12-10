@@ -123,6 +123,9 @@ void idWindow::CommonInit()
 	forceAspectHeight = 480;
 	anchor = 0;
 	safeArea = false;
+	arrange = arrange_t();
+	grow = 0.0f;
+	childSlots.Clear();
 	matScalex = 1;
 	matScaley = 1;
 	borderSize = 0;
@@ -1649,8 +1652,221 @@ void idWindow::PrintLayout( const idVec2& size, const idVec2& desktopSize, int d
 	{
 		idWindow* child = children[i];
 		child->laidRect = child->Laid( child->rect, rect, size, desktopSize );
+	}
+	if( arrange.layout != LAYOUT_NONE )
+	{
+		idList<idRectangle> slots;
+		ArrangeChildren( size, slots );
+		for( int i = 0; i < children.Num(); i++ )
+		{
+			children[i]->laidRect = slots[i];
+		}
+	}
+	for( int i = 0; i < children.Num(); i++ )
+	{
+		idWindow* child = children[i];
 		child->PrintLayout( idVec2( child->laidRect.w, child->laidRect.h ), desktopSize, depth + 1 );
 	}
+}
+
+/*
+================
+idWindow::Arrange
+
+Daedalus: a row or column puts its children one after another with gap between them, inside
+padding; a child's grow shares out the spare room, and justify places them together when
+nothing grows. A grid makes columns of equal width and rows as tall as their tallest child.
+align places each child across its row (or in its cell); stretch fills it.
+================
+*/
+static float Placed( int place, float room, float own, float& size )
+{
+	switch( place )
+	{
+		case idWindow::PLACE_CENTER:
+			size = own;
+			return ( room - own ) * 0.5f;
+		case idWindow::PLACE_END:
+			size = own;
+			return room - own;
+		case idWindow::PLACE_STRETCH:
+			size = room;
+			return 0.0f;
+		default:
+			size = own;
+			return 0.0f;
+	}
+}
+
+void idWindow::Arrange( const arrange_t& a, const idVec2& size, const arrangeChild_t* children, int count, idRectangle* out )
+{
+	const float pad = Max( a.padding, 0.0f );
+	const float gap = Max( a.gap, 0.0f );
+	const float innerW = Max( size.x - pad * 2.0f, 0.0f );
+	const float innerH = Max( size.y - pad * 2.0f, 0.0f );
+	if( count <= 0 )
+	{
+		return;
+	}
+	if( a.layout == LAYOUT_GRID )
+	{
+		const int columns = Max( a.columns, 1 );
+		const float cellW = Max( ( innerW - gap * ( columns - 1 ) ) / columns, 0.0f );
+		const int rows = ( count + columns - 1 ) / columns;
+		float total = gap * ( rows - 1 );
+		for( int r = 0; r < rows; r++ )
+		{
+			float rowH = 0.0f;
+			for( int c = 0; c < columns && r * columns + c < count; c++ )
+			{
+				rowH = Max( rowH, children[r * columns + c].h );
+			}
+			total += rowH;
+		}
+		float y = pad;
+		const float spare = innerH - total;
+		if( spare > 0.0f && a.justify == PLACE_CENTER )
+		{
+			y += spare * 0.5f;
+		}
+		else if( spare > 0.0f && a.justify == PLACE_END )
+		{
+			y += spare;
+		}
+		for( int r = 0; r < rows; r++ )
+		{
+			float rowH = 0.0f;
+			for( int c = 0; c < columns && r * columns + c < count; c++ )
+			{
+				rowH = Max( rowH, children[r * columns + c].h );
+			}
+			for( int c = 0; c < columns && r * columns + c < count; c++ )
+			{
+				const int i = r * columns + c;
+				idRectangle& o = out[i];
+				o.x = pad + c * ( cellW + gap ) + Placed( a.align, cellW, Min( children[i].w, cellW ), o.w );
+				o.y = y + Placed( a.align, rowH, children[i].h, o.h );
+			}
+			y += rowH + gap;
+		}
+		return;
+	}
+
+	const bool row = a.layout == LAYOUT_ROW;
+	const float innerMain = row ? innerW : innerH;
+	const float innerCross = row ? innerH : innerW;
+	float used = gap * ( count - 1 );
+	float growing = 0.0f;
+	for( int i = 0; i < count; i++ )
+	{
+		used += row ? children[i].w : children[i].h;
+		growing += Max( children[i].grow, 0.0f );
+	}
+	float spare = innerMain - used;
+	float at = pad;
+	if( spare > 0.0f && growing <= 0.0f )
+	{
+		if( a.justify == PLACE_CENTER )
+		{
+			at += spare * 0.5f;
+		}
+		else if( a.justify == PLACE_END )
+		{
+			at += spare;
+		}
+	}
+	for( int i = 0; i < count; i++ )
+	{
+		float main = row ? children[i].w : children[i].h;
+		if( spare > 0.0f && growing > 0.0f )
+		{
+			main += spare * Max( children[i].grow, 0.0f ) / growing;
+		}
+		float cross;
+		const float crossAt = pad + Placed( a.align, innerCross, row ? children[i].h : children[i].w, cross );
+		idRectangle& o = out[i];
+		if( row )
+		{
+			o.x = at;
+			o.y = crossAt;
+			o.w = main;
+			o.h = cross;
+		}
+		else
+		{
+			o.x = crossAt;
+			o.y = at;
+			o.w = cross;
+			o.h = main;
+		}
+		at += main + gap;
+	}
+}
+
+void idWindow::ArrangeChildren( const idVec2& size, idList<idRectangle>& slots ) const
+{
+	slots.SetNum( children.Num() );
+	idList<arrangeChild_t> in;
+	idList<int> shown;
+	for( int i = 0; i < children.Num(); i++ )
+	{
+		slots[i] = idRectangle( 0, 0, 0, 0 );
+		const idWindow* child = children[i];
+		if( !child->visible )
+		{
+			continue;	// a hidden child leaves no room
+		}
+		arrangeChild_t c;
+		c.w = child->rect.w();
+		c.h = child->rect.h();
+		c.grow = child->grow;
+		in.Append( c );
+		shown.Append( i );
+	}
+	idList<idRectangle> out;
+	out.SetNum( in.Num() );
+	Arrange( arrange, size, in.Ptr(), in.Num(), out.Ptr() );
+	for( int i = 0; i < shown.Num(); i++ )
+	{
+		slots[shown[i]] = out[i];
+	}
+}
+
+static const char* const layoutWords[] = { "none", "row", "column", "grid" };
+static const char* const placeWords[] = { "start", "center", "end", "stretch" };
+
+int idWindow::LayoutFromWord( const char* word )
+{
+	for( int i = 0; i < 4; i++ )
+	{
+		if( idStr::Icmp( word, layoutWords[i] ) == 0 )
+		{
+			return i;
+		}
+	}
+	return LAYOUT_NONE;
+}
+
+const char* idWindow::LayoutWord( int layout )
+{
+	return layoutWords[idMath::ClampInt( 0, 3, layout )];
+}
+
+int idWindow::PlaceFromWord( const char* word, int otherwise )
+{
+	for( int i = 0; i < 4; i++ )
+	{
+		if( idStr::Icmp( word, placeWords[i] ) == 0 )
+		{
+			return i;
+		}
+	}
+	return otherwise;
+}
+
+const char* idWindow::PlaceWord( int place )
+{
+	return placeWords[idMath::ClampInt( 0, 3, place )];
 }
 
 /*
@@ -1743,9 +1959,22 @@ void idWindow::CalcClientRect( float xofs, float yofs )
 		}
 		else if( parent != NULL )
 		{
-			const idWindow* desktop = gui->GetDesktop();
-			drawRect = Laid( drawRect, parent->rect, idVec2( parent->drawRect.w, parent->drawRect.h ),
-							 desktop != NULL ? idVec2( desktop->drawRect.w, desktop->drawRect.h ) : idVec2( SCREEN_WIDTH, SCREEN_HEIGHT ) );
+			const int slot = parent->arrange.layout != LAYOUT_NONE ? parent->children.FindIndex( this ) : -1;
+			if( slot >= 0 && slot < parent->childSlots.Num() )
+			{
+				// in a container: where the parent arranged it (its own x and y aren't used)
+				drawRect = parent->childSlots[slot];
+			}
+			else
+			{
+				const idWindow* desktop = gui->GetDesktop();
+				drawRect = Laid( drawRect, parent->rect, idVec2( parent->drawRect.w, parent->drawRect.h ),
+								 desktop != NULL ? idVec2( desktop->drawRect.w, desktop->drawRect.h ) : idVec2( SCREEN_WIDTH, SCREEN_HEIGHT ) );
+			}
+		}
+		if( arrange.layout != LAYOUT_NONE )
+		{
+			ArrangeChildren( idVec2( drawRect.w, drawRect.h ), childSlots );
 		}
 	}
 
@@ -2471,6 +2700,45 @@ bool idWindow::ParseInternalVar( const char* _name, idTokenParser* src )
 		if( idStr::Icmp( _name, "safe" ) == 0 )
 		{
 			safeArea = src->ParseBool();
+			return true;
+		}
+		// containers (3.9c2)
+		if( idStr::Icmp( _name, "layout" ) == 0 || idStr::Icmp( _name, "align" ) == 0 || idStr::Icmp( _name, "justify" ) == 0 )
+		{
+			idToken token;
+			src->ReadToken( &token );
+			if( idStr::Icmp( _name, "layout" ) == 0 )
+			{
+				arrange.layout = LayoutFromWord( token );
+			}
+			else if( idStr::Icmp( _name, "align" ) == 0 )
+			{
+				arrange.align = PlaceFromWord( token, PLACE_STRETCH );
+			}
+			else
+			{
+				arrange.justify = PlaceFromWord( token, PLACE_START );
+			}
+			return true;
+		}
+		if( idStr::Icmp( _name, "gap" ) == 0 )
+		{
+			arrange.gap = src->ParseFloat();
+			return true;
+		}
+		if( idStr::Icmp( _name, "padding" ) == 0 )
+		{
+			arrange.padding = src->ParseFloat();
+			return true;
+		}
+		if( idStr::Icmp( _name, "columns" ) == 0 )
+		{
+			arrange.columns = Max( src->ParseInt(), 1 );
+			return true;
+		}
+		if( idStr::Icmp( _name, "grow" ) == 0 )
+		{
+			grow = src->ParseFloat();
 			return true;
 		}
 	}
@@ -4388,8 +4656,8 @@ bool idWindow::IsSimple()
 	{
 		return false;
 	}
-	// Daedalus: a simple window has no layout of its own
-	if( anchor != 0 || safeArea )
+	// Daedalus: a simple window has no layout of its own, and isn't placed by a container
+	if( anchor != 0 || safeArea || arrange.layout != LAYOUT_NONE || grow != 0.0f || ( parent != NULL && parent->arrange.layout != LAYOUT_NONE ) )
 	{
 		return false;
 	}

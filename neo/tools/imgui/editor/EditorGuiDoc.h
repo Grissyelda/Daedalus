@@ -26,6 +26,9 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #ifndef __EDITOR_GUIDOC_H__
 #define __EDITOR_GUIDOC_H__
 
+#include "../../../ui/UserInterface.h"
+#include "../../../ui/Window.h"	// containers: idWindow::Arrange
+
 /*
 ===============================================================================
 
@@ -82,6 +85,7 @@ struct window_t
 	bool				rectKnown = false;
 	idVec4				rect = idVec4( 0, 0, 0, 0 );
 	idVec4				absolute = idVec4( 0, 0, 0, 0 );	// on the 640x480 screen
+	bool				arranged = false;	// placed by its parent, a container: its own x and y aren't used
 };
 
 struct doc_t
@@ -118,6 +122,10 @@ bool				SetEvent( doc_t& doc, int window, const char* name, const idStrList& sta
 bool				RenameWindow( doc_t& doc, int window, const char* name );
 // "x, y, w, h" of plain numbers
 bool				ParseRect( const char* value, idVec4& rect );
+// a container's settings (layout, gap, padding, columns, align, justify), as the engine reads them
+idWindow::arrange_t	ArrangeOf( const window_t& window );
+// moves a window to another place among its parent's children (0 first; -1 or past the end last)
+bool				MoveWindowOrder( doc_t& doc, int window, int position );
 idStr				RectText( const idVec4& rect );
 // the line a byte is on, from 1
 int					LineOf( const doc_t& doc, int at );

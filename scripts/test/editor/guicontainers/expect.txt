@@ -1,0 +1,31 @@
+# a row: in order, with the gap, inside the padding; each fills the row's height
+gui: Bar arranges its children: row
+layout:     A 5 5 100 90
+layout:     B 115 5 60 90
+layout:     C 185 5 80 90
+# grow takes the spare room
+layout:     B 115 5 390 90
+layout:     C 515 5 80 90
+# together in the middle, each in the middle of the row, C moved first
+gui: C is number 1 in Bar
+layout:     C 170 30 80 40
+layout:     A 260 30 100 40
+layout:     B 370 30 60 40
+# a grid of two columns
+gui: Bar arranges its children: grid
+layout:     C 110 5 80 40
+layout:     A 400 5 100 40
+layout:     B 120 55 60 40
+# the editor's canvas puts them where the game does
+gui window:     windowDef C at 130, 305, 80, 40
+gui window:     windowDef A at 420, 305, 100, 40
+# a wider screen: the grid stretches with its window, and its cells with it
+layout:   Bar 20 300 813.333 100
+layout:     C 163.333 5 80 40
+layout:     A 560 5 100 40
+# a hidden child leaves no room
+layout:     C 110 30 80 40
+layout:     B 420 30 60 40
+# only a Daedalus GUI arranges, so it can't be made classic
+it can't be classic while it uses Bar: anchor; Bar: layout
+gui: Bar arranges its children: none

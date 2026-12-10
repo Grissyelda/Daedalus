@@ -13,10 +13,12 @@ layout:   Armor 85.3333 384 421.333 32
 layout:   Ammo 640 392 128 40
 # it can't be made classic while it uses them
 it can't be classic while it uses Health: anchor
-# the menu: pages stretch, titles across, buttons in the middle
+# the menu: pages stretch, titles across, the column of buttons in the middle
 layout:   Main 0 0 853.333 480
 layout:     MainTitle 32 32 789.333 64
-layout:     Go 298.667 176 256 56
+layout:     MainButtons 298.667 176 256 136
+layout:       Go 0 0 256 56
+layout:       More 0 80 256 56
 # a classic file stays 640 by 480 and has no anchors
 gui: guis/plain_screen.gui is classic
 gui: Title can't have an anchor (classic?)

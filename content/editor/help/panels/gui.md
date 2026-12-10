@@ -69,10 +69,25 @@ A GUI is drawn on a screen 480 tall. A GUI made in Daedalus is as wide as the sc
 
 The templates come set up: the HUD's health sits bottom left and its ammo bottom right; a menu's pages stretch, its titles run across the top and its buttons stay in the middle.
 
+## Rows, columns and grids
+
+A window can place the windows inside it for you. At **Understand**, pick it and choose under **Children**:
+
+- **Free:** each one stays where you put it, as in DOOM 3.
+- **Row:** side by side, left to right.
+- **Column:** one under another, top to bottom. A menu's buttons come in a column, so a button you stamp in lines up under the others.
+- **Grid:** in columns of equal width, filling each row before the next. Set how many **Columns**.
+
+**Gap** is the space between them, and **Padding** the space inside the window's edges. Below those, **Across** or **Down** says where each one sits across the row or column (**Fill** stretches it to fit), and **Along** or **Down** places them together when there's room to spare.
+
+On the screen, a picked row, column or grid shows its places, numbered in order. Drag a window inside one to change its order, or use **Up** and **Down** (**Earlier** and **Later** in a row) in its settings. A window's **Grow** takes a share of the room to spare: give one window 1 and it fills the rest of the row, or give two windows 1 each and they share it. A hidden window leaves no gap.
+
+A row, column or grid follows a wider screen like any window, and places its windows again in the room it then has.
+
 ## Classic files
 
 **Classic** on the toolbar keeps a file to what stock DOOM 3 reads: a 640 by 480 screen and nothing else new. DOOM 3's own GUIs are classic. A GUI made in Daedalus starts with the line `// daedalus gui 1`, which turns on what's new. You can't make a file classic while it still uses something new: hover over Classic to see what to take away first.
 
 ## Coming next
 
-Rows and grids that place their windows for you, rounded and stretched backgrounds, sharp text at any size (Inter by default, your own fonts, or DOOM 3's), styles shared between widgets, states like hover and pressed, animation, pretend game values, and previews at the Steam Deck's size.
+Rounded and stretched backgrounds, sharp text at any size (Inter by default, your own fonts, or DOOM 3's), styles shared between widgets, states like hover and pressed, animation, pretend game values, and previews at the Steam Deck's size.

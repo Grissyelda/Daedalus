@@ -379,6 +379,121 @@ static bool ReadWindow( reader_t& r, int parent, int depth )
 	return ReadBody( r, index );
 }
 
+idWindow::arrange_t ArrangeOf( const window_t& window )
+{
+	idWindow::arrange_t a;
+	const setting_t* s;
+	idStr word;
+	if( ( s = FindSetting( window, "layout" ) ) != NULL )
+	{
+		word = s->value;
+		word.StripLeading( '"' );
+		word.StripTrailing( '"' );
+		a.layout = idWindow::LayoutFromWord( word );
+	}
+	if( ( s = FindSetting( window, "align" ) ) != NULL )
+	{
+		word = s->value;
+		word.StripLeading( '"' );
+		word.StripTrailing( '"' );
+		a.align = idWindow::PlaceFromWord( word, idWindow::PLACE_STRETCH );
+	}
+	if( ( s = FindSetting( window, "justify" ) ) != NULL )
+	{
+		word = s->value;
+		word.StripLeading( '"' );
+		word.StripTrailing( '"' );
+		a.justify = idWindow::PlaceFromWord( word, idWindow::PLACE_START );
+	}
+	if( ( s = FindSetting( window, "gap" ) ) != NULL )
+	{
+		a.gap = ( float )atof( s->value );
+	}
+	if( ( s = FindSetting( window, "padding" ) ) != NULL )
+	{
+		a.padding = ( float )atof( s->value );
+	}
+	if( ( s = FindSetting( window, "columns" ) ) != NULL )
+	{
+		a.columns = Max( atoi( s->value ), 1 );
+	}
+	return a;
+}
+
+bool MoveWindowOrder( doc_t& doc, int window, int position )
+{
+	if( window <= 0 || window >= doc.windows.Num() )
+	{
+		return false;
+	}
+	const window_t& w = doc.windows[window];
+	const window_t& p = doc.windows[w.parent];
+	const int from = p.children.FindIndex( window );
+	if( position < 0 || position >= p.children.Num() )
+	{
+		position = p.children.Num() - 1;
+	}
+	if( from < 0 || position == from )
+	{
+		return from >= 0;
+	}
+	// the window's whole lines, as RemoveWindow takes them
+	int start = w.start;
+	while( start > 0 && ( doc.text[start - 1] == ' ' || doc.text[start - 1] == '\t' ) )
+	{
+		start--;
+	}
+	int end = w.close + 1;
+	while( end < doc.text.Length() && ( doc.text[end] == ' ' || doc.text[end] == '\t' || doc.text[end] == '\r' ) )
+	{
+		end++;
+	}
+	if( end < doc.text.Length() && doc.text[end] == '\n' )
+	{
+		end++;
+	}
+	const idStr block( doc.text.c_str(), start, end );
+	// where it goes: before the sibling now at position (moving down: after it)
+	const window_t& to = doc.windows[p.children[position]];
+	int at;
+	if( position < from )
+	{
+		at = to.start;
+		while( at > 0 && ( doc.text[at - 1] == ' ' || doc.text[at - 1] == '\t' ) )
+		{
+			at--;
+		}
+	}
+	else
+	{
+		at = to.close + 1;
+		while( at < doc.text.Length() && ( doc.text[at] == ' ' || doc.text[at] == '\t' || doc.text[at] == '\r' ) )
+		{
+			at++;
+		}
+		if( at < doc.text.Length() && doc.text[at] == '\n' )
+		{
+			at++;
+		}
+	}
+	idStr text;
+	if( at < start )
+	{
+		text = idStr( doc.text.c_str(), 0, at ) + block + idStr( doc.text.c_str(), at, start ) + idStr( doc.text.c_str() + end );
+	}
+	else
+	{
+		text = idStr( doc.text.c_str(), 0, start ) + idStr( doc.text.c_str(), end, at ) + block + idStr( doc.text.c_str() + at );
+	}
+	const idStr path = doc.path;
+	if( !Parse( doc, text ) )
+	{
+		return false;
+	}
+	doc.path = path;
+	return true;
+}
+
 bool ParseRect( const char* value, idVec4& rect )
 {
 	idStrList parts;
@@ -450,7 +565,8 @@ bool Parse( doc_t& doc, const char* text )
 		r.Fail( va( "'%s' outside any window", r.Text( t ).c_str() ), t.line );
 		break;
 	}
-	// where each window is
+	// where each window is: as written, then (in a Daedalus GUI) where its container puts it
+	const bool daedalus = idStr::Icmpn( doc.text.c_str() + Max( doc.text.Find( "//" ), 0 ), DAEDALUS_GUI_LINE, idStr::Length( DAEDALUS_GUI_LINE ) ) == 0;
 	for( int i = 0; i < doc.windows.Num(); i++ )
 	{
 		window_t& w = doc.windows[i];
@@ -460,6 +576,46 @@ bool Parse( doc_t& doc, const char* text )
 		{
 			w.rect.Set( 0, 0, 640, 480 );
 		}
+	}
+	for( int i = 0; i < doc.windows.Num(); i++ )
+	{
+		window_t& w = doc.windows[i];
+		const idWindow::arrange_t arrange = daedalus ? ArrangeOf( w ) : idWindow::arrange_t();
+		if( arrange.layout != idWindow::LAYOUT_NONE && w.rectKnown )
+		{
+			idList<idWindow::arrangeChild_t> in;
+			idList<int> shown;
+			for( int c = 0; c < w.children.Num(); c++ )
+			{
+				const window_t& child = doc.windows[w.children[c]];
+				const setting_t* visible = FindSetting( child, "visible" );
+				if( visible != NULL && visible->value == "0" )
+				{
+					continue;
+				}
+				idWindow::arrangeChild_t a;
+				a.w = child.rectKnown ? child.rect.z : 0.0f;
+				a.h = child.rectKnown ? child.rect.w : 0.0f;
+				const setting_t* grow = FindSetting( child, "grow" );
+				a.grow = grow != NULL ? ( float )atof( grow->value ) : 0.0f;
+				in.Append( a );
+				shown.Append( w.children[c] );
+			}
+			idList<idRectangle> out;
+			out.SetNum( in.Num() );
+			idWindow::Arrange( arrange, idVec2( w.rect.z, w.rect.w ), in.Ptr(), in.Num(), out.Ptr() );
+			for( int c = 0; c < shown.Num(); c++ )
+			{
+				window_t& child = doc.windows[shown[c]];
+				child.rect.Set( out[c].x, out[c].y, out[c].w, out[c].h );
+				child.rectKnown = true;
+				child.arranged = true;
+			}
+		}
+	}
+	for( int i = 0; i < doc.windows.Num(); i++ )
+	{
+		window_t& w = doc.windows[i];
 		w.absolute = w.rect;
 		if( w.parent >= 0 )
 		{
