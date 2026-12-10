@@ -2636,11 +2636,30 @@ void idCompiler::ParseFunctionDef( idTypeDef* returnType, const char* name )
 	}
 
 	type = ParseFunction( returnType, name );
-	def = gameLocal.program.GetDef( type, name, scope );
+	def = gameLocal.program.GetDef( NULL, name, scope );
+
+	// Daedalus: a function in a namespace named like a global script event ("start",
+	// "open", "show") is a function of its own there. Without this it took the event's definition
+	// from the outer scope, its body was compiled outside its namespace (which then couldn't see
+	// its own variables), and the event's function got a body
+	bool shadowsEvent = false;
+	if( def != NULL && scope->Type() == ev_namespace && def->scope != scope && def->Type() == ev_function &&
+			def->value.functionPtr != NULL && def->value.functionPtr->eventdef != NULL )
+	{
+		def = NULL;
+		shadowsEvent = true;	// the type stays the event's
+	}
+	else
+	{
+		def = gameLocal.program.GetDef( type, name, scope );
+	}
 	if( !def )
 	{
 		def = gameLocal.program.AllocDef( type, name, scope, true );
-		type->def = def;
+		if( !shadowsEvent )
+		{
+			type->def = def;
+		}
 
 		func = &gameLocal.program.AllocFunction( def );
 		if( scope->TypeDef()->Inherits( &type_object ) )

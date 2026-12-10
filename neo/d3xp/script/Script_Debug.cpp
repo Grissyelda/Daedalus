@@ -90,16 +90,9 @@ int idScriptDebug::NumBreakpoints()
 
 idStr idScriptDebug::FileName( int fileIndex )
 {
+	// as the program has it, which may be a full path: the editor finds its own name for it
 	idStr name = gameLocal.program.GetFilename( fileIndex );
 	name.BackSlashesToSlashes();
-	if( name.Length() > 1 && ( name[0] == '/' || name[1] == ':' ) )
-	{
-		const char* relative = fileSystem->OSPathToRelativePath( name );
-		if( relative != NULL && relative[0] != '\0' )
-		{
-			name = relative;
-		}
-	}
 	return name;
 }
 

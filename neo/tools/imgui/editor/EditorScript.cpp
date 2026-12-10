@@ -653,6 +653,57 @@ static bool IsOSPath( const char* path )
 	return path[0] == '/' || ( path[0] != '\0' && path[1] == ':' );
 }
 
+static bool EndsWithPath( const idStr& full, const char* path )
+{
+	const int n = idStr::Length( path );
+	return n > 0 && full.Length() > n && full[full.Length() - n - 1] == '/' && idStr::Icmp( full.c_str() + full.Length() - n, path ) == 0;
+}
+
+// the game's name for a file the compiler or the game named by its full path: the open tabs and
+// the level's scripts first, then from its last maps/ or script/ folder on
+static idStr GamePath( const char* path )
+{
+	idStr p = path;
+	p.BackSlashesToSlashes();
+	if( !IsOSPath( p ) )
+	{
+		return p;
+	}
+	if( EndsWithPath( p, LevelPath() ) )
+	{
+		return LevelPath();
+	}
+	for( int i = 0; i < tabs.Num(); i++ )
+	{
+		if( EndsWithPath( p, tabs[i]->path ) )
+		{
+			return tabs[i]->path;
+		}
+	}
+	static const char* const folders[] = { "/maps/", "/script/", "/scripts/" };
+	int best = -1;
+	for( int i = 0; i < 3; i++ )
+	{
+		const int at = p.Find( folders[i], false );
+		int last = at;
+		while( at >= 0 && last >= 0 )
+		{
+			const int next = p.Find( folders[i], false, last + 1 );
+			if( next < 0 )
+			{
+				break;
+			}
+			last = next;
+		}
+		best = Max( best, last );
+	}
+	if( best >= 0 )
+	{
+		return p.c_str() + best + 1;
+	}
+	return p;
+}
+
 const check_t& Check()
 {
 	lastCheck = check_t();
@@ -683,10 +734,7 @@ const check_t& Check()
 		const int comma = words.Find( ", line " );
 		if( file >= 0 && comma > file )
 		{
-			idStr path = words.Mid( file + 5, comma - file - 5 );
-			path.BackSlashesToSlashes();
-			const char* relative = IsOSPath( path ) ? fileSystem->OSPathToRelativePath( path ) : "";
-			lastCheck.file = ( relative != NULL && relative[0] != '\0' ) ? relative : path.c_str();
+			lastCheck.file = GamePath( words.Mid( file + 5, comma - file - 5 ) );
 		}
 		else
 		{
@@ -750,13 +798,11 @@ bool NoteGameError( const char* message )
 		words = close >= 0 ? text.c_str() + close + 3 : text.c_str() + thread + 3;
 		words = idStr( "running " ) + words;
 	}
-	path.BackSlashesToSlashes();
-	const char* relative = IsOSPath( path ) ? fileSystem->OSPathToRelativePath( path ) : "";
 	lastCheck = check_t();
 	lastCheck.checked = true;
 	lastCheck.ok = false;
 	lastCheck.playing = true;
-	lastCheck.file = ( relative != NULL && relative[0] != '\0' ) ? relative : path.c_str();
+	lastCheck.file = GamePath( path );
 	lastCheck.line = line;
 	lastCheck.error = words;
 	common->Printf( "script: the game stopped on %s line %d: %s\n", lastCheck.file.c_str(), line, words.c_str() );
@@ -1457,11 +1503,18 @@ bool DebugUpdate( bool playing )
 	}
 	// it has just stopped
 	debug.held = true;
-	debug.file = file;
+	debug.file = GamePath( file );
 	debug.line = line;
 	debug.thread = thread;
 	debug.reason = reason;
 	gameEdit->ScriptFrames( debug.frames );
+	for( int i = 0; i < debug.frames.Num(); i++ )
+	{
+		idStr function, frameFile;
+		int frameLine = 0;
+		FrameParts( debug.frames[i], function, frameFile, frameLine );
+		debug.frames[i] = va( "%s\t%s\t%d", function.c_str(), GamePath( frameFile ).c_str(), frameLine );
+	}
 	debug.frame = 0;
 	ReadValues();
 	ShowMarks();
