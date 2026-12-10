@@ -646,7 +646,8 @@ set(OGGVORBIS_SOURCES
 	libs/oggvorbis/vorbissrc/sharedbook.c
 	libs/oggvorbis/vorbissrc/lookup.c
 	libs/oggvorbis/vorbissrc/bitrate.c
-	libs/oggvorbis/vorbissrc/vorbisfile.c)
+	libs/oggvorbis/vorbissrc/vorbisfile.c
+	libs/oggvorbis/vorbissrc/vorbisenc.c)	# Daedalus: sounds saved as Ogg
 
 file(GLOB RAPIDJSON_INCLUDES libs/rapidjson/include/rapidjson/*.h)
 	

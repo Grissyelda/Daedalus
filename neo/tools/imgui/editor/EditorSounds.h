@@ -32,6 +32,15 @@ or (at your option) any later version.
 												comes from a place in the level
 		sound/imported_<name>.sndshd			the sound shader imported/<name>
 
+	A sound can be saved as Ogg Vorbis as well (smaller, a little less exact):
+	the wave files stay as its exact copy, and the Ogg files are made from them,
+	named for the quality they were made at:
+
+		sound/imported/<name>_<hash>_q<quality>.ogg		(and _mono.ogg)
+
+	so switching back to wave, or to another quality, never makes an Ogg from an
+	Ogg, and undo (which puts back only the shader's text) always finds its files.
+
 	The first line inside the sound shader is the canonical settings:
 
 		// daedalus-sound file "door_1a2b3c4d" channels 2 stereo 0 seconds 1.25 subtitle "A door creaks"
@@ -58,7 +67,16 @@ struct sound_t
 	float		seconds = 0.0f;
 	idStr		subtitle;		// the words on screen while it plays
 	idStr		id;				// its identity (decision record 0007)
+	bool		ogg = false;	// the game plays an Ogg Vorbis copy (smaller) instead of the wave
+	int			quality = 5;	// of the Ogg copy, 0 (smallest) to 10 (best), as oggenc's -q
 };
+
+static const int OGG_QUALITY_MIN = 0;
+static const int OGG_QUALITY_MAX = 10;
+
+// the file the game plays for it (sound/imported/...), and that file's size in bytes (0: missing)
+idStr			PlayedFile( const sound_t& s );
+int				PlayedFileBytes( const sound_t& s );
 
 bool			IsSoundFile( const char* path );		// .wav or .ogg
 
@@ -76,7 +94,7 @@ const sound_t*	FindByShader( const char* shaderName );
 // settings. before/after are the shader file's text, for undo
 bool			Import( const char* osPath, const char* name, idStr& message, bool& existedBefore, idStr* before = NULL, idStr* after = NULL );
 
-// write a sound's shader from its settings
+// write a sound's shader from its settings (making its Ogg copy first when it's saved as Ogg)
 bool			Save( const sound_t& s, idStr& error, bool& existedBefore, idStr* before = NULL, idStr* after = NULL );
 
 } // namespace Sounds

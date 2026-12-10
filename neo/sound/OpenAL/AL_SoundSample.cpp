@@ -239,6 +239,13 @@ void idSoundSample_OpenAL::LoadResource()
 			loaded = LoadWav( sampleName );
 		}
 
+		// Daedalus: then .ogg, as XAudio2 does (sounds Daedalus saves as Ogg play on Linux and the Steam Deck too)
+		if( !loaded )
+		{
+			sampleName.SetFileExtension( "ogg" );
+			loaded = LoadOgg( sampleName );
+		}
+
 		if( loaded )
 		{
 			if( cvarSystem->GetCVarBool( "fs_buildresources" ) )
@@ -358,6 +365,44 @@ void idSoundSample_OpenAL::CreateOpenALBuffer()
 			common->Error( "idSoundSample_OpenAL::CreateOpenALBuffer: error loading data into OpenAL hardware buffer" );
 		}
 	}
+}
+
+/*
+========================
+idSoundSample_OpenAL::LoadOgg
+
+Daedalus: decoded whole into 16-bit PCM when it loads
+========================
+*/
+bool idSoundSample_OpenAL::LoadOgg( const idStr& filename )
+{
+	idSoundDecoder_Vorbis decoder;
+	if( !decoder.Open( filename ) )
+	{
+		return false;
+	}
+
+	timestamp = fileSystem->GetTimestamp( filename );
+	decoder.GetFormat( format );
+
+	totalBufferSize = ( int )decoder.Size();
+	playBegin = 0;
+	playLength = ( int )decoder.CompressedSize();	// sample frames
+
+	buffers.SetNum( 1 );
+	buffers[0].bufferSize = totalBufferSize;
+	buffers[0].numSamples = playLength;
+	buffers[0].buffer = AllocBuffer( totalBufferSize, GetName() );
+
+	const int read = decoder.Read( buffers[0].buffer, totalBufferSize );
+	if( read <= 0 )
+	{
+		idLib::Warning( "LoadOgg( %s ) : can't be decoded", filename.c_str() );
+		MakeDefault();
+		return false;
+	}
+	buffers[0].buffer = GPU_CONVERT_CPU_TO_CPU_CACHED_READONLY_ADDRESS( buffers[0].buffer );
+	return true;
 }
 
 /*

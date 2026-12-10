@@ -72,6 +72,11 @@ namespace DaedalusEditor
 {
 extern idCVar editor_toolSurfaces;	// EditorView.cpp
 extern idCVar editor_triggerSurfaces;	// EditorView.cpp
+namespace Sounds
+{
+extern idCVar editor_soundOgg;	// EditorSounds.cpp
+extern idCVar editor_soundOggQuality;
+}
 
 /*
 ===============================================================================
@@ -4089,7 +4094,45 @@ static void DrawImportedSound( const Sounds::sound_t* found )
 			}
 			UI::Tip( "For music: both sides play as they were made, but the sound no longer comes from where the speaker stands" );
 		}
-		ImGui::TextDisabled( "%.1f s, %s, brought in", snd.seconds, snd.channels > 1 ? "stereo" : "mono" );
+		UI::FieldLabel( "Saved as" );
+		int saveAs = snd.ogg ? 1 : 0;
+		if( ImGui::RadioButton( "Wave##soundwave", &saveAs, 0 ) )
+		{
+			snd.ogg = false;
+			SaveSoundSettings( snd, "Saved as wave" );
+		}
+		UI::Tip( "Exactly as it was brought in, and the biggest file" );
+		ImGui::SameLine();
+		if( ImGui::RadioButton( "Ogg##soundogg", &saveAs, 1 ) )
+		{
+			snd.ogg = true;
+			SaveSoundSettings( snd, "Saved as Ogg" );
+		}
+		UI::Tip( "Ogg Vorbis: about a tenth of the size, and very close to the original. The wave stays as the exact copy" );
+		if( snd.ogg )
+		{
+			int quality = snd.quality;
+			ImGui::SetNextItemWidth( -FLT_MIN );
+			ImGui::SliderInt( "##soundquality", &quality, Sounds::OGG_QUALITY_MIN, Sounds::OGG_QUALITY_MAX, "Quality %d" );
+			if( ImGui::IsItemDeactivatedAfterEdit() && quality != snd.quality )
+			{
+				snd.quality = quality;
+				SaveSoundSettings( snd, "Ogg quality" );
+			}
+			UI::Tip( "Lower makes a smaller file. 3 to 6 suits most game sounds; 8 and up for music" );
+		}
+		if( UI::Depth() >= 2 )
+		{
+			bool newOgg = Sounds::editor_soundOgg.GetBool();
+			if( ImGui::Checkbox( "Save sounds brought in next as Ogg", &newOgg ) )
+			{
+				Sounds::editor_soundOgg.SetBool( newOgg );
+				Sounds::editor_soundOggQuality.SetInteger( snd.quality );
+			}
+			UI::Tip( "For every sound brought in from now on, at this sound's quality (editor_soundOgg, editor_soundOggQuality)" );
+		}
+		const int bytes = Sounds::PlayedFileBytes( snd );
+		ImGui::TextDisabled( "%.1f s, %s, %d KB as %s", snd.seconds, snd.channels > 1 ? "stereo" : "mono", ( bytes + 1023 ) / 1024, snd.ogg ? "Ogg" : "wave" );
 	}
 }
 
@@ -9455,7 +9498,7 @@ static void EditorSoundSetting_f( const idCmdArgs& args )
 	const Sounds::sound_t* found = args.Argc() >= 3 ? Sounds::Find( args.Argv( 1 ) ) : NULL;
 	if( found == NULL )
 	{
-		common->Printf( "usage: editorSoundSetting <sound> subtitle <words...> | stereo <0|1>\n" );
+		common->Printf( "usage: editorSoundSetting <sound> subtitle <words...> | stereo <0|1> | ogg <0|1> | quality <0-10>\n" );
 		return;
 	}
 	Sounds::sound_t snd = *found;
@@ -9467,13 +9510,26 @@ static void EditorSoundSetting_f( const idCmdArgs& args )
 	{
 		snd.stereo = atoi( args.Argv( 3 ) ) != 0;
 	}
+	else if( idStr::Icmp( args.Argv( 2 ), "ogg" ) == 0 && args.Argc() > 3 )
+	{
+		snd.ogg = atoi( args.Argv( 3 ) ) != 0;
+	}
+	else if( idStr::Icmp( args.Argv( 2 ), "quality" ) == 0 && args.Argc() > 3 )
+	{
+		snd.quality = idMath::ClampInt( Sounds::OGG_QUALITY_MIN, Sounds::OGG_QUALITY_MAX, atoi( args.Argv( 3 ) ) );
+	}
 	else
 	{
 		common->Printf( "unknown sound setting %s\n", args.Argv( 2 ) );
 		return;
 	}
 	SaveSoundSettings( snd, "Sound setting" );
-	common->Printf( "sound %s: subtitle \"%s\" stereo %d\n", snd.name.c_str(), snd.subtitle.c_str(), snd.stereo ? 1 : 0 );
+	const Sounds::sound_t* saved = Sounds::Find( snd.name );
+	if( saved != NULL )
+	{
+		snd = *saved;	// as written: a sound that couldn't be saved as Ogg stays as it was
+	}
+	common->Printf( "sound %s: subtitle \"%s\" stereo %d ogg %d quality %d, %d bytes\n", snd.name.c_str(), snd.subtitle.c_str(), snd.stereo ? 1 : 0, snd.ogg ? 1 : 0, snd.quality, Sounds::PlayedFileBytes( snd ) );
 }
 
 static void EditorListSounds_f( const idCmdArgs& args )
@@ -9483,7 +9539,7 @@ static void EditorListSounds_f( const idCmdArgs& args )
 	for( int i = 0; i < list.Num(); i++ )
 	{
 		const idSoundShader* shader = declManager->FindSound( Sounds::ShaderName( list[i].name ), false );
-		common->Printf( "sound %s: %.2f s, %d channels, stereo %d, subtitle \"%s\", plays %s\n", list[i].name.c_str(), list[i].seconds, list[i].channels, list[i].stereo ? 1 : 0,
+		common->Printf( "sound %s: %.2f s, %d channels, stereo %d, ogg %d, subtitle \"%s\", plays %s\n", list[i].name.c_str(), list[i].seconds, list[i].channels, list[i].stereo ? 1 : 0, list[i].ogg ? 1 : 0,
 						list[i].subtitle.c_str(), shader != NULL && shader->GetNumSounds() > 0 ? shader->GetSound( 0 ) : "nothing" );
 	}
 	common->Printf( "%d sounds brought in\n", list.Num() );

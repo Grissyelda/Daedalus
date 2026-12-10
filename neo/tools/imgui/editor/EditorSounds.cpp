@@ -24,6 +24,7 @@ or (at your option) any later version.
 
 #include "../../../libs/oggvorbis/ogg/ogg.h"
 #include "../../../libs/oggvorbis/vorbis/vorbisfile.h"
+#include "../../../libs/oggvorbis/vorbis/vorbisenc.h"
 
 // sound/snd_decoder.cpp: opens an Ogg Vorbis stream over an engine file
 extern int ov_openFile( idFile* f, OggVorbis_File* vf );
@@ -35,6 +36,10 @@ namespace Sounds
 
 static const char* SETTINGS_MARK = "daedalus-sound";
 static const int MAX_SECONDS = 600;		// ten minutes: longer files are cut there
+
+// new sounds brought in are saved as Ogg Vorbis too (each sound can be changed in its card)
+idCVar editor_soundOgg( "editor_soundOgg", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "1: sounds brought in are saved as Ogg Vorbis (smaller) instead of wave" );
+idCVar editor_soundOggQuality( "editor_soundOggQuality", "5", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_INTEGER | CVAR_NOCHEAT, "Ogg quality for sounds brought in, 0 (smallest) to 10 (best)", 0, 10 );
 
 static idList<sound_t> sounds;
 static bool soundsRead = false;
@@ -334,6 +339,114 @@ static bool WriteWav( const char* relativePath, const short* samples, int frames
 	return fileSystem->WriteFile( relativePath, out.Ptr(), out.Num(), "fs_basepath" ) == out.Num();
 }
 
+static void AppendPage( idList<byte>& out, const ogg_page& page )
+{
+	const int at = out.Num();
+	out.SetNum( at + page.header_len + page.body_len );
+	memcpy( out.Ptr() + at, page.header, page.header_len );
+	memcpy( out.Ptr() + at + page.header_len, page.body, page.body_len );
+}
+
+// Ogg Vorbis (variable bit rate) from 16-bit samples, with the in-tree libvorbis encoder
+static bool WriteOgg( const char* relativePath, const short* samples, int frames, int channels, int rate, int quality, idStr& error )
+{
+	vorbis_info info;
+	vorbis_info_init( &info );
+	if( vorbis_encode_init_vbr( &info, channels, rate, idMath::ClampInt( OGG_QUALITY_MIN, OGG_QUALITY_MAX, quality ) * 0.1f ) != 0 )
+	{
+		vorbis_info_clear( &info );
+		error = va( "can't be saved as Ogg at %d samples a second", rate );
+		return false;
+	}
+	vorbis_comment comment;
+	vorbis_comment_init( &comment );
+	vorbis_comment_add_tag( &comment, "ENCODER", "Daedalus" );
+	vorbis_dsp_state dsp;
+	vorbis_analysis_init( &dsp, &info );
+	vorbis_block block;
+	vorbis_block_init( &dsp, &block );
+	ogg_stream_state stream;
+	// the serial number only tells streams apart inside one file; the same sound always makes the same bytes
+	ogg_stream_init( &stream, ( int )( MD5_BlockChecksum( samples, frames * channels * sizeof( short ) ) & 0x7fffffff ) );
+
+	idList<byte> out;
+	out.SetGranularity( 64 * 1024 );
+	ogg_packet header, headerComment, headerCode;
+	vorbis_analysis_headerout( &dsp, &comment, &header, &headerComment, &headerCode );
+	ogg_stream_packetin( &stream, &header );
+	ogg_stream_packetin( &stream, &headerComment );
+	ogg_stream_packetin( &stream, &headerCode );
+	ogg_page page;
+	while( ogg_stream_flush( &stream, &page ) != 0 )
+	{
+		AppendPage( out, page );
+	}
+
+	const int CHUNK = 1024;
+	int done = 0;
+	bool ended = false;
+	while( !ended )
+	{
+		const int count = Min( CHUNK, frames - done );
+		if( count > 0 )
+		{
+			float** buffer = vorbis_analysis_buffer( &dsp, count );
+			for( int i = 0; i < count; i++ )
+			{
+				for( int c = 0; c < channels; c++ )
+				{
+					buffer[c][i] = samples[( done + i ) * channels + c] / 32768.0f;
+				}
+			}
+			vorbis_analysis_wrote( &dsp, count );
+			done += count;
+		}
+		else
+		{
+			vorbis_analysis_wrote( &dsp, 0 );	// the end of the sound
+		}
+		while( vorbis_analysis_blockout( &dsp, &block ) == 1 )
+		{
+			vorbis_analysis( &block, NULL );
+			vorbis_bitrate_addblock( &block );
+			ogg_packet packet;
+			while( vorbis_bitrate_flushpacket( &dsp, &packet ) != 0 )
+			{
+				ogg_stream_packetin( &stream, &packet );
+				while( ogg_stream_pageout( &stream, &page ) != 0 )
+				{
+					AppendPage( out, page );
+					if( ogg_page_eos( &page ) )
+					{
+						ended = true;
+					}
+				}
+			}
+		}
+		if( count <= 0 )
+		{
+			ended = true;
+		}
+	}
+	while( ogg_stream_flush( &stream, &page ) != 0 )
+	{
+		AppendPage( out, page );
+	}
+
+	ogg_stream_clear( &stream );
+	vorbis_block_clear( &block );
+	vorbis_dsp_clear( &dsp );
+	vorbis_comment_clear( &comment );
+	vorbis_info_clear( &info );
+
+	if( fileSystem->WriteFile( relativePath, out.Ptr(), out.Num(), "fs_basepath" ) != out.Num() )
+	{
+		error = va( "couldn't be written to %s", relativePath );
+		return false;
+	}
+	return true;
+}
+
 /*
 -------------------------------------------------------------------------------
 	the sound shader and its settings line
@@ -363,6 +476,63 @@ static idStr Quoted( const idStr& text )
 	return out;
 }
 
+// the wave file of what the game plays (full channels, or the mono mix) and its Ogg copy
+static idStr WavePath( const sound_t& s, bool mono )
+{
+	return va( "sound/imported/%s%s.wav", s.file.c_str(), mono ? "_mono" : "" );
+}
+
+static idStr OggPath( const sound_t& s, bool mono )
+{
+	return va( "sound/imported/%s_q%d%s.ogg", s.file.c_str(), s.quality, mono ? "_mono" : "" );
+}
+
+static bool PlaysMono( const sound_t& s )
+{
+	return s.channels > 1 && !s.stereo;
+}
+
+idStr PlayedFile( const sound_t& s )
+{
+	return s.ogg ? OggPath( s, PlaysMono( s ) ) : WavePath( s, PlaysMono( s ) );
+}
+
+int PlayedFileBytes( const sound_t& s )
+{
+	const int bytes = fileSystem->ReadFile( PlayedFile( s ), NULL, NULL );
+	return Max( bytes, 0 );
+}
+
+// makes the Ogg copy of one wave file when it isn't there yet
+static bool MakeOgg( const sound_t& s, bool mono, idStr& error )
+{
+	const idStr oggPath = OggPath( s, mono );
+	if( fileSystem->ReadFile( oggPath, NULL, NULL ) > 0 )
+	{
+		return true;
+	}
+	const idStr wavePath = WavePath( s, mono );
+	void* data = NULL;
+	const int length = fileSystem->ReadFile( wavePath, &data, NULL );
+	if( length <= 0 || data == NULL )
+	{
+		error = va( "The sound %s can't be saved as Ogg: its wave file %s is missing (bring the sound in again).", s.name.c_str(), wavePath.c_str() );
+		return false;
+	}
+	idList<byte> bytes;
+	bytes.SetNum( length );
+	memcpy( bytes.Ptr(), data, length );
+	fileSystem->FreeFile( data );
+	pcm_t pcm;
+	idStr why;
+	if( !ReadWav( bytes, pcm, why ) || !WriteOgg( oggPath, pcm.samples.Ptr(), pcm.samples.Num() / pcm.channels, pcm.channels, pcm.rate, s.quality, why ) )
+	{
+		error = va( "The sound %s %s.", s.name.c_str(), why.c_str() );
+		return false;
+	}
+	return true;
+}
+
 static idStr ShaderText( const sound_t& s )
 {
 	idStr text;
@@ -374,13 +544,13 @@ static idStr ShaderText( const sound_t& s )
 	text += "*/\n\n";
 	text += ShaderName( s.name ) + "\n{\n";
 	const idStr id = s.id.Length() > 0 ? idStr( va( " id \"%s\"", s.id.c_str() ) ) : idStr();
-	text += va( "\t// %s%s file \"%s\" channels %d stereo %d seconds %.2f subtitle \"%s\"\n", SETTINGS_MARK, id.c_str(), s.file.c_str(), s.channels, s.stereo ? 1 : 0, s.seconds, Quoted( s.subtitle ).c_str() );
+	const idStr ogg = s.ogg ? idStr( va( " ogg 1 quality %d", s.quality ) ) : idStr();
+	text += va( "\t// %s%s file \"%s\" channels %d stereo %d seconds %.2f subtitle \"%s\"%s\n", SETTINGS_MARK, id.c_str(), s.file.c_str(), s.channels, s.stereo ? 1 : 0, s.seconds, Quoted( s.subtitle ).c_str(), ogg.c_str() );
 	if( s.subtitle.Length() > 0 )
 	{
 		text += va( "\tsubtitle \"%s\"\n", Quoted( s.subtitle ).c_str() );
 	}
-	const bool mono = s.channels > 1 && !s.stereo;
-	text += va( "\tsound/imported/%s%s.wav\n", s.file.c_str(), mono ? "_mono" : "" );
+	text += va( "\t%s\n", PlayedFile( s ).c_str() );
 	text += "}\n";
 	return text;
 }
@@ -431,6 +601,14 @@ static bool ParseSettings( const idStr& text, sound_t& s )
 		else if( key == "subtitle" )
 		{
 			s.subtitle = value;
+		}
+		else if( key == "ogg" )
+		{
+			s.ogg = atoi( value ) != 0;
+		}
+		else if( key == "quality" )
+		{
+			s.quality = idMath::ClampInt( OGG_QUALITY_MIN, OGG_QUALITY_MAX, atoi( value ) );
 		}
 	}
 	return s.file.Length() > 0;
@@ -510,6 +688,11 @@ bool Save( const sound_t& s, idStr& error, bool& existedBefore, idStr* before, i
 			withId.id = Assets::NewId();
 		}
 	}
+	// the Ogg copy the shader will name is made first, from the exact wave file
+	if( withId.ogg && !MakeOgg( withId, PlaysMono( withId ), error ) )
+	{
+		return false;
+	}
 	const idStr text = ShaderText( withId );
 	if( before != NULL )
 	{
@@ -569,6 +752,11 @@ bool Import( const char* osPath, const char* name, idStr& message, bool& existed
 	{
 		s = *old;
 	}
+	else
+	{
+		s.ogg = editor_soundOgg.GetBool();
+		s.quality = idMath::ClampInt( OGG_QUALITY_MIN, OGG_QUALITY_MAX, editor_soundOggQuality.GetInteger() );
+	}
 	s.name = name;
 	s.channels = pcm.channels;
 	const int frames = pcm.samples.Num() / pcm.channels;
@@ -607,7 +795,7 @@ bool Import( const char* osPath, const char* name, idStr& message, bool& existed
 		message = error;
 		return false;
 	}
-	message = va( "%s the sound %s: %.1f s, %s.", existedBefore ? "Updated" : "Brought in", name, s.seconds, pcm.channels > 1 ? "stereo" : "mono" );
+	message = va( "%s the sound %s: %.1f s, %s%s.", existedBefore ? "Updated" : "Brought in", name, s.seconds, pcm.channels > 1 ? "stereo" : "mono", s.ogg ? va( ", saved as Ogg (quality %d)", s.quality ) : "" );
 	return true;
 }
 

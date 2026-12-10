@@ -3,6 +3,8 @@ seconds for dmap
 SpawnPlayer: 0
 subtitle: [A machine hums]
 Playing sound/imported/hum_
+_q4_mono
 !LoadWav(
+!LoadOgg(
 !signal caught
 !Sys_Error

@@ -25,3 +25,14 @@ A speaker's sound comes from where the speaker stands, getting quieter with dist
 ## What happens to the file
 
 The editor makes a copy the game can play in your project's sound/imported folder, along with a small sound file (sound/imported_*name*.sndshd) holding its settings. Any length up to ten minutes works.
+
+## Smaller files: Ogg
+
+At **Understand**, a sound's card has **Saved as**: **Wave** or **Ogg**.
+
+- **Wave** plays exactly what you brought in. It's the biggest file: a minute of stereo is about 10 MB.
+- **Ogg** (Ogg Vorbis) is usually around a tenth of the size and sounds almost the same. Its **Quality** runs from 0 (smallest) to 10 (best). 3 to 6 suits most game sounds; use 8 and up for music.
+
+The wave copy is always kept as the exact original. The Ogg is made from it, so switching back to **Wave**, or trying another quality, never loses anything. The card shows how big the file the game plays is.
+
+> At **Control**, **Save sounds brought in next as Ogg** makes every sound you bring in from then on an Ogg, at the quality of the sound you're looking at.

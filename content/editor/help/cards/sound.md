@@ -10,4 +10,4 @@ Speakers play sounds in the level: a machine's hum, a radio, a scream when a tri
 - **Loops**: plays over and over.
 - **Same from every side**: sounds the same whichever way the player faces, for a room's hum.
 
-> At **Understand** and above, **Waits until set off** keeps it silent until something [links](cards/links) to it and sets it off, such as a trigger. **Keep it stereo** plays a stereo sound you brought in as it was made, for music. **Range** sets the distance it plays at full volume and the distance it fades out at; 0 uses the sound's own.
+> At **Understand** and above, **Waits until set off** keeps it silent until something [links](cards/links) to it and sets it off, such as a trigger. **Keep it stereo** plays a stereo sound you brought in as it was made, for music. **Saved as** picks a wave file (exact) or a smaller Ogg file, with its quality ([Sounds](things/sounds)). **Range** sets the distance it plays at full volume and the distance it fades out at; 0 uses the sound's own.
