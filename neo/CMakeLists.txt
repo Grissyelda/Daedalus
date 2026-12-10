@@ -649,6 +649,9 @@ set(OGGVORBIS_SOURCES
 	libs/oggvorbis/vorbissrc/vorbisfile.c
 	libs/oggvorbis/vorbissrc/vorbisenc.c)	# Daedalus: sounds saved as Ogg
 
+# the encoder's setup headers name modes/ and books/ from vorbissrc (MSVC finds them from the including file; GCC doesn't)
+set_source_files_properties(libs/oggvorbis/vorbissrc/vorbisenc.c PROPERTIES INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/libs/oggvorbis/vorbissrc)
+
 file(GLOB RAPIDJSON_INCLUDES libs/rapidjson/include/rapidjson/*.h)
 	
 file(GLOB SYS_INCLUDES sys/*.h)
