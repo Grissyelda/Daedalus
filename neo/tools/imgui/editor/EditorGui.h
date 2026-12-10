@@ -65,6 +65,10 @@ bool		IsDirty();
 bool		New( int kind, const char* name, int how );
 int			Stamp( int stamp, int parent, float x, float y );
 bool		IsLevelHud();
+// 3.9c: a Daedalus GUI (first line DAEDALUS_GUI_LINE) or classic, and how a window follows a wider screen
+bool		IsDaedalusFile();
+bool		SetClassic( bool classic );
+bool		SetAnchor( int window, int anchorBits );
 bool		UseAsLevelHud();
 bool		PutOnWall( const idVec3* point = NULL, const idVec3* normal = NULL );
 

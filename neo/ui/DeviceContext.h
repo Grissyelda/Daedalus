@@ -75,6 +75,13 @@ public:
 	idRegion* 			GetTextRegion( const char* text, float textScale, idRectangle rectDraw, float xStart, float yStart );
 
 	void				SetSize( float width, float height );
+	// Daedalus: how wide and tall the screen is in GUI units, where clipping starts (SetSize makes it width
+	// by height; a Daedalus GUI on the screen is wider than what SetSize is given)
+	void				SetScreenUnits( float width, float height )
+	{
+		screenUnitsW = width;
+		screenUnitsH = height;
+	}
 	void				SetOffset( float x, float y );
 
 	const idMaterial* 	GetScrollBarImage( int index );
@@ -156,6 +163,8 @@ protected:
 	idFont* 			activeFont;
 
 	float				xScale;
+	float				screenUnitsW = 640.0f;
+	float				screenUnitsH = 480.0f;
 	float				yScale;
 	float				xOffset;
 	float				yOffset;

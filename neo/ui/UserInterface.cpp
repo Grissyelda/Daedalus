@@ -210,6 +210,7 @@ int idUserInterfaceManagerLocal::ReloadFile( const char* qpath )
 {
 	idStr want = qpath;
 	want.BackSlashesToSlashes();
+	ForgetFile( want );
 	int reloaded = 0;
 	for( int i = 0; i < guis.Num(); i++ )
 	{
@@ -378,10 +379,32 @@ idUserInterfaceLocal::idUserInterfaceLocal()
 	active = false;
 	interactive = false;
 	uniqued = false;
+	daedalusGui = false;
+	aspect = 4.0f / 3.0f;
+	screen.Zero();
 	bindHandler = NULL;
 	//so the reg eval in gui parsing doesn't get bogus values
 	time = 0;
 	refs = 1;
+}
+
+void idUserInterfaceLocal::PrintLayout( float widthOverHeight )
+{
+	if( desktop == NULL )
+	{
+		return;
+	}
+	const idVec2 size = daedalusGui ? idVec2( SCREEN_HEIGHT * widthOverHeight, SCREEN_HEIGHT ) : idVec2( desktop->GetRect().w, desktop->GetRect().h );
+	desktop->laidRect = idRectangle( 0, 0, size.x, size.y );
+	common->Printf( "layout: %s at %g x %g (%s)\n", source.c_str(), size.x, size.y, daedalusGui ? "a Daedalus GUI" : "classic" );
+	desktop->PrintLayout( size, size, 0 );
+}
+
+void idUserInterfaceManagerLocal::ForgetFile( const char* qpath )
+{
+	idStr name = qpath;
+	name.BackSlashesToSlashes();
+	mapParser.Forget( name );
 }
 
 idUserInterfaceLocal::~idUserInterfaceLocal()
@@ -451,6 +474,23 @@ bool idUserInterfaceLocal::InitFromFile( const char* qpath, bool rebuild, bool c
 		}
 	}
 	state.Set( "text", "Test Text!" );
+
+	// Daedalus: the switch is the file's first line
+	daedalusGui = false;
+	{
+		void* head = NULL;
+		const int length = fileSystem->ReadFile( source, &head );
+		if( head != NULL )
+		{
+			const char* text = ( const char* )head;
+			while( *text == ' ' || *text == '\t' || *text == '\r' || *text == '\n' || ( byte )*text == 0xEF || ( byte )*text == 0xBB || ( byte )*text == 0xBF )
+			{
+				text++;
+			}
+			daedalusGui = length > 0 && idStr::Icmpn( text, DAEDALUS_GUI_LINE, idStr::Length( DAEDALUS_GUI_LINE ) ) == 0;
+			fileSystem->FreeFile( head );
+		}
+	}
 
 	idTokenParser& bsrc = uiManagerLocal.GetBinaryParser();
 	if( !bsrc.IsLoaded() || !bsrc.StartParsing( source ) || !binaryLoadGuis.GetBool() )
@@ -555,7 +595,17 @@ void idUserInterfaceLocal::Redraw( int _time, bool hud )
 	if( !loading && desktop )
 	{
 		time = _time;
-		dc->PushClipRect( uiManagerLocal.screenRect );
+		// Daedalus: a Daedalus GUI's screen is as wide as what it's drawn on (sized first: the clip is
+		// measured against it; the desktop sets the same size again)
+		if( daedalusGui )
+		{
+			const float w = SCREEN_HEIGHT * aspect;
+			const float h = SCREEN_HEIGHT;
+			dc->SetSize( screen.x > 0.0f ? VIRTUAL_WIDTH * w / screen.x : w, screen.y > 0.0f ? VIRTUAL_HEIGHT * h / screen.y : h );
+			dc->SetScreenUnits( w, h );
+			dc->SetOffset( 0.0f, 0.0f );
+		}
+		dc->PushClipRect( daedalusGui ? idRectangle( 0, 0, SCREEN_HEIGHT * aspect, SCREEN_HEIGHT ) : uiManagerLocal.screenRect );
 		desktop->Redraw( 0, 0, hud );
 		dc->PopClipRect();
 	}

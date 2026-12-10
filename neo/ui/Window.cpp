@@ -121,6 +121,8 @@ void idWindow::CommonInit()
 	cursor = 0;
 	forceAspectWidth = 640;
 	forceAspectHeight = 480;
+	anchor = 0;
+	safeArea = false;
 	matScalex = 1;
 	matScaley = 1;
 	borderSize = 0;
@@ -1456,7 +1458,22 @@ void idWindow::Redraw( float x, float y, bool hud )
 
 	SetFont();
 
-	if( hud )
+	if( gui->IsDaedalusGui() && !( flags & WIN_DESKTOP ) )
+	{
+		// Daedalus: the desktop's size holds for every window in it
+	}
+	else if( ( flags & WIN_DESKTOP ) && gui->IsDaedalusGui() )
+	{
+		// Daedalus: the desktop fills what it's drawn on, at its own width (the safe area is the windows'
+		// own "safe" key rather than a smaller HUD). On the screen that's the renderer's virtual screen,
+		// so a unit is screen / desktop of it (SetSize works in VIRTUAL_WIDTH by VIRTUAL_HEIGHT)
+		const idVec2 screen = gui->GetScreen();
+		dc->SetSize( screen.x > 0.0f ? VIRTUAL_WIDTH * drawRect.w / screen.x : drawRect.w,
+					 screen.y > 0.0f ? VIRTUAL_HEIGHT * drawRect.h / screen.y : drawRect.h );
+		dc->SetScreenUnits( drawRect.w, drawRect.h );
+		dc->SetOffset( 0.0f, 0.0f );
+	}
+	else if( hud )
 	{
 		float tileSafeOffset = hud_titlesafe.GetFloat();
 		float tileSafeScale = 1.0f / ( 1.0f - hud_titlesafe.GetFloat() * 2.0f );
@@ -1573,6 +1590,121 @@ void idWindow::InitFromDictionary( idDict* dict, bool byName )
 
 /*
 ================
+idWindow::Laid
+
+Daedalus: where a window goes when its parent, written parentWritten, is laid out parentSize
+================
+*/
+idRectangle idWindow::Laid( const idRectangle& written, const idRectangle& parentWritten, const idVec2& parentSize, const idVec2& desktopSize ) const
+{
+	idRectangle r = written;
+	const float dw = parentSize.x - parentWritten.w;
+	const float dh = parentSize.y - parentWritten.h;
+	if( ( anchor & ANCHOR_LEFT ) && ( anchor & ANCHOR_RIGHT ) )
+	{
+		r.w += dw;
+	}
+	else if( anchor & ANCHOR_RIGHT )
+	{
+		r.x += dw;
+	}
+	else if( anchor & ANCHOR_HCENTER )
+	{
+		r.x += dw * 0.5f;
+	}
+	if( ( anchor & ANCHOR_TOP ) && ( anchor & ANCHOR_BOTTOM ) )
+	{
+		r.h += dh;
+	}
+	else if( anchor & ANCHOR_BOTTOM )
+	{
+		r.y += dh;
+	}
+	else if( anchor & ANCHOR_VCENTER )
+	{
+		r.y += dh * 0.5f;
+	}
+	if( safeArea )
+	{
+		// inside the parent's laid-out size, less the safe margin (hud_titlesafe: a share of each side of the screen)
+		const float marginX = desktopSize.x * hud_titlesafe.GetFloat();
+		const float marginY = desktopSize.y * hud_titlesafe.GetFloat();
+		r.x = idMath::ClampFloat( marginX, Max( marginX, parentSize.x - marginX - r.w ), r.x );
+		r.y = idMath::ClampFloat( marginY, Max( marginY, parentSize.y - marginY - r.h ), r.y );
+	}
+	return r;
+}
+
+/*
+================
+idWindow::PrintLayout
+
+Daedalus: each window's laid-out rect (x y w h, from its parent's corner) when the desktop is size
+================
+*/
+void idWindow::PrintLayout( const idVec2& size, const idVec2& desktopSize, int depth ) const
+{
+	common->Printf( "layout: %*s%s %g %g %g %g\n", depth * 2, "", name.c_str(), laidRect.x, laidRect.y, laidRect.w, laidRect.h );
+	for( int i = 0; i < children.Num(); i++ )
+	{
+		idWindow* child = children[i];
+		child->laidRect = child->Laid( child->rect, rect, size, desktopSize );
+		child->PrintLayout( idVec2( child->laidRect.w, child->laidRect.h ), desktopSize, depth + 1 );
+	}
+}
+
+/*
+================
+idWindow::AnchorFromWords / AnchorWords
+================
+*/
+static const struct
+{
+	const char*	word;
+	int			bit;
+} anchorWords[] =
+{
+	{ "left", idWindow::ANCHOR_LEFT }, { "right", idWindow::ANCHOR_RIGHT }, { "hcenter", idWindow::ANCHOR_HCENTER },
+	{ "top", idWindow::ANCHOR_TOP }, { "bottom", idWindow::ANCHOR_BOTTOM }, { "vcenter", idWindow::ANCHOR_VCENTER }
+};
+
+int idWindow::AnchorFromWords( const char* words )
+{
+	int bits = 0;
+	idLexer lex( words, idStr::Length( words ), "anchor", LEXFL_NOERRORS | LEXFL_NOWARNINGS );
+	idToken word;
+	while( lex.ReadToken( &word ) )
+	{
+		for( int i = 0; i < ( int )( sizeof( anchorWords ) / sizeof( anchorWords[0] ) ); i++ )
+		{
+			if( word.Icmp( anchorWords[i].word ) == 0 )
+			{
+				bits |= anchorWords[i].bit;
+			}
+		}
+	}
+	return bits;
+}
+
+idStr idWindow::AnchorWords( int bits )
+{
+	idStr words;
+	for( int i = 0; i < ( int )( sizeof( anchorWords ) / sizeof( anchorWords[0] ) ); i++ )
+	{
+		if( bits & anchorWords[i].bit )
+		{
+			if( words.Length() )
+			{
+				words += " ";
+			}
+			words += anchorWords[i].word;
+		}
+	}
+	return words;
+}
+
+/*
+================
 idWindow::CalcClientRect
 ================
 */
@@ -1597,6 +1729,23 @@ void idWindow::CalcClientRect( float xofs, float yofs )
 		else
 		{
 			drawRect.y = ( parent->rect.h() - rect.h() ) / 2;
+		}
+	}
+
+	// Daedalus: a Daedalus GUI's desktop is as wide as what it's drawn on; its windows follow their
+	// parent by their anchors (the parent's laid-out size against the size written for it)
+	if( gui != NULL && gui->IsDaedalusGui() )
+	{
+		if( flags & WIN_DESKTOP )
+		{
+			drawRect.w = SCREEN_HEIGHT * gui->GetAspect();
+			drawRect.h = SCREEN_HEIGHT;
+		}
+		else if( parent != NULL )
+		{
+			const idWindow* desktop = gui->GetDesktop();
+			drawRect = Laid( drawRect, parent->rect, idVec2( parent->drawRect.w, parent->drawRect.h ),
+							 desktop != NULL ? idVec2( desktop->drawRect.w, desktop->drawRect.h ) : idVec2( SCREEN_WIDTH, SCREEN_HEIGHT ) );
 		}
 	}
 
@@ -2308,6 +2457,22 @@ bool idWindow::ParseInternalVar( const char* _name, idTokenParser* src )
 	{
 		forceAspectWidth = src->ParseFloat();
 		return true;
+	}
+	// Daedalus: keys only a Daedalus GUI has (a classic file reads as DOOM 3 reads it)
+	if( gui != NULL && gui->IsDaedalusGui() )
+	{
+		if( idStr::Icmp( _name, "anchor" ) == 0 )
+		{
+			idToken token;
+			src->ReadToken( &token );
+			anchor = AnchorFromWords( token );
+			return true;
+		}
+		if( idStr::Icmp( _name, "safe" ) == 0 )
+		{
+			safeArea = src->ParseBool();
+			return true;
+		}
 	}
 	if( idStr::Icmp( _name, "forceaspectheight" ) == 0 )
 	{
@@ -4220,6 +4385,11 @@ bool idWindow::IsSimple()
 		return false;
 	}
 	if( flags & ( WIN_HCENTER | WIN_VCENTER ) )
+	{
+		return false;
+	}
+	// Daedalus: a simple window has no layout of its own
+	if( anchor != 0 || safeArea )
 	{
 		return false;
 	}

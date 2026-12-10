@@ -49,6 +49,18 @@ public:
 	// Returns the name of the gui.
 	virtual const char* 		Name() const = 0;
 
+	// Daedalus: a file whose first line is "// daedalus gui 1" may use Daedalus's keys (anchors, safe areas...);
+	// any other file is classic, read exactly as DOOM 3 reads it
+	virtual bool				IsDaedalusGui() const = 0;
+#define DAEDALUS_GUI_LINE "// daedalus gui 1"
+	// Daedalus: width / height of what the GUI is drawn on. A Daedalus GUI's desktop is 480 high and this much
+	// wider than tall (4:3, 640 wide, unless the screen or surface it's drawn on says otherwise). Drawn on the
+	// screen, screenWidth and screenHeight are the renderer's virtual screen (GetVirtualWidth and Height), which
+	// the desktop fills; 0 is a surface or image the desktop's own size
+	virtual void				SetAspect( float widthOverHeight, float screenWidth = 0.0f, float screenHeight = 0.0f ) = 0;
+	// Daedalus: prints "layout: <window> x y w h" for each window, laid out at this shape (for tests)
+	virtual void				PrintLayout( float widthOverHeight ) = 0;
+
 	// Returns a comment on the gui.
 	virtual const char* 		Comment() const = 0;
 
@@ -152,6 +164,9 @@ public:
 
 	// De-allocates a gui.. ONLY USE FOR PRECACHING
 	virtual void				DeAlloc( idUserInterface* gui ) = 0;
+
+	// Daedalus: the next load of this file reads it again (GUIs are otherwise kept as first tokenized)
+	virtual void				ForgetFile( const char* qpath ) = 0;
 
 	// Returns NULL if gui by that name does not exist.
 	virtual idUserInterface* 	FindGui( const char* qpath, bool autoLoad = false, bool needUnique = false, bool forceUnique = false ) = 0;

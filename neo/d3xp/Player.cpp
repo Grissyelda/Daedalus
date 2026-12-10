@@ -3601,6 +3601,8 @@ void idPlayer::DrawGuiHud()
 	{
 		return;
 	}
+	// a Daedalus GUI HUD is as wide as the screen (a classic one stays 640 x 480)
+	guiHud->SetAspect( ( float )renderSystem->GetWidth() / Max( 1, renderSystem->GetHeight() ), renderSystem->GetVirtualWidth(), renderSystem->GetVirtualHeight() );
 	const float maxStamina = pm_stamina.GetFloat();
 	guiHud->SetStateInt( "player_health", health );
 	guiHud->SetStateInt( "player_maxhealth", inventory.maxHealth );

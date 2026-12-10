@@ -30,6 +30,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "EditorGuiKit.h"
 #include "EditorIcons.h"
+#include "../../../ui/UserInterface.h"	// DAEDALUS_GUI_LINE
 
 namespace DaedalusEditor
 {
@@ -89,11 +90,15 @@ kind_t KindFromName( const char* name )
 }
 
 // a button of the templates' look; the statements go in its onAction
-static idStr ButtonLines( const char* name, const char* rect, const char* words, const char* indent, const char* action )
+static idStr ButtonLines( const char* name, const char* rect, const char* words, const char* indent, const char* action, const char* anchor = NULL )
 {
 	idStr out;
 	out += va( "%swindowDef %s\n%s{\n", indent, name, indent );
 	out += va( "%s\trect\t\t%s\n", indent, rect );
+	if( anchor != NULL )
+	{
+		out += va( "%s\tanchor\t\t\"%s\"\n", indent, anchor );
+	}
 	out += va( "%s\tbackcolor\t0.2, 0.83, 0.6, 1\n", indent );
 	out += va( "%s\tforecolor\t0.04, 0.06, 0.07, 1\n", indent );
 	out += va( "%s\ttext\t\t\"%s\"\n", indent, words );
@@ -125,7 +130,8 @@ static idStr ButtonLines( const char* name, const char* rect, const char* words,
 
 idStr KindText( kind_t kind )
 {
-	idStr out;
+	// every kind is a Daedalus GUI: it may use anchors and the rest (see IsDaedalusGui)
+	idStr out = DAEDALUS_GUI_LINE "\n";
 	switch( kind )
 	{
 		case KIND_HUD:
@@ -133,27 +139,27 @@ idStr KindText( kind_t kind )
 			out += "// The game sets these every frame: gui::player_health, gui::player_maxhealth, gui::player_armor,\n";
 			out += "// gui::player_stamina, gui::player_ammo, gui::player_clips, gui::player_totalammo.\n";
 			out += "windowDef Desktop\n{\n\trect\t\t0, 0, 640, 480\n\tmenugui\t\t0\n\tnoevents\t1\n\n";
-			out += "\twindowDef Health\n\t{\n\t\trect\t\t24, 424, 208, 32\n\t\tbackcolor\t0, 0, 0, 0.45\n\t\tbordersize\t1\n\t\tbordercolor\t1, 1, 1, 0.25\n\n";
+			out += "\twindowDef Health\n\t{\n\t\trect\t\t24, 424, 208, 32\n\t\tanchor\t\t\"left bottom\"\n\t\tsafe\t\t1\n\t\tbackcolor\t0, 0, 0, 0.45\n\t\tbordersize\t1\n\t\tbordercolor\t1, 1, 1, 0.25\n\n";
 			out += "\t\twindowDef HealthFill\n\t\t{\n\t\t\trect\t\t4, 4, \"gui::player_health\" * 2, 24\n\t\t\tbackcolor\t0.85, 0.2, 0.2, 0.9\n\t\t}\n";
 			out += "\t\twindowDef HealthWords\n\t\t{\n\t\t\trect\t\t8, 2, 192, 28\n\t\t\ttext\t\t\"gui::player_health\"\n\t\t\tforecolor\t1, 1, 1, 1\n\t\t\ttextscale\t0.35\n\t\t}\n\t}\n";
-			out += "\twindowDef Armor\n\t{\n\t\trect\t\t24, 384, 208, 32\n\t\tbackcolor\t0, 0, 0, 0.45\n\t\tbordersize\t1\n\t\tbordercolor\t1, 1, 1, 0.25\n\n";
+			out += "\twindowDef Armor\n\t{\n\t\trect\t\t24, 384, 208, 32\n\t\tanchor\t\t\"left bottom\"\n\t\tsafe\t\t1\n\t\tbackcolor\t0, 0, 0, 0.45\n\t\tbordersize\t1\n\t\tbordercolor\t1, 1, 1, 0.25\n\n";
 			out += "\t\twindowDef ArmorFill\n\t\t{\n\t\t\trect\t\t4, 4, \"gui::player_armor\" * 2, 24\n\t\t\tbackcolor\t0.25, 0.55, 0.95, 0.9\n\t\t}\n";
 			out += "\t\twindowDef ArmorWords\n\t\t{\n\t\t\trect\t\t8, 2, 192, 28\n\t\t\ttext\t\t\"gui::player_armor\"\n\t\t\tforecolor\t1, 1, 1, 1\n\t\t\ttextscale\t0.35\n\t\t}\n\t}\n";
-			out += "\twindowDef Ammo\n\t{\n\t\trect\t\t488, 416, 128, 40\n\t\tbackcolor\t0, 0, 0, 0.45\n\t\tbordersize\t1\n\t\tbordercolor\t1, 1, 1, 0.25\n";
+			out += "\twindowDef Ammo\n\t{\n\t\trect\t\t488, 416, 128, 40\n\t\tanchor\t\t\"right bottom\"\n\t\tsafe\t\t1\n\t\tbackcolor\t0, 0, 0, 0.45\n\t\tbordersize\t1\n\t\tbordercolor\t1, 1, 1, 0.25\n";
 			out += "\t\ttext\t\t\"gui::player_ammo\"\n\t\tforecolor\t1, 0.85, 0.3, 1\n\t\ttextscale\t0.5\n\t\ttextalign\t2\n\t}\n}\n";
 			break;
 		case KIND_MENU:
 			out += "// A menu, from Daedalus's menu template: two pages, and buttons that go between them.\n";
 			out += "// Put it on a Screen. What a button does is its When/Do card in the GUI panel.\n";
 			out += "windowDef Desktop\n{\n\trect\t\t0, 0, 640, 480\n\tbackcolor\t0.06, 0.08, 0.1, 1\n\tmenugui\t\t0\n\n";
-			out += "\twindowDef Main\n\t{\n\t\trect\t\t0, 0, 640, 480\n\t\tvisible\t\t1\n\n";
-			out += "\t\twindowDef MainTitle\n\t\t{\n\t\t\trect\t\t32, 32, 576, 64\n\t\t\ttext\t\t\"Menu\"\n\t\t\tforecolor\t0.3, 0.7, 0.95, 1\n\t\t\ttextscale\t0.8\n\t\t\tnoevents\t1\n\t\t}\n";
-			out += ButtonLines( "Go", "192, 176, 256, 56", "Go", "\t\t", "" );
-			out += ButtonLines( "More", "192, 256, 256, 56", "More", "\t\t", "set \"Main::visible\" \"0\" ;\nset \"MorePage::visible\" \"1\" ;" );
+			out += "\twindowDef Main\n\t{\n\t\trect\t\t0, 0, 640, 480\n\t\tanchor\t\t\"left right top bottom\"\n\t\tvisible\t\t1\n\n";
+			out += "\t\twindowDef MainTitle\n\t\t{\n\t\t\trect\t\t32, 32, 576, 64\n\t\t\tanchor\t\t\"left right top\"\n\t\t\ttext\t\t\"Menu\"\n\t\t\tforecolor\t0.3, 0.7, 0.95, 1\n\t\t\ttextscale\t0.8\n\t\t\tnoevents\t1\n\t\t}\n";
+			out += ButtonLines( "Go", "192, 176, 256, 56", "Go", "\t\t", "", "hcenter vcenter" );
+			out += ButtonLines( "More", "192, 256, 256, 56", "More", "\t\t", "set \"Main::visible\" \"0\" ;\nset \"MorePage::visible\" \"1\" ;", "hcenter vcenter" );
 			out += "\t}\n";
-			out += "\twindowDef MorePage\n\t{\n\t\trect\t\t0, 0, 640, 480\n\t\tvisible\t\t0\n\n";
-			out += "\t\twindowDef MoreTitle\n\t\t{\n\t\t\trect\t\t32, 32, 576, 64\n\t\t\ttext\t\t\"More\"\n\t\t\tforecolor\t0.3, 0.7, 0.95, 1\n\t\t\ttextscale\t0.8\n\t\t\tnoevents\t1\n\t\t}\n";
-			out += ButtonLines( "Back", "192, 336, 256, 56", "Back", "\t\t", "set \"MorePage::visible\" \"0\" ;\nset \"Main::visible\" \"1\" ;" );
+			out += "\twindowDef MorePage\n\t{\n\t\trect\t\t0, 0, 640, 480\n\t\tanchor\t\t\"left right top bottom\"\n\t\tvisible\t\t0\n\n";
+			out += "\t\twindowDef MoreTitle\n\t\t{\n\t\t\trect\t\t32, 32, 576, 64\n\t\t\tanchor\t\t\"left right top\"\n\t\t\ttext\t\t\"More\"\n\t\t\tforecolor\t0.3, 0.7, 0.95, 1\n\t\t\ttextscale\t0.8\n\t\t\tnoevents\t1\n\t\t}\n";
+			out += ButtonLines( "Back", "192, 336, 256, 56", "Back", "\t\t", "set \"MorePage::visible\" \"0\" ;\nset \"Main::visible\" \"1\" ;", "hcenter vcenter" );
 			out += "\t}\n}\n";
 			break;
 		case KIND_SCREEN:

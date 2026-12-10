@@ -707,6 +707,8 @@ void idDeviceContext::SetSize( float width, float height )
 {
 	xScale = VIRTUAL_WIDTH / width;
 	yScale = VIRTUAL_HEIGHT / height;
+	screenUnitsW = width;
+	screenUnitsH = height;
 }
 
 void idDeviceContext::SetOffset( float x, float y )
@@ -1068,17 +1070,17 @@ void idDeviceContextOptimized::PopClipRect()
 	}
 	else
 	{
+		// Daedalus: the screen as SetSize gave it (a Daedalus GUI's desktop may be wider than 640)
 		clipX1 = 0;
 		clipY1 = 0;
-		clipX2 = SCREEN_WIDTH;
-		clipY2 = SCREEN_HEIGHT;
+		clipX2 = screenUnitsW;
+		clipY2 = screenUnitsH;
 	}
 }
 
-static const idRectangle baseScreenRect( 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT );
-
 void idDeviceContextOptimized::PushClipRect( idRectangle r )
 {
+	const idRectangle baseScreenRect( 0, 0, screenUnitsW, screenUnitsH );
 	const idRectangle& prev = ( clipRects.Num() == 0 ) ? baseScreenRect : clipRects[clipRects.Num() - 1];
 
 	// instead of storing the rect, store the intersection of the rect

@@ -36,6 +36,24 @@ public:
 	virtual						~idUserInterfaceLocal();
 
 	virtual const char* 		Name() const;
+	virtual bool				IsDaedalusGui() const
+	{
+		return daedalusGui;
+	}
+	virtual void				SetAspect( float widthOverHeight, float screenWidth = 0.0f, float screenHeight = 0.0f )
+	{
+		aspect = widthOverHeight > 0.1f ? widthOverHeight : 4.0f / 3.0f;
+		screen.Set( screenWidth, screenHeight );
+	}
+	const idVec2&				GetScreen() const
+	{
+		return screen;
+	}
+	float						GetAspect() const
+	{
+		return aspect;
+	}
+	virtual void				PrintLayout( float widthOverHeight );
 	virtual const char* 		Comment() const;
 	virtual bool				IsInteractive() const;
 	virtual bool				InitFromFile( const char* qpath, bool rebuild = true, bool cache = true );
@@ -143,6 +161,9 @@ public:
 
 private:
 	bool						active;
+	bool						daedalusGui;		// Daedalus: see IsDaedalusGui
+	float						aspect;				// Daedalus: see SetAspect
+	idVec2						screen;				// Daedalus: see SetAspect
 	bool						loading;
 	bool						interactive;
 	bool						uniqued;
@@ -188,6 +209,7 @@ public:
 	virtual bool				CheckGui( const char* qpath ) const;
 	virtual idUserInterface* 	Alloc() const;
 	virtual void				DeAlloc( idUserInterface* gui );
+	virtual void				ForgetFile( const char* qpath );
 	virtual idUserInterface* 	FindGui( const char* qpath, bool autoLoad = false, bool needInteractive = false, bool forceUnique = false );
 	virtual idUserInterface* 	FindDemoGui( const char* qpath );
 	virtual	idListGUI* 			AllocListGUI() const;

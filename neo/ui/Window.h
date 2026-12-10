@@ -179,6 +179,27 @@ class idWindow
 {
 public:
 	idWindow( idUserInterfaceLocal* gui );
+
+	// Daedalus: how a window follows its parent when the parent isn't its written size (a Daedalus GUI's
+	// desktop is as wide as the screen). Left and top is what DOOM 3 does
+	enum
+	{
+		ANCHOR_LEFT		= BIT( 0 ),
+		ANCHOR_RIGHT	= BIT( 1 ),
+		ANCHOR_HCENTER	= BIT( 2 ),
+		ANCHOR_TOP		= BIT( 3 ),
+		ANCHOR_BOTTOM	= BIT( 4 ),
+		ANCHOR_VCENTER	= BIT( 5 )
+	};
+	static int		AnchorFromWords( const char* words );
+	idRectangle		Laid( const idRectangle& written, const idRectangle& parentWritten, const idVec2& parentSize, const idVec2& desktopSize ) const;
+	void			PrintLayout( const idVec2& size, const idVec2& desktopSize, int depth ) const;
+	idRectangle		laidRect;		// PrintLayout's working
+	const idRectangle& GetRect() const
+	{
+		return rect;
+	}
+	static idStr	AnchorWords( int anchor );
 	virtual ~idWindow();
 
 	enum
@@ -417,6 +438,8 @@ protected:
 	float yOffset;
 	float forceAspectWidth;
 	float forceAspectHeight;
+	int anchor;						// Daedalus: ANCHOR_ bits, how the window follows its parent's size
+	bool safeArea;					// Daedalus: kept inside the safe area
 	float matScalex;
 	float matScaley;
 	float borderSize;

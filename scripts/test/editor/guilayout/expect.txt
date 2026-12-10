@@ -1,0 +1,26 @@
+# new GUIs are Daedalus GUIs, as wide as a 16:9 screen
+gui: guis/wide_hud.gui is a Daedalus GUI
+layout: guis/wide_hud.gui at 853.333 x 480 (a Daedalus GUI)
+layout:   Ammo 701.333 416 128 40
+# anchors: right moves with the right edge, left and right stretch
+gui: Health follows right
+gui: Armor follows left right bottom
+layout:   Health 237.333 424 208 32
+layout:   Armor 24 384 421.333 32
+# the safe area keeps them off the edges (hud_titlesafe 0.1)
+layout:   Health 237.333 400 208 32
+layout:   Armor 85.3333 384 421.333 32
+layout:   Ammo 640 392 128 40
+# it can't be made classic while it uses them
+it can't be classic while it uses Health: anchor
+# the menu: pages stretch, titles across, buttons in the middle
+layout:   Main 0 0 853.333 480
+layout:     MainTitle 32 32 789.333 64
+layout:     Go 298.667 176 256 56
+# a classic file stays 640 by 480 and has no anchors
+gui: guis/plain_screen.gui is classic
+gui: Title can't have an anchor (classic?)
+layout: guis/plain_screen.gui at 640 x 480 (classic)
+layout:   Press 192 352 256 64
+gui: guis/plain_screen.gui is a Daedalus GUI
+gui: Title follows right

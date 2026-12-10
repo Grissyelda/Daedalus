@@ -36,6 +36,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorTheme.h"
 #include "EditorIcons.h"
 #include "../../../ui/UserInterface.h"
+#include "../../../ui/Window.h"	// anchors
 #include "renderer/RenderCommon.h"	// EDITOR_CAPTURE_WIDTH
 
 namespace DaedalusEditor
@@ -262,6 +263,156 @@ static bool Edit( int window, const char* key, const char* value )
 static bool SetRect( int window, const idVec4& rect )
 {
 	return GuiDoc::SetValue( doc, window, "rect", GuiDoc::RectText( rect ) );
+}
+
+/*
+===============================================================================
+
+	Classic or Daedalus GUI (3.9c): a file whose first line is DAEDALUS_GUI_LINE may use anchors,
+	safe areas and the rest; any other is classic, what stock DOOM 3 reads
+
+===============================================================================
+*/
+
+static const char* const daedalusKeys[] = { "anchor", "safe", NULL };
+
+// where the first line starts, past a byte-order mark and blank lines
+static int FirstLineStart( const idStr& text )
+{
+	int at = 0;
+	while( at < text.Length() && ( text[at] == ' ' || text[at] == '\t' || text[at] == '\r' || text[at] == '\n' || ( byte )text[at] >= 0xBB ) )
+	{
+		at++;
+	}
+	return at;
+}
+
+bool IsDaedalusFile()
+{
+	return open && idStr::Icmpn( doc.text.c_str() + FirstLineStart( doc.text ), DAEDALUS_GUI_LINE, idStr::Length( DAEDALUS_GUI_LINE ) ) == 0;
+}
+
+// "Health: anchor; Ammo: safe", what a classic file couldn't have
+static idStr DaedalusKeysUsed()
+{
+	idStr used;
+	for( int w = 0; w < doc.windows.Num(); w++ )
+	{
+		for( int k = 0; daedalusKeys[k] != NULL; k++ )
+		{
+			if( GuiDoc::FindSetting( doc.windows[w], daedalusKeys[k] ) != NULL )
+			{
+				if( used.Length() )
+				{
+					used += "; ";
+				}
+				used += va( "%s: %s", doc.windows[w].name.c_str(), daedalusKeys[k] );
+			}
+		}
+	}
+	return used;
+}
+
+static void SetText( const idStr& text )
+{
+	const idStr selectedName = selected >= 0 && selected < doc.windows.Num() ? doc.windows[selected].name : "";
+	Remember();
+	GuiDoc::Parse( doc, text );
+	selected = GuiDoc::FindWindow( doc, selectedName );
+	Changed();
+}
+
+// classic: what stock DOOM 3 reads. Refused while the file uses what only a Daedalus GUI has
+bool SetClassic( bool classic )
+{
+	if( !open || classic == !IsDaedalusFile() )
+	{
+		return true;
+	}
+	if( classic )
+	{
+		const idStr used = DaedalusKeysUsed();
+		if( used.Length() )
+		{
+			common->Warning( "gui: it can't be classic while it uses %s", used.c_str() );
+			return false;
+		}
+		const int start = FirstLineStart( doc.text );
+		int end = start;
+		while( end < doc.text.Length() && doc.text[end] != '\n' )
+		{
+			end++;
+		}
+		if( end < doc.text.Length() )
+		{
+			end++;
+		}
+		idStr text = doc.text;
+		text = idStr( text.c_str(), 0, start ) + idStr( text.c_str() + end );
+		SetText( text );
+		common->Printf( "gui: %s is classic\n", doc.path.c_str() );
+	}
+	else
+	{
+		const int start = FirstLineStart( doc.text );
+		const idStr eol = doc.text.Find( "\r\n" ) >= 0 ? "\r\n" : "\n";
+		SetText( idStr( doc.text.c_str(), 0, start ) + DAEDALUS_GUI_LINE + eol + idStr( doc.text.c_str() + start ) );
+		common->Printf( "gui: %s is a Daedalus GUI\n", doc.path.c_str() );
+	}
+	return true;
+}
+
+// the window's anchor as written ("left top" when there's none, DOOM 3's way)
+static int WindowAnchor( int window )
+{
+	const GuiDoc::setting_t* s = GuiDoc::FindSetting( doc.windows[window], "anchor" );
+	if( s == NULL )
+	{
+		return 0;
+	}
+	idStr words = s->value;
+	words.StripLeading( '"' );
+	words.StripTrailing( '"' );
+	return idWindow::AnchorFromWords( words );
+}
+
+bool SetAnchor( int window, int bits )
+{
+	if( window <= 0 || window >= doc.windows.Num() || !IsDaedalusFile() )
+	{
+		return false;
+	}
+	Remember();
+	bool done = true;
+	if( bits == 0 || bits == ( idWindow::ANCHOR_LEFT | idWindow::ANCHOR_TOP ) )
+	{
+		GuiDoc::RemoveSetting( doc, window, "anchor" );	// DOOM 3's way needs no key
+	}
+	else
+	{
+		done = GuiDoc::SetValue( doc, window, "anchor", va( "\"%s\"", idWindow::AnchorWords( bits ).c_str() ) );
+	}
+	Changed();
+	return done;
+}
+
+static bool SetSafe( int window, bool safe )
+{
+	if( window <= 0 || window >= doc.windows.Num() || !IsDaedalusFile() )
+	{
+		return false;
+	}
+	Remember();
+	if( safe )
+	{
+		GuiDoc::SetValue( doc, window, "safe", "1" );
+	}
+	else
+	{
+		GuiDoc::RemoveSetting( doc, window, "safe" );
+	}
+	Changed();
+	return true;
 }
 
 /*
@@ -644,6 +795,7 @@ void RenderOffscreen()
 			{
 				preview = uiManager->Alloc();
 			}
+			uiManager->ForgetFile( PREVIEW_FILE );	// the file changed: tokenize it again
 			preview->InitFromFile( PREVIEW_FILE, true, false );
 			preview->Activate( true, now - previewStart );
 		}
@@ -816,6 +968,22 @@ static void DrawToolbar()
 	if( ImGui::IsItemHovered() )
 	{
 		ImGui::SetTooltip( "Moving and resizing keep to steps of 8" );
+	}
+	if( open )
+	{
+		ImGui::SameLine();
+		bool classic = !IsDaedalusFile();
+		if( ImGui::Checkbox( "Classic", &classic ) )
+		{
+			SetClassic( classic );
+		}
+		if( ImGui::IsItemHovered() )
+		{
+			const idStr used = DaedalusKeysUsed();
+			ImGui::SetTooltip( "%s", classic ? "Classic: only what stock DOOM 3 reads. Turn it off for anchors, safe areas and more" :
+							   used.Length() ? va( "A Daedalus GUI. To make it classic, first take away: %s", used.c_str() ) :
+							   "A Daedalus GUI: anchors, safe areas and more. Turn on to keep to what stock DOOM 3 reads" );
+		}
 	}
 	if( document.IsOpen() )
 	{
@@ -1124,6 +1292,8 @@ static void DrawCanvas( const ImVec2& size )
 static const char* const commonKeys[][2] =
 {
 	{ "rect", "Where and how big: x, y, width, height (on a 640 by 480 screen)" },
+	{ "anchor", "How it follows a wider screen: left, right, hcenter, top, bottom, vcenter (left and right together stretch). Daedalus GUIs only" },
+	{ "safe", "1 keeps it inside the safe area, away from the screen's edges. Daedalus GUIs only" },
 	{ "visible", "1 shows it, 0 hides it until something shows it" },
 	{ "backcolor", "The colour behind it: red, green, blue, see-through (0 to 1)" },
 	{ "forecolor", "The colour of its text" },
@@ -1274,6 +1444,55 @@ static bool DrawWhenPressed( int windowIndex )
 	return changed;
 }
 
+// how the window follows a wider screen: across and down, and the safe area
+static bool DrawFollows( int window )
+{
+	ImGui::Spacing();
+	ImGui::TextColored( UI::Accent(), ICON_MOVE "  On a wider screen" );
+	const bool daedalus = IsDaedalusFile();
+	ImGui::BeginDisabled( !daedalus );
+	const int bits = WindowAnchor( window );
+	static const char* const across[] = { "Left", "Middle", "Right", "Stretch" };
+	static const int acrossBits[] = { idWindow::ANCHOR_LEFT, idWindow::ANCHOR_HCENTER, idWindow::ANCHOR_RIGHT, idWindow::ANCHOR_LEFT | idWindow::ANCHOR_RIGHT };
+	static const char* const down[] = { "Top", "Middle", "Bottom", "Stretch" };
+	static const int downBits[] = { idWindow::ANCHOR_TOP, idWindow::ANCHOR_VCENTER, idWindow::ANCHOR_BOTTOM, idWindow::ANCHOR_TOP | idWindow::ANCHOR_BOTTOM };
+	const int hMask = idWindow::ANCHOR_LEFT | idWindow::ANCHOR_RIGHT | idWindow::ANCHOR_HCENTER;
+	const int vMask = idWindow::ANCHOR_TOP | idWindow::ANCHOR_BOTTOM | idWindow::ANCHOR_VCENTER;
+	const int h = ( bits & hMask ) != 0 ? ( bits & hMask ) : idWindow::ANCHOR_LEFT;
+	const int v = ( bits & vMask ) != 0 ? ( bits & vMask ) : idWindow::ANCHOR_TOP;
+	bool changed = false;
+	ImGui::TextDisabled( "Across" );
+	for( int i = 0; i < 4; i++ )
+	{
+		ImGui::SameLine();
+		if( ImGui::RadioButton( va( "%s##a", across[i] ), h == acrossBits[i] ) && h != acrossBits[i] )
+		{
+			changed = SetAnchor( window, acrossBits[i] | v );
+		}
+	}
+	ImGui::TextDisabled( "Down  " );
+	for( int i = 0; i < 4; i++ )
+	{
+		ImGui::SameLine();
+		if( ImGui::RadioButton( va( "%s##d", down[i] ), v == downBits[i] ) && v != downBits[i] && !changed )
+		{
+			changed = SetAnchor( window, h | downBits[i] );
+		}
+	}
+	bool safe = GuiDoc::FindSetting( doc.windows[window], "safe" ) != NULL;
+	if( ImGui::Checkbox( "Stay inside the safe area", &safe ) && !changed )
+	{
+		changed = SetSafe( window, safe );
+	}
+	UI::Tip( "Away from the edges a TV or the Steam Deck may cut off" );
+	ImGui::EndDisabled();
+	if( !daedalus )
+	{
+		ImGui::TextDisabled( "A classic file keeps the 640 by 480 screen. Turn Classic off to use these." );
+	}
+	return changed;
+}
+
 static void DrawSettings( float width )
 {
 	ImGui::BeginChild( "##guisettings", ImVec2( width, 0 ), true );
@@ -1291,6 +1510,11 @@ static void DrawSettings( float width )
 	{
 		ImGui::EndChild();
 		return;	// the windows were read again
+	}
+	if( selected > 0 && DrawFollows( selected ) )
+	{
+		ImGui::EndChild();
+		return;
 	}
 	if( UI::Depth() < 1 )
 	{
@@ -1708,6 +1932,7 @@ static void EditorGuiPreview_f( const idCmdArgs& args )
 	if( open && uiManager != NULL )
 	{
 		idUserInterface* check = uiManager->Alloc();
+		uiManager->ForgetFile( doc.path );
 		const bool read = check->InitFromFile( doc.path, true, false );
 		uiManager->DeAlloc( check );
 		common->Printf( "gui: the game %s %s\n", read ? "reads" : "can't read", doc.path.c_str() );
@@ -1845,6 +2070,61 @@ static void EditorGuiUseAsHud_f( const idCmdArgs& args )
 	UseAsLevelHud();
 }
 
+// editorGuiClassic 0|1: a Daedalus GUI or classic
+static void EditorGuiClassic_f( const idCmdArgs& args )
+{
+	if( args.Argc() < 2 )
+	{
+		common->Printf( "gui: %s is %s\n", doc.path.c_str(), IsDaedalusFile() ? "a Daedalus GUI" : "classic" );
+		return;
+	}
+	SetClassic( atoi( args.Argv( 1 ) ) != 0 );
+}
+
+// editorGuiLayout [width/height]: the saved file's windows laid out at that shape (16:9 when not given)
+static void EditorGuiLayout_f( const idCmdArgs& args )
+{
+	if( !open )
+	{
+		common->Printf( "gui: nothing is open\n" );
+		return;
+	}
+	const float aspect = args.Argc() >= 2 ? ( float )atof( args.Argv( 1 ) ) : 16.0f / 9.0f;
+	idUserInterface* gui = uiManager->Alloc();
+	uiManager->ForgetFile( doc.path );
+	if( gui->InitFromFile( doc.path, true, false ) )
+	{
+		gui->PrintLayout( aspect );
+	}
+	uiManager->DeAlloc( gui );
+}
+
+// editorGuiAnchor <window> <words...>|safe|unsafe
+static void EditorGuiAnchor_f( const idCmdArgs& args )
+{
+	const int window = args.Argc() >= 3 ? GuiDoc::FindWindow( doc, args.Argv( 1 ) ) : -1;
+	if( window <= 0 )
+	{
+		common->Printf( "usage: editorGuiAnchor <window> <left|right|hcenter|top|bottom|vcenter...|safe|unsafe>\n" );
+		return;
+	}
+	if( idStr::Icmp( args.Argv( 2 ), "safe" ) == 0 || idStr::Icmp( args.Argv( 2 ), "unsafe" ) == 0 )
+	{
+		const bool safe = idStr::Icmp( args.Argv( 2 ), "safe" ) == 0;
+		common->Printf( SetSafe( window, safe ) ? "gui: %s %s the safe area\n" : "gui: %s can't be changed (classic?)\n", args.Argv( 1 ), safe ? "stays inside" : "may leave" );
+		return;
+	}
+	const int bits = idWindow::AnchorFromWords( args.Args( 2 ) );
+	if( SetAnchor( window, bits ) )
+	{
+		common->Printf( "gui: %s follows %s\n", args.Argv( 1 ), bits ? idWindow::AnchorWords( bits ).c_str() : "left top" );
+	}
+	else
+	{
+		common->Printf( "gui: %s can't have an anchor (classic?)\n", args.Argv( 1 ) );
+	}
+}
+
 static void EditorGuiPlace_f( const idCmdArgs& args )
 {
 	if( args.Argc() >= 7 )
@@ -1897,6 +2177,9 @@ void RegisterCommands()
 	cmdSystem->AddCommand( "editorGuiDoRemove", EditorGuiDoRemove_f, CMD_FL_SYSTEM, "takes a button's Do away: editorGuiDoRemove <window> <number>" );
 	cmdSystem->AddCommand( "editorGuiDos", EditorGuiDos_f, CMD_FL_SYSTEM, "lists what a button does" );
 	cmdSystem->AddCommand( "editorGuiUseAsHud", EditorGuiUseAsHud_f, CMD_FL_SYSTEM, "makes the open GUI the level's HUD" );
+	cmdSystem->AddCommand( "editorGuiLayout", EditorGuiLayout_f, CMD_FL_SYSTEM, "editorGuiLayout [width/height]: prints the saved GUI's windows laid out at that shape" );
+	cmdSystem->AddCommand( "editorGuiClassic", EditorGuiClassic_f, CMD_FL_SYSTEM, "editorGuiClassic [0|1]: a Daedalus GUI or classic" );
+	cmdSystem->AddCommand( "editorGuiAnchor", EditorGuiAnchor_f, CMD_FL_SYSTEM, "editorGuiAnchor <window> <left right hcenter top bottom vcenter|safe|unsafe>" );
 	cmdSystem->AddCommand( "editorGuiPlace", EditorGuiPlace_f, CMD_FL_SYSTEM, "puts the open GUI on a wall, on a Screen: editorGuiPlace [x y z nx ny nz]" );
 }
 

@@ -59,6 +59,20 @@ The **GUI** panel (in the View menu) is where HUDs, menus and the screens on wal
 - A DOOM 3 GUI you change is saved in your mod, never over the game's own.
 - If part of a file can't be read, the panel says which line, and shows what came before it.
 
+## Wider screens
+
+A GUI is drawn on a screen 480 tall. A GUI made in Daedalus is as wide as the screen it's shown on: 640 at 4:3, 853 at 16:9. Each window says how it follows the extra width, under **On a wider screen** in its settings:
+
+- **Across:** Left (stays where it is, as in DOOM 3), Middle, Right (keeps its distance from the right edge), or Stretch (both edges, so it grows).
+- **Down:** Top, Middle, Bottom, or Stretch.
+- **Stay inside the safe area** keeps it away from edges a TV may cut off (the game's `hud_titlesafe`).
+
+The templates come set up: the HUD's health sits bottom left and its ammo bottom right; a menu's pages stretch, its titles run across the top and its buttons stay in the middle.
+
+## Classic files
+
+**Classic** on the toolbar keeps a file to what stock DOOM 3 reads: a 640 by 480 screen and nothing else new. DOOM 3's own GUIs are classic. A GUI made in Daedalus starts with the line `// daedalus gui 1`, which turns on what's new. You can't make a file classic while it still uses something new: hover over Classic to see what to take away first.
+
 ## Coming next
 
-Layouts that fit every screen (pins to the edges, rows and grids), rounded and stretched backgrounds, sharp text at any size, states like hover and pressed, animation, pretend game values, and previews at the Steam Deck's size.
+Rows and grids that place their windows for you, rounded and stretched backgrounds, sharp text at any size (Inter by default, your own fonts, or DOOM 3's), styles shared between widgets, states like hover and pressed, animation, pretend game values, and previews at the Steam Deck's size.

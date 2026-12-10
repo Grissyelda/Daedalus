@@ -139,6 +139,18 @@ public:
 	void LoadFromFile( const char* filename );
 	void WriteToFile( const char* filename );
 	void LoadFromParser( idParser& parser, const char* guiName );
+	// Daedalus: a changed file's tokens are read again: the next StartParsing of it fails, so it is parsed anew
+	// (the list is otherwise kept for good, whatever the file now holds)
+	void Forget( const char* guiName )
+	{
+		for( int i = guiTokenIndexes.Num() - 1; i >= 0; i-- )
+		{
+			if( idStr::Icmp( guiName, guiTokenIndexes[i].GetName() ) == 0 )
+			{
+				guiTokenIndexes.RemoveIndex( i );
+			}
+		}
+	}
 
 	bool StartParsing( const char* fileName );
 	void DoneParsing()
