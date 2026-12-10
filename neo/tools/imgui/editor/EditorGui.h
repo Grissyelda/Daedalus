@@ -59,6 +59,15 @@ void		Select( int window );
 bool		Save( const char* path = NULL );
 bool		IsDirty();
 
+// 3.9b: a new file from a kind (GuiKit::kind_t; how: 0 the file only, 1 put to use: a HUD becomes the
+// level's, anything else goes on a wall); a stamp (GuiKit::stamp_t) centred at x, y of the 640x480
+// screen, in parent (-1: whatever holds that point); the open GUI as the level's HUD, or on a Screen
+bool		New( int kind, const char* name, int how );
+int			Stamp( int stamp, int parent, float x, float y );
+bool		IsLevelHud();
+bool		UseAsLevelHud();
+bool		PutOnWall( const idVec3* point = NULL, const idVec3* normal = NULL );
+
 }
 }
 

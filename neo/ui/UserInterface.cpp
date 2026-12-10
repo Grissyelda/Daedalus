@@ -206,6 +206,36 @@ void idUserInterfaceManagerLocal::Reload( bool all )
 	}
 }
 
+int idUserInterfaceManagerLocal::ReloadFile( const char* qpath )
+{
+	idStr want = qpath;
+	want.BackSlashesToSlashes();
+	int reloaded = 0;
+	for( int i = 0; i < guis.Num(); i++ )
+	{
+		idStr source = guis[i]->GetSourceFile();
+		source.BackSlashesToSlashes();
+		if( source.Icmp( want ) == 0 )
+		{
+			guis[i]->InitFromFile( guis[i]->GetSourceFile() );
+			reloaded++;
+		}
+	}
+	return reloaded;
+}
+
+bool idUserInterfaceManagerLocal::IsKept( const idUserInterface* gui ) const
+{
+	for( int i = 0; i < guis.Num(); i++ )
+	{
+		if( guis[i] == gui )
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 void idUserInterfaceManagerLocal::ListGuis() const
 {
 	int c = guis.Num();

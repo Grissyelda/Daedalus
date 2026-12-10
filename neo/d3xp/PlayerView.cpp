@@ -498,7 +498,7 @@ void idPlayerView::SingleView( const renderView_t* view, idMenuHandler_HUD* hudM
 				}
 			}
 		}
-		player->DrawHUD( hudManager );
+		player->DrawHUD( player->guiHud != NULL ? NULL : hudManager );	// Daedalus: a level's .gui HUD replaces the Flash one
 
 		if( player->spectating )
 		{

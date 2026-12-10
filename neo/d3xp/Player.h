@@ -523,6 +523,11 @@ public:
 
 	void					DrawHUD( idMenuHandler_HUD* hudManager );
 
+	// Daedalus: a .gui HUD, the level's "hud" setting, drawn in place of the Flash one (decision record 0010)
+	idUserInterface* 		guiHud;
+	void					LoadGuiHud();
+	void					DrawGuiHud();
+
 	void					WeaponFireFeedback( const idDict* weaponDef );
 
 	float					DefaultFov() const;

@@ -182,6 +182,8 @@ public:
 	virtual void				EndLevelLoad( const char* mapName );
 	virtual void				Preload( const char* mapName );
 	virtual void				Reload( bool all );
+	virtual int					ReloadFile( const char* qpath );
+	virtual bool				IsKept( const idUserInterface* gui ) const;
 	virtual void				ListGuis() const;
 	virtual bool				CheckGui( const char* qpath ) const;
 	virtual idUserInterface* 	Alloc() const;

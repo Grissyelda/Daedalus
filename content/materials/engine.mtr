@@ -140,6 +140,13 @@ daedalus/button_screen
 	guiSurf	entity
 }
 
+// the front of a Screen: shows its gui
+daedalus/screen
+{
+	qer_editorimage	_white
+	guiSurf	entity
+}
+
 // how the editor shows trigger zones: see-through amber, apart from the other tool surfaces
 editor/triggersurface
 {

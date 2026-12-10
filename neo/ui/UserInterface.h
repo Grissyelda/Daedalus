@@ -135,6 +135,12 @@ public:
 	// Reloads changed guis, or all guis.
 	virtual void				Reload( bool all ) = 0;
 
+	// Daedalus: reads one file's guis again now, whatever its time stamp says (the GUI editor's live edits); how many
+	virtual int					ReloadFile( const char* qpath ) = 0;
+
+	// Daedalus: whether a gui is still kept (loading a level deletes the ones nothing holds)
+	virtual bool				IsKept( const idUserInterface* gui ) const = 0;
+
 	// lists all guis
 	virtual void				ListGuis() const = 0;
 

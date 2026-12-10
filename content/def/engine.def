@@ -138,6 +138,24 @@ entityDef daedalus_button
 	"solid"					"1"
 }
 
+// a screen on a wall: a thin box whose front shows a GUI the player can look at and click (the GUI panel makes them)
+entityDef daedalus_screen
+{
+	"editor_label"			"Screen"
+	"editor_color"			"0.3 0.7 0.95"
+	"editor_brushes"		"1"
+	"editor_paint"			"textures/dev/grid_trim"
+	"editor_paint_front"	"daedalus/screen"
+	"editor_newsize"		"8 96 72"
+	"editor_usage"			"A screen in the world. Its 'gui' is the .gui it shows: open it in the GUI panel to change what's on it, even while Play is paused. Buttons on it set things off with When/Do cards."
+	"editor_var gui"		"The .gui file it shows."
+	"editor_var gui_parm1"	"Words a GUI can show as gui::gui_parm1."
+
+	"spawnclass"			"idStaticEntity"
+	"gui"					"guis/daedalus/screen.gui"
+	"solid"					"1"
+}
+
 // logic you place: sets things off every few seconds
 entityDef trigger_timer
 {

@@ -1,0 +1,1 @@
++dmap testmaps/gui_make +map testmaps/gui_make +wait 120 +listEntities

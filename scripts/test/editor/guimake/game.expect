@@ -1,0 +1,6 @@
+# the level as the game plays it: its HUD, the Screen, and the button's relay with its helper
+hud: the level's HUD is guis/test_hud.gui
+door_panel_Press
+door_panel_Press_rule1
+daedalus_screen_0
+!The level's HUD

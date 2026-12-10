@@ -1610,6 +1610,7 @@ idPlayer::idPlayer():
 	talkCursor				= 0;
 	focusVehicle			= NULL;
 	cursor					= NULL;
+	guiHud					= NULL;
 
 	oldMouseX				= 0;
 	oldMouseY				= 0;
@@ -2051,6 +2052,7 @@ void idPlayer::Spawn()
 			hudManager->ActivateMenu( true );
 			hud = hudManager->GetHud();
 		}
+		LoadGuiHud();
 
 		// load cursor
 		if( spawnArgs.GetString( "cursor", "", temp ) )
@@ -2628,6 +2630,7 @@ void idPlayer::Restore( idRestoreGame* savefile )
 		hudManager->ActivateMenu( true );
 		hud = hudManager->GetHud();
 	}
+	LoadGuiHud();
 
 	if( pdaMenu != NULL )
 	{
@@ -3561,9 +3564,89 @@ void idPlayer::ClearChatMessage( int index )
 idPlayer::DrawHUD
 ===============
 */
+/*
+===============
+idPlayer::LoadGuiHud
+
+Daedalus: the level can name a .gui HUD ("hud" on its worldspawn). It's drawn
+in place of the Flash HUD, with the values DOOM 3's HUD was given.
+===============
+*/
+void idPlayer::LoadGuiHud()
+{
+	guiHud = NULL;
+	const char* name = gameLocal.world != NULL ? gameLocal.world->spawnArgs.GetString( "hud" ) : "";
+	if( name[0] == '\0' )
+	{
+		return;
+	}
+	guiHud = uiManager->FindGui( name, true, false, true );
+	if( guiHud == NULL )
+	{
+		gameLocal.Warning( "The level's HUD %s can't be read", name );
+		return;
+	}
+	guiHud->Activate( true, gameLocal.time );
+	gameLocal.Printf( "hud: the level's HUD is %s\n", name );
+}
+
+/*
+===============
+idPlayer::DrawGuiHud
+===============
+*/
+void idPlayer::DrawGuiHud()
+{
+	if( guiHud == NULL )
+	{
+		return;
+	}
+	const float maxStamina = pm_stamina.GetFloat();
+	guiHud->SetStateInt( "player_health", health );
+	guiHud->SetStateInt( "player_maxhealth", inventory.maxHealth );
+	guiHud->SetStateInt( "player_armor", inventory.armor );
+	guiHud->SetStateInt( "player_maxarmor", inventory.maxarmor );
+	guiHud->SetStateInt( "player_stamina", maxStamina > 0.0f ? idMath::Ftoi( 100.0f * stamina / maxStamina ) : 0 );
+	guiHud->SetStateInt( "player_nostamina", maxStamina > 0.0f ? 0 : 1 );
+	guiHud->SetStateInt( "player_hr", heartRate );
+	idWeapon* held = weapon.GetEntity();
+	if( held != NULL && held->IsReady() && held->AmmoAvailable() >= 0 )
+	{
+		const int inClip = held->AmmoInClip();
+		const int available = held->AmmoAvailable();
+		const int clipSize = held->ClipSize();
+		guiHud->SetStateString( "player_ammo", clipSize ? va( "%i", inClip ) : "--" );
+		guiHud->SetStateString( "player_clips", clipSize ? va( "%i", available / clipSize ) : "--" );
+		guiHud->SetStateString( "player_totalammo", va( "%i", available - inClip ) );
+		guiHud->SetStateString( "player_allammo", va( "%i/%i", inClip, available - inClip ) );
+		guiHud->SetStateBool( "player_ammo_empty", available == 0 );
+		guiHud->SetStateBool( "player_clip_empty", clipSize ? inClip == 0 : false );
+		guiHud->SetStateBool( "player_clip_low", clipSize ? inClip <= held->LowAmmo() : false );
+	}
+	else
+	{
+		guiHud->SetStateString( "player_ammo", "" );
+		guiHud->SetStateString( "player_clips", "" );
+		guiHud->SetStateString( "player_totalammo", "" );
+		guiHud->SetStateString( "player_allammo", "" );
+		guiHud->SetStateBool( "player_ammo_empty", false );
+		guiHud->SetStateBool( "player_clip_empty", false );
+		guiHud->SetStateBool( "player_clip_low", false );
+	}
+	guiHud->HandleNamedEvent( "updateArmorHealthAir" );
+	guiHud->HandleNamedEvent( "updateAmmo" );
+	guiHud->StateChanged( gameLocal.time );
+	guiHud->Redraw( gameLocal.realClientTime, true );
+}
+
 void idPlayer::DrawHUD( idMenuHandler_HUD* _hudManager )
 {
 	SCOPED_PROFILE_EVENT( "idPlayer::DrawHUD" );
+
+	if( guiHud != NULL && influenceActive == INFLUENCE_NONE && !privateCameraView && !gameLocal.GetCamera() && g_showHud.GetBool() && !spectating )
+	{
+		DrawGuiHud();
+	}
 
 	if( !weapon.GetEntity() || influenceActive != INFLUENCE_NONE || privateCameraView || gameLocal.GetCamera() || !g_showHud.GetBool() )
 	{

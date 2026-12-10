@@ -29,6 +29,10 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #if defined( DAEDALUS_EDITOR )
 
 #include "EditorGui.h"
+#include "EditorGuiKit.h"
+#include "EditorDocument.h"
+#include "EditorRules.h"
+#include "EditorShell.h"
 #include "EditorTheme.h"
 #include "EditorIcons.h"
 #include "../../../ui/UserInterface.h"
@@ -76,6 +80,7 @@ static int				dragCorner = 0;		// 0 top-left .. 3 bottom-left
 static idVec4			dragFrom;
 static ImVec2			dragMouse;
 static bool				snap = true;
+static float			Snapped( float v );
 
 // the open dialog
 static idStrList		guiFiles;
@@ -83,6 +88,19 @@ static int				guiFilesMs = -100000;
 static char				filter[64] = {};
 static char				newKey[64] = {};
 static char				newValue[256] = {};
+
+// making: a new file from a kind, stamps, a button's Dos
+static int				newKind = GuiKit::KIND_SCREEN;
+static char				newName[64] = {};
+static idStr			landName;				// the stamp that just landed, and when
+static int				landMs = 0;
+static char				doArg[128] = {};
+static const char* const STAMP_PAYLOAD = "DAEDALUS_GUI_STAMP";
+
+// live: while Play runs or is paused, each change is saved and the game reads it again
+static int				pushedRevision = -1;
+static int				pushedMs = 0;
+static int				pushedCount = 0;
 
 /*
 ===============================================================================
@@ -248,6 +266,349 @@ static bool SetRect( int window, const idVec4& rect )
 /*
 ===============================================================================
 
+	Making (3.9b): new files from kinds, stamps, the level's HUD and Screens
+
+===============================================================================
+*/
+
+// "guis/<name>.gui", or with a number when that's taken
+static idStr FreeFile( const char* name )
+{
+	idStr base = name != NULL && name[0] != '\0' ? name : "my_gui";
+	for( int i = 0; i < base.Length(); i++ )
+	{
+		if( !idStr::CharIsAlpha( base[i] ) && !idStr::CharIsNumeric( base[i] ) && base[i] != '_' && base[i] != '/' )
+		{
+			base[i] = '_';
+		}
+	}
+	idStr path = va( "guis/%s.gui", base.c_str() );
+	for( int n = 2; fileSystem->ReadFile( path, NULL, NULL ) >= 0 && n < 1000; n++ )
+	{
+		path = va( "guis/%s%d.gui", base.c_str(), n );
+	}
+	return path;
+}
+
+static bool IsWorldKind( int kind )
+{
+	return kind != GuiKit::KIND_HUD;
+}
+
+bool IsLevelHud()
+{
+	if( !open || !document.IsOpen() || document.Map()->GetNumEntities() == 0 )
+	{
+		return false;
+	}
+	return doc.path.Icmp( document.Map()->GetEntity( 0 )->epairs.GetString( "hud" ) ) == 0;
+}
+
+bool UseAsLevelHud()
+{
+	if( !open || !document.IsOpen() || document.Map()->GetNumEntities() == 0 )
+	{
+		return false;
+	}
+	if( IsDirty() )
+	{
+		Save();
+	}
+	document.BeginChange( "Level HUD" );
+	document.Map()->GetEntity( 0 )->epairs.Set( "hud", doc.path );
+	document.EndChange();
+	common->Printf( "gui: %s is the level's HUD\n", doc.path.c_str() );
+	return true;
+}
+
+bool PutOnWall( const idVec3* point, const idVec3* normal )
+{
+	if( !open || !document.IsOpen() )
+	{
+		return false;
+	}
+	if( IsDirty() )
+	{
+		Save();
+	}
+	if( !PlaceScreen( doc.path, point, normal ) )
+	{
+		common->Printf( "gui: couldn't put %s on a wall\n", doc.path.c_str() );
+		return false;
+	}
+	common->Printf( "gui: %s is on %s\n", doc.path.c_str(), document.SelectedEntity()->epairs.GetString( "name" ) );
+	return true;
+}
+
+// how: 0 the file only, 1 put to use (a HUD for the level, anything else on a wall)
+bool New( int kind, const char* name, int how )
+{
+	if( kind < 0 || kind >= GuiKit::KIND_NUM )
+	{
+		return false;
+	}
+	const idStr path = FreeFile( name );
+	const idStr text = GuiKit::KindText( ( GuiKit::kind_t )kind );
+	idFile* f = fileSystem->OpenFileWrite( path, "fs_basepath" );
+	if( f == NULL )
+	{
+		common->Warning( "Editor: couldn't make %s", path.c_str() );
+		return false;
+	}
+	f->Write( text.c_str(), text.Length() );
+	fileSystem->CloseFile( f );
+	guiFilesMs = -100000;
+	if( !Open( path ) )
+	{
+		return false;
+	}
+	common->Printf( "gui: made %s from the %s template\n", path.c_str(), GuiKit::KindWord( ( GuiKit::kind_t )kind ) );
+	if( how == 1 && document.IsOpen() )
+	{
+		IsWorldKind( kind ) ? PutOnWall( NULL, NULL ) : UseAsLevelHud();
+	}
+	return true;
+}
+
+// a window that holds others: not a widget (no words, nothing to press, a plain windowDef)
+static bool IsHolder( int index )
+{
+	const GuiDoc::window_t& w = doc.windows[index];
+	return index == 0 || ( w.kind.Icmp( "windowDef" ) == 0 && GuiDoc::FindSetting( w, "text" ) == NULL && GuiDoc::FindEvent( w, "onAction" ) < 0 && w.rectKnown );
+}
+
+// the innermost holder at a point on the 640x480 screen
+static int HolderAt( float x, float y )
+{
+	int found = 0;
+	for( int i = 1; i < doc.windows.Num(); i++ )
+	{
+		const GuiDoc::window_t& w = doc.windows[i];
+		const GuiDoc::setting_t* visible = GuiDoc::FindSetting( w, "visible" );
+		if( !IsHolder( i ) || ( visible != NULL && visible->value == "0" ) )
+		{
+			continue;
+		}
+		if( x >= w.absolute.x && y >= w.absolute.y && x < w.absolute.x + w.absolute.z && y < w.absolute.y + w.absolute.w )
+		{
+			found = i;
+		}
+	}
+	return found;
+}
+
+// a stamp put in parent, centred on a point of the 640x480 screen; returns the new window
+int Stamp( int stamp, int parent, float x, float y )
+{
+	if( !open || stamp < 0 || stamp >= GuiKit::STAMP_NUM || doc.windows.Num() == 0 )
+	{
+		return -1;
+	}
+	if( parent < 0 || parent >= doc.windows.Num() )
+	{
+		parent = HolderAt( x, y );
+	}
+	const GuiDoc::window_t& p = doc.windows[parent];
+	const idVec4 at = p.rectKnown ? p.absolute : idVec4( 0, 0, 640, 480 );
+	const idVec2 size = GuiKit::StampSize( ( GuiKit::stamp_t )stamp );
+	// inside what holds it, where it fits
+	const float left = idMath::ClampFloat( 0.0f, Max( 0.0f, at.z - size.x ), x - at.x - size.x * 0.5f );
+	const float top = idMath::ClampFloat( 0.0f, Max( 0.0f, at.w - size.y ), y - at.y - size.y * 0.5f );
+	idVec4 rect( Snapped( left ), Snapped( top ), size.x, size.y );
+	// "Model view" makes ModelView
+	idStr base;
+	bool upper = true;
+	for( const char* c = GuiKit::StampWord( ( GuiKit::stamp_t )stamp ); *c != '\0'; c++ )
+	{
+		if( *c == ' ' )
+		{
+			upper = true;
+			continue;
+		}
+		base += upper ? idStr::ToUpper( *c ) : *c;
+		upper = false;
+	}
+	const idStr name = GuiDoc::FreeName( doc, base );
+	const idStr parentName = p.name;
+	Remember();
+	const int made = GuiDoc::InsertWindows( doc, parent, GuiKit::StampText( ( GuiKit::stamp_t )stamp, name, rect ), name );
+	if( made < 0 )
+	{
+		undoText.RemoveIndex( undoText.Num() - 1 );
+		common->Printf( "gui: can't stamp a %s\n", GuiKit::StampWord( ( GuiKit::stamp_t )stamp ) );
+		return -1;
+	}
+	selected = made;
+	landName = name;
+	landMs = Sys_Milliseconds();
+	Changed();
+	common->Printf( "gui: stamped %s %s in %s\n", GuiKit::StampWord( ( GuiKit::stamp_t )stamp ), name.c_str(), parentName.c_str() );
+	return made;
+}
+
+/*
+===============================================================================
+
+	A button's Dos
+
+===============================================================================
+*/
+
+static bool IsButton( int window )
+{
+	return window >= 0 && window < doc.windows.Num() && GuiDoc::FindEvent( doc.windows[window], "onAction" ) >= 0;
+}
+
+static void ReadButtonDos( int window, idList<GuiKit::do_t>& dos )
+{
+	dos.Clear();
+	if( IsButton( window ) )
+	{
+		GuiKit::ReadDos( GuiDoc::EventBody( doc, window, GuiDoc::FindEvent( doc.windows[window], "onAction" ) ), dos );
+	}
+}
+
+static bool WriteButtonDos( int window, const idList<GuiKit::do_t>& dos )
+{
+	idStrList statements;
+	for( int i = 0; i < dos.Num(); i++ )
+	{
+		statements.Append( GuiKit::Statement( dos[i] ) );
+	}
+	// an onAction with nothing in it stays: it's what makes the window a button
+	if( statements.Num() == 0 )
+	{
+		statements.Append( "" );
+	}
+	Remember();
+	if( !GuiDoc::SetEvent( doc, window, "onAction", statements ) )
+	{
+		undoText.RemoveIndex( undoText.Num() - 1 );
+		return false;
+	}
+	Changed();
+	return true;
+}
+
+static idMapEntity* FindRelay( const char* name )
+{
+	if( !document.IsOpen() || name == NULL || name[0] == '\0' )
+	{
+		return NULL;
+	}
+	return document.Map()->FindEntity( name );
+}
+
+// the level's relay for a button, made by a Set off Do: where the first thing showing this GUI is
+static idMapEntity* MakeRelay( const char* name, int window )
+{
+	idMapEntity* relay = FindRelay( name );
+	if( relay != NULL || !document.IsOpen() )
+	{
+		return relay;
+	}
+	idVec3 origin = vec3_origin;
+	for( int i = 1; i < document.Map()->GetNumEntities(); i++ )
+	{
+		const idMapEntity* ent = document.Map()->GetEntity( i );
+		if( doc.path.Icmp( ent->epairs.GetString( "gui" ) ) == 0 )
+		{
+			idBounds bounds;
+			origin = EntityBounds( ent, bounds ) ? bounds.GetCenter() : ent->epairs.GetVector( "origin" );
+			origin.z -= 24.0f;
+			break;
+		}
+	}
+	idDict keys;
+	keys.Set( "name", name );
+	// not "gui..." keys: the game loads every one of those as a GUI to show
+	keys.Set( "button_gui", doc.path );
+	keys.Set( "button_window", doc.windows[window].name );
+	const SelectionSet before = document.selection;
+	const int made = document.AddEntity( "trigger_relay", origin, &keys );
+	document.selection = before;
+	return made >= 0 ? document.Map()->GetEntity( made ) : NULL;
+}
+
+static bool AddDo( int window, GuiKit::doKind_t kind, const char* arg )
+{
+	if( !IsButton( window ) )
+	{
+		return false;
+	}
+	idList<GuiKit::do_t> dos;
+	ReadButtonDos( window, dos );
+	GuiKit::do_t d;
+	d.kind = kind;
+	d.arg = arg != NULL ? arg : "";
+	if( kind == GuiKit::GDO_LEVEL )
+	{
+		for( int i = 0; i < dos.Num(); i++ )
+		{
+			if( dos[i].kind == GuiKit::GDO_LEVEL )
+			{
+				return true;	// one relay a button: its card holds every Do
+			}
+		}
+		if( d.arg.Length() == 0 )
+		{
+			d.arg = GuiKit::RelayName( doc.path, doc.windows[window].name );
+		}
+		MakeRelay( d.arg, window );
+	}
+	if( kind == GuiKit::GDO_SCRIPT )
+	{
+		d.text = d.arg;
+	}
+	dos.Append( d );
+	return WriteButtonDos( window, dos );
+}
+
+static bool RemoveDo( int window, int index )
+{
+	idList<GuiKit::do_t> dos;
+	ReadButtonDos( window, dos );
+	if( index < 0 || index >= dos.Num() )
+	{
+		return false;
+	}
+	dos.RemoveIndex( index );
+	return WriteButtonDos( window, dos );
+}
+
+/*
+===============================================================================
+
+	Live: the running game shows each change
+
+===============================================================================
+*/
+
+static void PushLive()
+{
+	if( !open || !IsPlayingLevel() || pushedRevision == revision || !IsDirty() || uiManager == NULL )
+	{
+		return;
+	}
+	const int now = Sys_Milliseconds();
+	if( now - pushedMs < 250 )
+	{
+		return;
+	}
+	pushedMs = now;
+	pushedRevision = revision;
+	if( doc.error.Length() > 0 )
+	{
+		return;		// the game would read only part of it
+	}
+	Save();
+	pushedCount = uiManager->ReloadFile( doc.path );
+	common->Printf( "gui: shown in the game (%d)\n", pushedCount );
+}
+
+/*
+===============================================================================
+
 	The engine's drawing
 
 ===============================================================================
@@ -255,11 +616,19 @@ static bool SetRect( int window, const idVec4& rect )
 
 void RenderOffscreen()
 {
+	PushLive();
 	const bool wanted = previewWanted;
 	previewWanted = false;
 	if( !wanted || !open || uiManager == NULL )
 	{
 		return;
+	}
+	// loading a level deletes the guis nothing holds, this one too: it's made again
+	if( preview != NULL && !uiManager->IsKept( preview ) )
+	{
+		preview = NULL;
+		previewRevision = -1;
+		previewWritten = 0;
 	}
 	// the text as it stands, read by the game's own GUI code (at most ten times a second)
 	const int now = Sys_Milliseconds();
@@ -331,8 +700,63 @@ static void ReadGuiFiles()
 	}
 }
 
+// a new GUI from a kind: tiles, a name, and where it goes
+static void DrawNewPopup()
+{
+	if( !ImGui::BeginPopup( "##newGui" ) )
+	{
+		return;
+	}
+	ImGui::TextUnformatted( "What are you making?" );
+	ImGui::Spacing();
+	for( int k = 0; k < GuiKit::KIND_NUM; k++ )
+	{
+		if( k > 0 )
+		{
+			ImGui::SameLine();
+		}
+		if( UI::ToolTile( va( "guikind%d", k ), GuiKit::KindIcon( ( GuiKit::kind_t )k ), GuiKit::KindWord( ( GuiKit::kind_t )k ), newKind == k, GuiKit::KindHelp( ( GuiKit::kind_t )k ) ) )
+		{
+			newKind = k;
+		}
+	}
+	ImGui::Spacing();
+	ImGui::PushTextWrapPos( 460.0f * UI::Scale() );
+	ImGui::TextDisabled( "%s", GuiKit::KindHelp( ( GuiKit::kind_t )newKind ) );
+	ImGui::PopTextWrapPos();
+	ImGui::SetNextItemWidth( 260.0f * UI::Scale() );
+	ImGui::InputTextWithHint( "##newname", va( "Its name: my_%s", GuiKit::KindName( ( GuiKit::kind_t )newKind ) ), newName, sizeof( newName ) );
+	const char* name = newName[0] != '\0' ? newName : va( "my_%s", GuiKit::KindName( ( GuiKit::kind_t )newKind ) );
+	const bool world = IsWorldKind( newKind );
+	if( document.IsOpen() )
+	{
+		if( ImGui::Button( world ? ICON_PLUS "  Make it and put it on a wall" : ICON_PLUS "  Make it the level's HUD" ) )
+		{
+			New( newKind, name, 1 );
+			newName[0] = '\0';
+			ImGui::CloseCurrentPopup();
+		}
+		UI::Tip( world ? "A Screen showing it goes where the middle of the view points" : "Play shows it over the game" );
+		ImGui::SameLine();
+	}
+	if( ImGui::Button( document.IsOpen() ? "Only the file" : ICON_PLUS "  Make it" ) )
+	{
+		New( newKind, name, 0 );
+		newName[0] = '\0';
+		ImGui::CloseCurrentPopup();
+	}
+	ImGui::EndPopup();
+}
+
 static void DrawToolbar()
 {
+	if( ImGui::Button( ICON_NEW "  New" ) )
+	{
+		ImGui::OpenPopup( "##newGui" );
+	}
+	UI::Mark( "gui_new" );
+	DrawNewPopup();
+	ImGui::SameLine();
 	if( ImGui::Button( ICON_OPEN "  Open" ) )
 	{
 		guiFilesMs = -100000;
@@ -394,13 +818,63 @@ static void DrawToolbar()
 	{
 		ImGui::SetTooltip( "Moving and resizing keep to steps of 8" );
 	}
+	if( document.IsOpen() )
+	{
+		ImGui::SameLine();
+		if( IsLevelHud() )
+		{
+			ImGui::TextColored( UI::Accent(), ICON_PLAYER "  The level's HUD" );
+		}
+		else
+		{
+			if( ImGui::Button( ICON_PLAYER "  Use as the level's HUD" ) )
+			{
+				UseAsLevelHud();
+			}
+			UI::Tip( "Play draws it over the game, with the player's health, armour and ammo" );
+		}
+		ImGui::SameLine();
+		if( ImGui::Button( ICON_VIEW_3D "  Put on a wall" ) )
+		{
+			PutOnWall();
+		}
+		UI::Tip( "A Screen showing this GUI, where the middle of the view points" );
+	}
 	ImGui::SameLine();
-	ImGui::TextDisabled( "%s%s", doc.path.c_str(), IsDirty() ? "  (not saved)" : "" );
+	ImGui::TextDisabled( "%s%s", doc.path.c_str(), IsPlayingLevel() ? "  (playing: changes are saved and shown in the game)" : ( IsDirty() ? "  (not saved)" : "" ) );
 	if( doc.error.Length() > 0 )
 	{
 		ImGui::PushStyleColor( ImGuiCol_Text, ImVec4( 0.95f, 0.45f, 0.4f, 1.0f ) );
 		ImGui::TextWrapped( ICON_ERROR "  Line %d can't be read: %s. What comes after it isn't shown.", doc.errorLine, doc.error.c_str() );
 		ImGui::PopStyleColor();
+	}
+}
+
+// the widgets to stamp in: click for the middle of what's picked, or drag onto the screen
+static void DrawPalette()
+{
+	for( int s = 0; s < GuiKit::STAMP_NUM; s++ )
+	{
+		if( s > 0 )
+		{
+			ImGui::SameLine();
+		}
+		const GuiKit::stamp_t stamp = ( GuiKit::stamp_t )s;
+		if( ImGui::Button( va( "%s  %s", GuiKit::StampIcon( stamp ), GuiKit::StampWord( stamp ) ) ) )
+		{
+			int parent = selected >= 0 && IsHolder( selected ) ? selected : ( selected > 0 ? doc.windows[selected].parent : 0 );
+			parent = parent >= 0 ? parent : 0;
+			const GuiDoc::window_t& p = doc.windows[parent];
+			const idVec4 at = p.rectKnown ? p.absolute : idVec4( 0, 0, 640, 480 );
+			Stamp( s, parent, at.x + at.z * 0.5f, at.y + at.w * 0.5f );
+		}
+		if( ImGui::BeginDragDropSource() )
+		{
+			ImGui::SetDragDropPayload( STAMP_PAYLOAD, &s, sizeof( s ) );
+			ImGui::Text( "%s  %s", GuiKit::StampIcon( stamp ), GuiKit::StampWord( stamp ) );
+			ImGui::EndDragDropSource();
+		}
+		UI::Tip( va( "%s\nClick to put one in the middle of what's picked, or drag it onto the screen.", GuiKit::StampHelp( stamp ) ) );
 	}
 }
 
@@ -497,6 +971,35 @@ static void DrawCanvas( const ImVec2& size )
 	const ImGuiIO& io = ImGui::GetIO();
 	const float gx = ( io.MousePos.x - origin.x ) / scale;
 	const float gy = ( io.MousePos.y - origin.y ) / scale;
+	if( ImGui::BeginDragDropTarget() )
+	{
+		// where it would land
+		const int holder = HolderAt( gx, gy );
+		if( holder >= 0 && doc.windows[holder].rectKnown )
+		{
+			const idVec4& a = doc.windows[holder].absolute;
+			draw->AddRect( toScreen( a.x, a.y ), toScreen( a.x + a.z, a.y + a.w ), ImGui::GetColorU32( UI::Accent() ), 0.0f, 0, 2.0f );
+		}
+		if( const ImGuiPayload* payload = ImGui::AcceptDragDropPayload( STAMP_PAYLOAD ) )
+		{
+			Stamp( *( const int* )payload->Data, -1, gx, gy );
+		}
+		ImGui::EndDragDropTarget();
+	}
+
+	// a stamp that just landed: a ring that settles onto it
+	const int landed = landName.Length() > 0 ? GuiDoc::FindWindow( doc, landName ) : -1;
+	const float landT = ( Sys_Milliseconds() - landMs ) / 450.0f;
+	if( landed >= 0 && landT < 1.0f && doc.windows[landed].rectKnown )
+	{
+		const idVec4& a = doc.windows[landed].absolute;
+		const float grow = ( 1.0f - landT ) * ( 1.0f - landT ) * 18.0f * UI::Scale();
+		const ImVec4 accent = UI::Accent();
+		const ImVec2 lo = toScreen( a.x, a.y );
+		const ImVec2 hi = toScreen( a.x + a.z, a.y + a.w );
+		draw->AddRectFilled( lo, hi, ImGui::GetColorU32( ImVec4( accent.x, accent.y, accent.z, 0.25f * ( 1.0f - landT ) ) ) );
+		draw->AddRect( ImVec2( lo.x - grow, lo.y - grow ), ImVec2( hi.x + grow, hi.y + grow ), ImGui::GetColorU32( ImVec4( accent.x, accent.y, accent.z, 1.0f - landT ) ), 3.0f * UI::Scale(), 0, 2.0f );
+	}
 
 	// the selected window's outline and handles
 	const float handle = 4.0f * UI::Scale();
@@ -652,6 +1155,126 @@ static const char* KeyHelp( const char* key )
 	return NULL;
 }
 
+// what a button does: its Dos as cards; the level's are the relay's own When/Do cards
+static bool DrawWhenPressed( int windowIndex )
+{
+	idList<GuiKit::do_t> dos;
+	ReadButtonDos( windowIndex, dos );
+	const int depth = UI::Depth();
+	ImGui::Spacing();
+	ImGui::TextColored( UI::Accent(), ICON_PLAY "  When pressed" );
+	for( int i = 0; i < dos.Num(); i++ )
+	{
+		const GuiKit::do_t& d = dos[i];
+		if( d.kind == GuiKit::GDO_SCRIPT && depth < 2 )
+		{
+			continue;	// Control shows gui script
+		}
+		ImGui::PushID( i );
+		if( ImGui::SmallButton( ICON_CLOSE ) )
+		{
+			RemoveDo( windowIndex, i );
+			ImGui::PopID();
+			return true;
+		}
+		UI::Tip( "Take this Do away" );
+		ImGui::SameLine();
+		if( d.kind == GuiKit::GDO_LEVEL )
+		{
+			ImGui::TextUnformatted( ICON_MODE_LOGIC "  Set off in the level" );
+			if( depth >= 2 && ImGui::IsItemHovered() )
+			{
+				ImGui::SetTooltip( "%s\nThe level's %s (a relay) does these", GuiKit::Statement( d ).c_str(), d.arg.c_str() );
+			}
+			idMapEntity* relay = FindRelay( d.arg );
+			ImGui::Indent();
+			if( relay != NULL )
+			{
+				DrawRulesFor( relay, "When pressed" );
+			}
+			else if( document.IsOpen() )
+			{
+				ImGui::TextDisabled( "This level has no %s yet.", d.arg.c_str() );
+				if( ImGui::SmallButton( "Make it here" ) )
+				{
+					MakeRelay( d.arg, windowIndex );
+				}
+			}
+			else
+			{
+				ImGui::PushTextWrapPos( 0.0f );
+				ImGui::TextDisabled( "Open the level this GUI is in to choose what it sets off." );
+				ImGui::PopTextWrapPos();
+			}
+			ImGui::Unindent();
+		}
+		else
+		{
+			ImGui::TextWrapped( "%s", GuiKit::Sentence( d ).c_str() );
+			if( ImGui::IsItemHovered() )
+			{
+				ImGui::SetTooltip( "%s%s%s", GuiKit::DoHelp( d.kind ), depth >= 2 ? "\n" : "", depth >= 2 ? GuiKit::Statement( d ).c_str() : "" );
+			}
+		}
+		ImGui::PopID();
+	}
+	if( dos.Num() == 0 )
+	{
+		ImGui::TextDisabled( "Nothing yet." );
+	}
+	if( ImGui::Button( ICON_PLUS "  Do" ) )
+	{
+		doArg[0] = '\0';
+		ImGui::OpenPopup( "##adddo" );
+	}
+	UI::Mark( "gui_add_do" );
+	UI::Tip( "What pressing it does" );
+	bool changed = false;
+	if( ImGui::BeginPopup( "##adddo" ) )
+	{
+		if( ImGui::MenuItem( ICON_MODE_LOGIC "  Set off in the level" ) )
+		{
+			changed = AddDo( windowIndex, GuiKit::GDO_LEVEL, NULL );
+		}
+		UI::Tip( GuiKit::DoHelp( GuiKit::GDO_LEVEL ) );
+		for( int show = 0; show < 2; show++ )
+		{
+			if( ImGui::BeginMenu( show == 0 ? ICON_EYE "  Show" : ICON_EYE_OFF "  Hide" ) )
+			{
+				for( int w = 1; w < doc.windows.Num(); w++ )
+				{
+					if( w != windowIndex && ImGui::MenuItem( doc.windows[w].name ) )
+					{
+						changed = AddDo( windowIndex, show == 0 ? GuiKit::GDO_SHOW : GuiKit::GDO_HIDE, doc.windows[w].name );
+					}
+				}
+				ImGui::EndMenu();
+			}
+		}
+		const GuiKit::doKind_t typed[3] = { GuiKit::GDO_SOUND, GuiKit::GDO_FUNCTION, GuiKit::GDO_SCRIPT };
+		const char* hints[3] = { "a sound shader", "a script function", "set \"gui::x\" \"1\" ;" };
+		for( int t = 0; t < 3; t++ )
+		{
+			if( depth < ( t == 0 ? 1 : 2 ) )
+			{
+				continue;
+			}
+			if( ImGui::BeginMenu( GuiKit::DoWord( typed[t] ) ) )
+			{
+				ImGui::SetNextItemWidth( 260.0f * UI::Scale() );
+				if( ImGui::InputTextWithHint( "##doarg", hints[t], doArg, sizeof( doArg ), ImGuiInputTextFlags_EnterReturnsTrue ) && doArg[0] != '\0' )
+				{
+					changed = AddDo( windowIndex, typed[t], doArg );
+					ImGui::CloseCurrentPopup();
+				}
+				ImGui::EndMenu();
+			}
+		}
+		ImGui::EndPopup();
+	}
+	return changed;
+}
+
 static void DrawSettings( float width )
 {
 	ImGui::BeginChild( "##guisettings", ImVec2( width, 0 ), true );
@@ -665,6 +1288,11 @@ static void DrawSettings( float width )
 	ImGui::TextUnformatted( w.name );
 	ImGui::SameLine();
 	ImGui::TextDisabled( "%s, line %d", w.kind.c_str(), w.line );
+	if( IsButton( selected ) && DrawWhenPressed( selected ) )
+	{
+		ImGui::EndChild();
+		return;	// the windows were read again
+	}
 	if( UI::Depth() < 1 )
 	{
 		ImGui::Spacing();
@@ -764,10 +1392,11 @@ void Draw( const char* title, bool* isOpen )
 	if( !open )
 	{
 		ImGui::Spacing();
-		ImGui::TextWrapped( "Open a GUI to see it as the game draws it: a HUD, a menu, or a screen in the world." );
+		ImGui::TextWrapped( "Make a HUD, a menu or a screen in the world with New: each works as soon as it's made. Or open a GUI to see it as the game draws it." );
 		ImGui::End();
 		return;
 	}
+	DrawPalette();
 	ImGui::Separator();
 	const float width = ImGui::GetContentRegionAvail().x;
 	const float treeWidth = Max( 150.0f, width * 0.18f );
@@ -1086,6 +1715,151 @@ static void EditorGuiPreview_f( const idCmdArgs& args )
 	}
 }
 
+// editorGuiNew <kind> <name> [file|use]: hud, menu, screen, readable, pda; "use" makes a HUD the level's
+// and puts anything else on a wall (at the middle of the view, or at x y z facing nx ny nz)
+static void EditorGuiNew_f( const idCmdArgs& args )
+{
+	const GuiKit::kind_t kind = args.Argc() >= 3 ? GuiKit::KindFromName( args.Argv( 1 ) ) : GuiKit::KIND_NUM;
+	if( kind == GuiKit::KIND_NUM )
+	{
+		common->Printf( "usage: editorGuiNew <hud|menu|screen|readable|pda> <name> [file|use [x y z nx ny nz]]\n" );
+		return;
+	}
+	const bool use = args.Argc() >= 4 && idStr::Icmp( args.Argv( 3 ), "use" ) == 0;
+	if( !New( kind, args.Argv( 2 ), 0 ) || !use )
+	{
+		return;
+	}
+	if( kind == GuiKit::KIND_HUD )
+	{
+		UseAsLevelHud();
+	}
+	else if( args.Argc() >= 10 )
+	{
+		const idVec3 point( atof( args.Argv( 4 ) ), atof( args.Argv( 5 ) ), atof( args.Argv( 6 ) ) );
+		const idVec3 normal( atof( args.Argv( 7 ) ), atof( args.Argv( 8 ) ), atof( args.Argv( 9 ) ) );
+		PutOnWall( &point, &normal );
+	}
+	else
+	{
+		PutOnWall();
+	}
+}
+
+// editorGuiStamp <stamp> [x y] [parent]: text, picture, button, bar, list, slider, toggle, model
+static void EditorGuiStamp_f( const idCmdArgs& args )
+{
+	const GuiKit::stamp_t stamp = args.Argc() >= 2 ? GuiKit::StampFromName( args.Argv( 1 ) ) : GuiKit::STAMP_NUM;
+	if( stamp == GuiKit::STAMP_NUM || !open )
+	{
+		common->Printf( "usage: editorGuiStamp <text|picture|button|bar|list|slider|toggle|model> [x y] [parent]\n" );
+		return;
+	}
+	const float x = args.Argc() >= 4 ? atof( args.Argv( 2 ) ) : 320.0f;
+	const float y = args.Argc() >= 4 ? atof( args.Argv( 3 ) ) : 240.0f;
+	const int parent = args.Argc() >= 5 ? WindowArg( args.Argv( 4 ) ) : -1;
+	if( args.Argc() >= 5 && parent < 0 )
+	{
+		return;
+	}
+	const int made = Stamp( stamp, parent, x, y );
+	if( made >= 0 )
+	{
+		common->Printf( "gui: %s at %s\n", doc.windows[made].name.c_str(), GuiDoc::RectText( doc.windows[made].absolute ).c_str() );
+	}
+}
+
+// editorGuiDo <window> <level|show|hide|sound|function|script> [what]
+static void EditorGuiDo_f( const idCmdArgs& args )
+{
+	const int w = args.Argc() >= 3 ? WindowArg( args.Argv( 1 ) ) : -1;
+	if( w < 0 )
+	{
+		common->Printf( "usage: editorGuiDo <window> <level|show|hide|sound|function|script> [what]\n" );
+		return;
+	}
+	static const char* const kinds[] = { "level", "show", "hide", "sound", "function", "script" };
+	int kind = -1;
+	for( int i = 0; i < 6; i++ )
+	{
+		if( idStr::Icmp( args.Argv( 2 ), kinds[i] ) == 0 )
+		{
+			kind = i;
+		}
+	}
+	if( kind < 0 )
+	{
+		common->Printf( "gui: no Do called %s\n", args.Argv( 2 ) );
+		return;
+	}
+	if( !IsButton( w ) )
+	{
+		common->Printf( "gui: %s isn't a button\n", args.Argv( 1 ) );
+		return;
+	}
+	const idStr what = CommandText( args, 3 );
+	if( AddDo( w, ( GuiKit::doKind_t )kind, what ) )
+	{
+		common->Printf( "gui: %s does %s\n", args.Argv( 1 ), kinds[kind] );
+	}
+}
+
+static void EditorGuiDoRemove_f( const idCmdArgs& args )
+{
+	const int w = args.Argc() >= 3 ? WindowArg( args.Argv( 1 ) ) : -1;
+	if( w >= 0 && RemoveDo( w, atoi( args.Argv( 2 ) ) - 1 ) )
+	{
+		common->Printf( "gui: took Do %s off %s\n", args.Argv( 2 ), args.Argv( 1 ) );
+	}
+}
+
+// editorGuiDos <window>: what pressing it does, the level's Dos included
+static void EditorGuiDos_f( const idCmdArgs& args )
+{
+	const int w = args.Argc() >= 2 ? WindowArg( args.Argv( 1 ) ) : -1;
+	if( w < 0 )
+	{
+		return;
+	}
+	idList<GuiKit::do_t> dos;
+	ReadButtonDos( w, dos );
+	common->Printf( "gui: %s %s, %d Dos\n", args.Argv( 1 ), IsButton( w ) ? "is a button" : "isn't a button", dos.Num() );
+	for( int i = 0; i < dos.Num(); i++ )
+	{
+		common->Printf( "gui do %d: %s\n", i + 1, GuiKit::Sentence( dos[i] ).c_str() );
+		idMapEntity* relay = dos[i].kind == GuiKit::GDO_LEVEL ? FindRelay( dos[i].arg ) : NULL;
+		if( relay != NULL )
+		{
+			idList<Rules::do_t> levelDos;
+			Rules::Read( relay, levelDos );
+			common->Printf( "gui do %d: the level's %s (%s) does %d\n", i + 1, dos[i].arg.c_str(), relay->epairs.GetString( "classname" ), levelDos.Num() );
+			for( int k = 0; k < levelDos.Num(); k++ )
+			{
+				common->Printf( "gui do %d: - %s\n", i + 1, Rules::Sentence( levelDos[k] ).c_str() );
+			}
+		}
+	}
+}
+
+static void EditorGuiUseAsHud_f( const idCmdArgs& args )
+{
+	UseAsLevelHud();
+}
+
+static void EditorGuiPlace_f( const idCmdArgs& args )
+{
+	if( args.Argc() >= 7 )
+	{
+		const idVec3 point( atof( args.Argv( 1 ) ), atof( args.Argv( 2 ) ), atof( args.Argv( 3 ) ) );
+		const idVec3 normal( atof( args.Argv( 4 ) ), atof( args.Argv( 5 ) ), atof( args.Argv( 6 ) ) );
+		PutOnWall( &point, &normal );
+	}
+	else
+	{
+		PutOnWall();
+	}
+}
+
 static void EditorGuiSelect_f( const idCmdArgs& args )
 {
 	const int w = args.Argc() > 1 ? WindowArg( args.Argv( 1 ) ) : -1;
@@ -1118,6 +1892,13 @@ void RegisterCommands()
 	cmdSystem->AddCommand( "editorGuiText", EditorGuiText_f, CMD_FL_SYSTEM, "prints the open GUI's text" );
 	cmdSystem->AddCommand( "editorGuiRoundTrip", EditorGuiRoundTrip_f, CMD_FL_SYSTEM, "checks a .gui reads and writes back unchanged" );
 	cmdSystem->AddCommand( "editorGuiPreview", EditorGuiPreview_f, CMD_FL_SYSTEM, "says whether the GUI was drawn and the game reads it" );
+	cmdSystem->AddCommand( "editorGuiNew", EditorGuiNew_f, CMD_FL_SYSTEM, "makes a GUI from a kind: editorGuiNew <hud|menu|screen|readable|pda> <name> [file|use [x y z nx ny nz]]" );
+	cmdSystem->AddCommand( "editorGuiStamp", EditorGuiStamp_f, CMD_FL_SYSTEM, "stamps a widget into the open GUI: editorGuiStamp <kind> [x y] [parent]" );
+	cmdSystem->AddCommand( "editorGuiDo", EditorGuiDo_f, CMD_FL_SYSTEM, "adds what a button does: editorGuiDo <window> <level|show|hide|sound|function|script> [what]" );
+	cmdSystem->AddCommand( "editorGuiDoRemove", EditorGuiDoRemove_f, CMD_FL_SYSTEM, "takes a button's Do away: editorGuiDoRemove <window> <number>" );
+	cmdSystem->AddCommand( "editorGuiDos", EditorGuiDos_f, CMD_FL_SYSTEM, "lists what a button does" );
+	cmdSystem->AddCommand( "editorGuiUseAsHud", EditorGuiUseAsHud_f, CMD_FL_SYSTEM, "makes the open GUI the level's HUD" );
+	cmdSystem->AddCommand( "editorGuiPlace", EditorGuiPlace_f, CMD_FL_SYSTEM, "puts the open GUI on a wall, on a Screen: editorGuiPlace [x y z nx ny nz]" );
 }
 
 }

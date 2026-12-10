@@ -1,0 +1,51 @@
+# a HUD from its kind, made the level's
+gui: made guis/test_hud.gui from the HUD template
+gui: guis/test_hud.gui is the level's HUD
+gui: stamped Bar Bar in Desktop
+gui: stamped Text Text in Desktop
+# a menu: its buttons go between pages
+gui: made guis/test_menu.gui from the Menu template
+gui: More is a button, 2 Dos
+gui do 1: Hide Main
+gui do 2: Show MorePage
+gui: Go is a button, 0 Dos
+gui: made guis/test_note.gui from the Readable template
+gui: made guis/test_pda.gui from the PDA page template
+usage: editorGuiNew
+# a screen on a wall, its button setting things off in the level through a relay
+gui: made guis/door_panel.gui from the Screen template
+gui: guis/door_panel.gui is on daedalus_screen_0
+gui: Press does level
+gui: Press is a button, 1 Dos
+gui do 1: Sets off its things in the level
+gui do 1: the level's door_panel_Press (trigger_relay) does 1
+gui do 1: - Hide lamp_x
+# a stamped button: Show, Hide, a sound, and one taken away
+gui: stamped Button Button in Desktop
+gui: Button is a button, 3 Dos
+gui do 1: Show Title
+gui do 2: Hide Words
+gui do 3: Play beep
+gui: took Do 3 off Button
+gui: Button is a button, 2 Dos
+gui: Words isn't a button
+gui: stamped Picture Picture in Desktop
+gui: stamped List List in Desktop
+gui: stamped Slider Slider in Desktop
+gui: stamped Toggle Toggle in Desktop
+gui: stamped Model view ModelView in Desktop
+gui: no window Nope
+gui window:   listDef List
+gui window:   sliderDef Slider
+gui window:   choiceDef Toggle
+gui window:   renderDef ModelView
+set "cmd" "activate door_panel_Press" ;
+set "Title::visible" "1" ;
+gui: preview drawn yes
+gui: the game reads guis/door_panel.gui
+# while Play is paused, a change is saved and the running game reads it again
+hud: the level's HUD is guis/test_hud.gui
+gui: shown in the game (
+!gui: shown in the game (0)
+!can't be read
+!The level's HUD

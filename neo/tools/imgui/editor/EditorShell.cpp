@@ -4486,7 +4486,19 @@ static bool DrawDoValue( Rules::do_t& d, int line )
 static void DrawRules( idMapEntity* ent, const char* when )
 {
 	const int depth = UI::Depth();
-	const int self = document.selection.Primary().entity;
+	// the thing's own place in the level: the selection's, or (the GUI panel's buttons) wherever it is
+	int self = document.selection.Primary().entity;
+	if( document.Map() != NULL && ( self < 0 || self >= document.Map()->GetNumEntities() || document.Map()->GetEntity( self ) != ent ) )
+	{
+		for( int i = 0; i < document.Map()->GetNumEntities(); i++ )
+		{
+			if( document.Map()->GetEntity( i ) == ent )
+			{
+				self = i;
+				break;
+			}
+		}
+	}
 	UI::FieldLabel( va( "%s:", when ) );
 	idList<Rules::do_t> dos;
 	Rules::Read( ent, dos );
@@ -5032,6 +5044,33 @@ static void DrawButtonCard( idMapEntity* ent, const idDeclEntityDef* def )
 	UI::EndCard();
 }
 
+// anything with a screen (a Screen, a Button, DOOM 3's wall panels): the GUI it shows, opened in the GUI panel
+static void DrawScreenCard( idMapEntity* ent, const idDeclEntityDef* def )
+{
+	idStr gui = ent->epairs.GetString( "gui" );
+	if( gui.Length() == 0 && def != NULL )
+	{
+		gui = def->dict.GetString( "gui" );
+	}
+	if( gui.Length() == 0 )
+	{
+		return;
+	}
+	if( UI::BeginCard( "screen", ICON_VIEW_3D, "Screen", "What it shows is a .gui. Change it in the GUI panel; while Play is paused, the game shows each change." ) )
+	{
+		ImGui::TextDisabled( "%s", gui.c_str() );
+		const bool edit = ImGui::Button( ICON_DRAW "  Edit in the GUI panel" );
+		UI::Mark( "screen_edit" );
+		if( edit )
+		{
+			ShowGuiPanel();
+			Gui::Open( gui );
+		}
+		UI::Tip( gui.Icmp( "guis/daedalus/button.gui" ) == 0 ? "Every Button shows this one GUI, so a change shows on all of them" : "Opens what it shows in the GUI panel" );
+	}
+	UI::EndCard();
+}
+
 // a key: its name (what doors and trigger zones ask for) and colour
 static void DrawKeyCard( idMapEntity* ent, const idDeclEntityDef* def )
 {
@@ -5187,6 +5226,7 @@ static void DrawEntityInspector( idMapEntity* ent )
 	{
 		DrawButtonCard( ent, def );
 	}
+	DrawScreenCard( ent, def );
 	if( def != NULL && idStr::Icmp( def->dict.GetString( "spawnclass" ), "idTrigger_Timer" ) == 0 )
 	{
 		DrawTimerCard( ent, def );
@@ -10003,6 +10043,39 @@ static bool MakeBrushThingHere( const idDeclEntityDef* def )
 	return MakeBrushThingAt( def, point, normal );
 }
 
+bool PlaceScreen( const char* gui, const idVec3* point, const idVec3* normal )
+{
+	const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->FindType( DECL_ENTITYDEF, "daedalus_screen", false ) );
+	if( def == NULL || !document.IsOpen() )
+	{
+		return false;
+	}
+	const bool made = point != NULL ? MakeBrushThingAt( def, *point, normal != NULL ? *normal : idVec3( 0, 0, 1 ) ) : MakeBrushThingHere( def );
+	idMapEntity* ent = made ? document.SelectedEntity() : NULL;
+	if( ent == NULL )
+	{
+		return false;
+	}
+	document.BeginChange( "Screen shows a GUI" );
+	ent->epairs.Set( "gui", gui );
+	document.EndChange();
+	Status( va( "Put %s on a Screen, %s.", gui, ent->epairs.GetString( "name" ) ) );
+	return true;
+}
+
+void DrawRulesFor( idMapEntity* ent, const char* when )
+{
+	if( ent != NULL )
+	{
+		DrawRules( ent, when );
+	}
+}
+
+bool IsPlayingLevel()
+{
+	return IsEditorMode() && IsPlaying();
+}
+
 static void DrawLogicTiles()
 {
 	// level brushes can be turned into things that move or act
@@ -13496,6 +13569,12 @@ static void DrawGuiPanel()
 }
 
 // editorGuiPanel: shows the GUI panel (for tests; editorGui opens a file in it)
+void ShowGuiPanel()
+{
+	showGuiPanel = true;
+	ImGui::SetWindowFocus( WINDOW_GUI );
+}
+
 static void EditorGuiPanel_f( const idCmdArgs& args )
 {
 	showGuiPanel = true;

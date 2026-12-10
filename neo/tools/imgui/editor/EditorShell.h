@@ -42,6 +42,8 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 ===============================================================================
 */
 
+class idMapEntity;
+
 namespace DaedalusEditor
 {
 
@@ -70,6 +72,13 @@ void	DrawOffscreen();
 
 // an error the game stopped on (common->Error): a script's goes to the Script panel and Problems
 void	NoteGameError( const char* message );
+
+// for the GUI panel (3.9b): Play running or paused; a Screen showing gui put in the level (at the
+// middle of the view, or on the surface at point facing normal); a thing's When/Do cards
+bool	IsPlayingLevel();
+bool	PlaceScreen( const char* gui, const idVec3* point = NULL, const idVec3* normal = NULL );
+void	DrawRulesFor( idMapEntity* ent, const char* when );
+void	ShowGuiPanel();
 
 #else
 

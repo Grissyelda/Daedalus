@@ -4,6 +4,36 @@
 
 The **GUI** panel (in the View menu) is where HUDs, menus and the screens on walls are made. DOOM 3 calls them GUIs and keeps each one in a `.gui` file under `guis/`. The panel shows a GUI exactly as the game draws it, because the game draws it.
 
+## Making one
+
+- **New** asks what you're making, and each kind works as soon as it's made:
+  - **HUD**: health and armour bars and an ammo count, drawn over Play. The game fills them in.
+  - **Menu**: two pages, with buttons that show one and hide the other.
+  - **Screen**: a title, some words and a button, for a wall.
+  - **Readable**: a note or sign, with a heading and words.
+  - **PDA page**: who it's from, a subject and a message. For now it's shown on a Screen.
+- Give it a name, then **Make it**. With a level open, a HUD becomes the level's HUD, and anything else goes on a **Screen** where the middle of the view points. **Only the file** just makes the `.gui`.
+- **Use as the level's HUD** and **Put on a wall** do the same for any GUI you open.
+- A **Screen** is also in the Logic tiles. Pick any Screen, Button or DOOM 3 wall panel, and its **Screen** card has **Edit in the GUI panel**.
+
+## Stamping widgets
+
+- The row above the screen holds the widgets: **Text**, **Picture**, **Button**, **Bar**, **List**, **Slider**, **Toggle** and **Model view**.
+- Drag one onto the screen to put it there. It goes inside the panel you drop it on, shown by an outline. Or click it to put one in the middle of what's picked.
+- Each one is ready to use. A Bar fills with the player's health, Text can show a game value such as `gui::player_health`, and a Toggle flips between Off and On.
+
+## When pressed
+
+- Pick a button and its **When pressed** card lists what it does. **+ Do** adds:
+  - **Set off in the level**: the button gets the same When / Do card as everything else in the level. "Open the door", "Hide the crate", "Play a sound". Daedalus keeps these on a small relay in the level, named after the GUI and the button.
+  - **Show** or **Hide** a window of this GUI, such as a page or a message.
+  - **Play a sound** (Understand), **Run a script function** and a line of gui **Script** (Control).
+- The cross takes a Do away.
+
+## Changing it while you play
+
+- Press `Esc` in Play to pause, open the screen's GUI, and change it. Each change is saved and the game shows it at once, on the wall and on the HUD.
+
 ## Opening one
 
 - **Open** lists every GUI in your project, and in the game it's made for. Type to find one.
@@ -31,4 +61,4 @@ The **GUI** panel (in the View menu) is where HUDs, menus and the screens on wal
 
 ## Coming next
 
-Templates for a HUD, a menu and a screen on a wall, widgets you stamp in, buttons that use When / Do cards, layouts that fit every screen, animation, and previews at the Steam Deck's size.
+Layouts that fit every screen (pins to the edges, rows and grids), rounded and stretched backgrounds, sharp text at any size, states like hover and pressed, animation, pretend game values, and previews at the Steam Deck's size.

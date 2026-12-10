@@ -655,6 +655,169 @@ int AddWindow( doc_t& doc, int parent, const char* kind, const char* name, const
 	return FindWindow( doc, name );
 }
 
+int InsertWindows( doc_t& doc, int parent, const char* block, const char* name )
+{
+	if( parent < 0 || parent >= doc.windows.Num() || block == NULL )
+	{
+		return -1;
+	}
+	const window_t& p = doc.windows[parent];
+	const char* eol = LineEnd( doc );
+	const idStr inner = IndentAt( doc, p.start ) + "\t";
+	int at = p.close;
+	while( at > 0 && ( doc.text[at - 1] == ' ' || doc.text[at - 1] == '\t' ) )
+	{
+		at--;
+	}
+	idStr text;
+	if( at > 0 && doc.text[at - 1] != '\n' )
+	{
+		text += eol;
+	}
+	idStr line;
+	for( const char* c = block; ; c++ )
+	{
+		if( *c == '\n' || *c == '\0' )
+		{
+			if( line.Length() > 0 || *c == '\n' )
+			{
+				if( line.Length() > 0 )
+				{
+					text += inner;
+					text += line;
+				}
+				text += eol;
+			}
+			line.Clear();
+			if( *c == '\0' )
+			{
+				break;
+			}
+			continue;
+		}
+		line += *c;
+	}
+	if( !Replace( doc, at, at, text ) )
+	{
+		return -1;
+	}
+	return FindWindow( doc, name );
+}
+
+int FindEvent( const window_t& window, const char* name )
+{
+	for( int i = 0; i < window.events.Num(); i++ )
+	{
+		if( window.events[i].name.Icmp( name ) == 0 )
+		{
+			return i;
+		}
+	}
+	return -1;
+}
+
+idStr EventBody( const doc_t& doc, int window, int event )
+{
+	if( window < 0 || window >= doc.windows.Num() || event < 0 || event >= doc.windows[window].events.Num() )
+	{
+		return "";
+	}
+	const event_t& e = doc.windows[window].events[event];
+	const int open = doc.text.Find( '{', e.start );
+	if( open < 0 || open >= e.end )
+	{
+		return "";
+	}
+	return doc.text.Mid( open + 1, e.end - 1 - ( open + 1 ) );
+}
+
+bool SetEvent( doc_t& doc, int window, const char* name, const idStrList& statements )
+{
+	if( window < 0 || window >= doc.windows.Num() )
+	{
+		return false;
+	}
+	const window_t& w = doc.windows[window];
+	const char* eol = LineEnd( doc );
+	const int index = FindEvent( w, name );
+	if( index >= 0 )
+	{
+		const event_t& e = w.events[index];
+		if( statements.Num() == 0 )
+		{
+			// the whole event, with its line
+			int start = e.start;
+			while( start > 0 && ( doc.text[start - 1] == ' ' || doc.text[start - 1] == '\t' ) )
+			{
+				start--;
+			}
+			int end = e.end;
+			while( end < doc.text.Length() && ( doc.text[end] == ' ' || doc.text[end] == '\t' || doc.text[end] == '\r' ) )
+			{
+				end++;
+			}
+			if( end < doc.text.Length() && doc.text[end] == '\n' && ( start == 0 || doc.text[start - 1] == '\n' ) )
+			{
+				end++;
+			}
+			return Replace( doc, start, end, "" );
+		}
+		const idStr outer = IndentAt( doc, e.start );
+		const int open = doc.text.Find( '{', e.start );
+		idStr body = eol;
+		for( int i = 0; i < statements.Num(); i++ )
+		{
+			if( statements[i].Length() > 0 )
+			{
+				body += outer + "\t" + statements[i] + eol;
+			}
+		}
+		body += outer;
+		return Replace( doc, open + 1, e.end - 1, body );
+	}
+	if( statements.Num() == 0 )
+	{
+		return true;
+	}
+	// a new event: after the last setting, or first in the window
+	const idStr outer = IndentAt( doc, w.start ) + "\t";
+	int at;
+	if( w.settings.Num() > 0 )
+	{
+		const setting_t& last = w.settings[w.settings.Num() - 1];
+		at = last.valueEnd > last.start ? last.valueEnd : last.start + last.key.Length();
+		while( at < doc.text.Length() && doc.text[at] != '\n' )
+		{
+			at++;
+		}
+		at = at < doc.text.Length() ? at + 1 : at;
+	}
+	else
+	{
+		at = w.open + 1;
+		while( at < doc.text.Length() && doc.text[at] != '\n' )
+		{
+			at++;
+		}
+		at = at < doc.text.Length() ? at + 1 : at;
+	}
+	idStr block;
+	if( at > 0 && doc.text[at - 1] != '\n' )
+	{
+		block += eol;
+	}
+	block += outer + name + eol + outer + "{" + eol;
+	for( int i = 0; i < statements.Num(); i++ )
+	{
+		if( statements[i].Length() > 0 )
+		{
+			block += outer + "\t" + statements[i] + eol;
+		}
+	}
+	block += outer + "}" + eol;
+	return Replace( doc, at, at, block );
+}
+
 bool RemoveWindow( doc_t& doc, int window )
 {
 	if( window <= 0 || window >= doc.windows.Num() )

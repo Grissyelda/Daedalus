@@ -105,6 +105,16 @@ bool				RemoveSetting( doc_t& doc, int window, const char* key );
 // a new window at the end of the parent; returns its index, or -1
 int					AddWindow( doc_t& doc, int parent, const char* kind, const char* name, const char* rect );
 bool				RemoveWindow( doc_t& doc, int window );
+// a block of windowDefs (lines split by newlines, indented from nothing) at the end of the parent; returns the window
+// called name, or -1. The block's indents are made the file's own
+int					InsertWindows( doc_t& doc, int parent, const char* block, const char* name );
+// an event by name ("onAction"); -1 when the window has none
+int					FindEvent( const window_t& window, const char* name );
+// what's between an event's braces
+idStr				EventBody( const doc_t& doc, int window, int event );
+// an event's statements replaced (one per line, each as written: "set \"x\" \"1\" ;"), or the event added
+// after the window's settings; no statements takes the event away, one "" leaves it empty
+bool				SetEvent( doc_t& doc, int window, const char* name, const idStrList& statements );
 bool				RenameWindow( doc_t& doc, int window, const char* name );
 // "x, y, w, h" of plain numbers
 bool				ParseRect( const char* value, idVec4& rect );
