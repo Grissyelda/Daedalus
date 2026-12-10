@@ -65,6 +65,9 @@ void	Draw( unsigned int mainDockSpaceId );
 // the 3D view of the level being edited; drawn in place of the game view while editing
 void	DrawWorld();
 
+// before the frame's other drawing: what panels draw with the engine into images (the GUI panel)
+void	DrawOffscreen();
+
 // an error the game stopped on (common->Error): a script's goes to the Script panel and Problems
 void	NoteGameError( const char* message );
 
@@ -85,6 +88,7 @@ inline bool	IsPlayPaused()
 inline void	DrawMainMenuBar() {}
 inline void	Draw( unsigned int ) {}
 inline void	DrawWorld() {}
+inline void	DrawOffscreen() {}
 inline void	NoteGameError( const char* ) {}
 
 #endif

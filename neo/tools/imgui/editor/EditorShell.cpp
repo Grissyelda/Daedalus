@@ -39,6 +39,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorGraph.h"
 #include "EditorGraphView.h"
 #include "EditorScript.h"
+#include "EditorGui.h"
 #include "EditorAssets.h"
 #include "EditorProfiler.h"
 
@@ -241,6 +242,7 @@ static const char* WINDOW_PLAY_LOG			= ICON_MODE_LOGIC "  Play log###Play log";
 static const char* WINDOW_PERFORMANCE		= ICON_SPARKLES "  Performance###Performance";
 static const char* WINDOW_GRAPH			= ICON_MODE_LOGIC "  Graph###Graph";
 static const char* WINDOW_SCRIPT		= ICON_ADVANCED "  Script###Script";
+static const char* WINDOW_GUI			= ICON_GRID "  GUI###GUI";
 
 static void OpenGraph( const char* owner );
 
@@ -667,7 +669,9 @@ idCVar editor_playLogFeed( "editor_playLogFeed", "1", CVAR_SYSTEM | CVAR_ARCHIVE
 static bool		showPerformance = false;
 static bool		showGraph = false;
 static bool		showScriptPanel = false;
+static bool		showGuiPanel = false;
 static void		OpenScriptPanel( const char* path, int line );
+static void		EditorGuiPanel_f( const idCmdArgs& args );
 static bool		focusPerformance = false;
 static idStr	heavyLevel;				// the level the Performance panel's heavy places are in
 
@@ -1971,6 +1975,8 @@ static void RegisterCommands()
 	{
 		return;
 	}
+	Gui::RegisterCommands();
+	cmdSystem->AddCommand( "editorGuiPanel", EditorGuiPanel_f, CMD_FL_SYSTEM, "shows the GUI panel" );
 	commandsRegistered = true;
 	RegisterProblemCommands();
 	RegisterGameCommands();
@@ -10802,7 +10808,7 @@ static void DrawViewOverlay()
 static void HandleShortcuts()
 {
 	ImGuiIO& io = ImGui::GetIO();
-	if( io.WantTextInput || ImGui::IsMouseDown( ImGuiMouseButton_Right ) || Script::HasFocus() )
+	if( io.WantTextInput || ImGui::IsMouseDown( ImGuiMouseButton_Right ) || Script::HasFocus() || Gui::HasFocus() )
 	{
 		return;
 	}
@@ -13467,6 +13473,42 @@ static void DrawScriptPanel()
 	Script::Draw( WINDOW_SCRIPT, &showScriptPanel );
 }
 
+// the GUI panel: the first time, it docks with the Script panel or the Content browser
+static void DrawGuiPanel()
+{
+	if( ImGui::FindWindowByName( WINDOW_GUI ) == NULL )
+	{
+		ImGuiWindow* beside = ImGui::FindWindowByName( WINDOW_SCRIPT );
+		if( beside == NULL || beside->DockId == 0 )
+		{
+			beside = ImGui::FindWindowByName( WINDOW_CONTENT_BROWSER );
+		}
+		if( beside != NULL && beside->DockId != 0 )
+		{
+			ImGui::SetNextWindowDockID( beside->DockId, ImGuiCond_FirstUseEver );
+		}
+		else
+		{
+			ImGui::SetNextWindowSize( ImVec2( 1000.0f, 600.0f ), ImGuiCond_FirstUseEver );
+		}
+	}
+	Gui::Draw( WINDOW_GUI, &showGuiPanel );
+}
+
+// editorGuiPanel: shows the GUI panel (for tests; editorGui opens a file in it)
+static void EditorGuiPanel_f( const idCmdArgs& args )
+{
+	showGuiPanel = true;
+}
+
+void DrawOffscreen()
+{
+	if( IsEditorMode() )
+	{
+		Gui::RenderOffscreen();
+	}
+}
+
 static void OpenScriptPanel( const char* path, int line )
 {
 	showScriptPanel = true;
@@ -14959,6 +15001,7 @@ void DrawMainMenuBar()
 		ImGui::MenuItem( WINDOW_PERFORMANCE, NULL, &showPerformance );
 		ImGui::MenuItem( WINDOW_GRAPH, NULL, &showGraph );
 		ImGui::MenuItem( WINDOW_SCRIPT, NULL, &showScriptPanel );
+		ImGui::MenuItem( WINDOW_GUI, NULL, &showGuiPanel );
 		ImGui::MenuItem( WINDOW_MATERIAL, NULL, &showMaterialPanel );
 		ImGui::MenuItem( WINDOW_GAMES, NULL, &showGames );
 		{
@@ -15382,6 +15425,10 @@ void Draw( unsigned int mainDockSpaceId )
 	if( showScriptPanel )
 	{
 		DrawScriptPanel();
+	}
+	if( showGuiPanel )
+	{
+		DrawGuiPanel();
 	}
 	if( showMaterialPanel )
 	{

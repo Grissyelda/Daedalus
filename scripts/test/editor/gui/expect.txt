@@ -1,0 +1,36 @@
+# read and written back unchanged
+gui: round trip exact for guis/test/hud.gui (5 windows)
+gui: opened guis/test/hud.gui (5 windows)
+# the windows, where they are on the screen
+gui window: windowDef Desktop at 0, 0, 640, 480, 3 settings, 0 events
+gui window:   windowDef HealthBox at 16, 400, 160, 64
+gui window:     windowDef HealthText at 24, 408, 144, 48
+gui window:   windowDef Flash at 0, 0, 640, 480, 3 settings, 1 events
+gui window:   windowDef Follow placed while it runs, 2 settings, 1 events
+# edits
+gui: HealthBox at 24, 384, 160, 64
+gui: HealthText text = "Health"
+gui: HealthBox bordersize = 1
+gui: added windowDef Ammo in Desktop
+gui: Ammo is now AmmoBox
+gui: can't name it 2bad
+gui: removed Flash
+gui: undone
+gui: HealthBox no longer has bordersize
+# everything else as it was: comments, the #define, the events
+gui 1: // A test GUI made for Daedalus's tests: a small HUD
+gui 2: #define HUD_RED	"0.8, 0.1, 0.1, 1"
+gui 10: 	/* the health box */
+gui 13: 		rect	24, 384, 160, 64
+gui 20: 			text	"Health"
+			transition "backcolor" "1 0 0 0.4" "1 0 0 0" "300" ;
+		rect	"gui::x", 20, 32, 32
+	windowDef AmmoBox
+		text	"Ammo"
+Editor: saved guis/test/hud_edited.gui
+gui: round trip exact for guis/test/hud_edited.gui (6 windows)
+# the engine drew it, and the game reads the file
+gui: preview drawn yes
+gui: the game reads guis/test/hud_edited.gui
+!gui: round trip differs
+!can't be read:

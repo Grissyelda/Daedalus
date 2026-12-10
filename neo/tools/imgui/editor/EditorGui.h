@@ -1,0 +1,65 @@
+/*
+===========================================================================
+
+Daedalus GPL Source Code
+Copyright (C) 2026 Daedalus contributors
+
+This file is part of Daedalus, which is based on RBDOOM-3-BFG and the
+Doom 3 BFG Edition GPL Source Code.
+
+Daedalus is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+Daedalus is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
+
+===========================================================================
+*/
+
+#ifndef __EDITOR_GUI_H__
+#define __EDITOR_GUI_H__
+
+/*
+===============================================================================
+
+	GUI panel (decision record 0010, step 3.9a): a .gui file shown as the
+	engine draws it, its windows in a tree, picked and moved and resized on
+	the canvas, their settings listed (Understand) and written back without
+	touching anything else in the file. Templates, stamps, When/Do on buttons,
+	layout, states and the timeline come in the steps after this one.
+
+===============================================================================
+*/
+
+#include "EditorGuiDoc.h"
+
+namespace DaedalusEditor
+{
+namespace Gui
+{
+
+void		Draw( const char* title, bool* open );
+bool		HasFocus();
+// before the frame's other 2D drawing: the engine draws the open GUI into an image for the canvas
+void		RenderOffscreen();
+void		RegisterCommands();
+
+bool		Open( const char* path );
+bool		IsOpen();
+const GuiDoc::doc_t& Doc();
+int			Selected();
+void		Select( int window );
+bool		Save( const char* path = NULL );
+bool		IsDirty();
+
+}
+}
+
+#endif

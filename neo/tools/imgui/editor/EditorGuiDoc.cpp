@@ -1,0 +1,705 @@
+/*
+===========================================================================
+
+Daedalus GPL Source Code
+Copyright (C) 2026 Daedalus contributors
+
+This file is part of Daedalus, which is based on RBDOOM-3-BFG and the
+Doom 3 BFG Edition GPL Source Code.
+
+Daedalus is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+Daedalus is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
+
+===========================================================================
+*/
+
+#include "precompiled.h"
+#pragma hdrstop
+
+#include "EditorGuiDoc.h"
+
+namespace DaedalusEditor
+{
+namespace GuiDoc
+{
+
+static const char* const windowKinds[] =
+{
+	"windowDef", "editDef", "choiceDef", "sliderDef", "markerDef", "bindDef", "listDef", "fieldDef",
+	"renderDef", "gameSSDDef", "gameBearShootDef", "gameBustOutDef", "animationDef", NULL
+};
+
+bool IsWindowKind( const char* word )
+{
+	for( int i = 0; windowKinds[i] != NULL; i++ )
+	{
+		if( idStr::Icmp( word, windowKinds[i] ) == 0 )
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+===============================================================================
+
+	Reading: tokens with where they are
+
+===============================================================================
+*/
+
+enum tokenKind_t
+{
+	TOKEN_WORD,		// names and numbers ("rect", "0.5", "gui::x", "$var")
+	TOKEN_STRING,	// "..."
+	TOKEN_PUNCT		// { } , ( ) + - * / ; ...
+};
+
+struct token_t
+{
+	tokenKind_t	kind = TOKEN_WORD;
+	int			start = 0;
+	int			end = 0;
+	int			line = 1;
+};
+
+static bool IsWordChar( char c )
+{
+	return idStr::CharIsAlpha( c ) || idStr::CharIsNumeric( c ) || c == '_' || c == '.' || c == ':' || c == '$' || c == '#' || c == '@';
+}
+
+// comments and #lines are skipped (and stay in the text untouched)
+static void Tokenize( const char* text, idList<token_t>& out )
+{
+	out.Clear();
+	int line = 1;
+	bool lineStart = true;
+	const int length = idStr::Length( text );
+	int i = 0;
+	while( i < length )
+	{
+		const char c = text[i];
+		if( c == '\n' )
+		{
+			line++;
+			lineStart = true;
+			i++;
+			continue;
+		}
+		if( c == ' ' || c == '\t' || c == '\r' )
+		{
+			i++;
+			continue;
+		}
+		if( c == '/' && text[i + 1] == '/' )
+		{
+			while( i < length && text[i] != '\n' )
+			{
+				i++;
+			}
+			continue;
+		}
+		if( c == '/' && text[i + 1] == '*' )
+		{
+			i += 2;
+			while( i < length && !( text[i] == '*' && text[i + 1] == '/' ) )
+			{
+				if( text[i] == '\n' )
+				{
+					line++;
+				}
+				i++;
+			}
+			i = Min( length, i + 2 );
+			continue;
+		}
+		if( c == '#' && lineStart )
+		{
+			// #define, #include: kept as they are, read past
+			while( i < length && text[i] != '\n' )
+			{
+				if( text[i] == '\\' && text[i + 1] == '\n' )
+				{
+					line++;
+					i++;
+				}
+				i++;
+			}
+			continue;
+		}
+		lineStart = false;
+		token_t& t = out.Alloc();
+		t.start = i;
+		t.line = line;
+		if( c == '"' )
+		{
+			t.kind = TOKEN_STRING;
+			i++;
+			while( i < length && text[i] != '"' )
+			{
+				if( text[i] == '\\' && i + 1 < length )
+				{
+					i++;
+				}
+				if( text[i] == '\n' )
+				{
+					line++;
+				}
+				i++;
+			}
+			i = Min( length, i + 1 );
+		}
+		else if( IsWordChar( c ) || ( c == '-' && idStr::CharIsNumeric( text[i + 1] ) && ( out.Num() < 2 || out[out.Num() - 2].kind == TOKEN_PUNCT ) ) )
+		{
+			t.kind = TOKEN_WORD;
+			i++;
+			while( i < length && IsWordChar( text[i] ) )
+			{
+				i++;
+			}
+		}
+		else
+		{
+			t.kind = TOKEN_PUNCT;
+			i++;
+		}
+		t.end = i;
+	}
+}
+
+struct reader_t
+{
+	doc_t*					doc;
+	const char*				text;
+	idList<token_t>			tokens;
+	int						at = 0;
+
+	idStr Text( const token_t& t ) const
+	{
+		idStr s;
+		s.Append( text + t.start, t.end - t.start );
+		return s;
+	}
+	bool Is( int i, const char* what ) const
+	{
+		return i < tokens.Num() && tokens[i].end - tokens[i].start == idStr::Length( what ) && idStr::Cmpn( text + tokens[i].start, what, tokens[i].end - tokens[i].start ) == 0;
+	}
+	bool Fail( const char* why, int line )
+	{
+		if( doc->error.Length() == 0 )
+		{
+			doc->error = why;
+			doc->errorLine = line;
+		}
+		return false;
+	}
+};
+
+// a value: the rest of the key's line, and on while a line ends with a comma or an operator
+static int ValueEnd( reader_t& r, int first, int keyLine )
+{
+	int last = first;
+	int line = keyLine;
+	if( first >= r.tokens.Num() )
+	{
+		return first - 1;
+	}
+	if( r.tokens[first].line != keyLine )
+	{
+		return first;	// the value alone on the next line
+	}
+	for( int i = first; i < r.tokens.Num(); i++ )
+	{
+		const token_t& t = r.tokens[i];
+		if( t.line != line )
+		{
+			const token_t& previous = r.tokens[i - 1];
+			const char p = r.text[previous.start];
+			const bool carriesOn = previous.kind == TOKEN_PUNCT && ( p == ',' || p == '+' || p == '-' || p == '*' || p == '/' || p == '(' );
+			if( !carriesOn )
+			{
+				break;
+			}
+			line = t.line;
+		}
+		if( t.kind == TOKEN_PUNCT && ( r.text[t.start] == '{' || r.text[t.start] == '}' ) )
+		{
+			break;
+		}
+		last = i;
+	}
+	return last;
+}
+
+// past a { ... } block from its {; returns the index after the }
+static int SkipBlock( reader_t& r, int open )
+{
+	int depth = 0;
+	for( int i = open; i < r.tokens.Num(); i++ )
+	{
+		if( r.Is( i, "{" ) )
+		{
+			depth++;
+		}
+		else if( r.Is( i, "}" ) )
+		{
+			depth--;
+			if( depth == 0 )
+			{
+				return i + 1;
+			}
+		}
+	}
+	return -1;
+}
+
+static bool ReadWindow( reader_t& r, int parent, int depth );
+
+static bool ReadBody( reader_t& r, int index )
+{
+	while( r.at < r.tokens.Num() )
+	{
+		const token_t& t = r.tokens[r.at];
+		if( r.Is( r.at, "}" ) )
+		{
+			r.doc->windows[index].close = t.start;
+			r.at++;
+			return true;
+		}
+		if( t.kind != TOKEN_WORD )
+		{
+			return r.Fail( va( "unexpected '%s'", r.Text( t ).c_str() ), t.line );
+		}
+		const idStr word = r.Text( t );
+		if( IsWindowKind( word ) )
+		{
+			if( !ReadWindow( r, index, r.doc->windows[index].depth + 1 ) )
+			{
+				return false;
+			}
+			continue;
+		}
+		if( word.Length() > 2 && idStr::Icmpn( word, "on", 2 ) == 0 )
+		{
+			// an event: its words up to {, then the block
+			int open = r.at + 1;
+			while( open < r.tokens.Num() && !r.Is( open, "{" ) && r.tokens[open].line == t.line )
+			{
+				open++;
+			}
+			if( !r.Is( open, "{" ) )
+			{
+				return r.Fail( va( "%s has no { on its line", word.c_str() ), t.line );
+			}
+			const int after = SkipBlock( r, open );
+			if( after < 0 )
+			{
+				return r.Fail( va( "%s's block has no end", word.c_str() ), t.line );
+			}
+			event_t& e = r.doc->windows[index].events.Alloc();
+			e.name.Append( r.text + t.start, r.tokens[open].start - t.start );
+			e.name.StripTrailingWhitespace();
+			e.start = t.start;
+			e.end = r.tokens[after - 1].end;
+			e.line = t.line;
+			r.at = after;
+			continue;
+		}
+		// a setting; variables keep their name in the key ("definefloat speed")
+		setting_t s;
+		s.start = t.start;
+		s.line = t.line;
+		s.key = word;
+		int first = r.at + 1;
+		const bool variable = word.Icmp( "definefloat" ) == 0 || word.Icmp( "definevec4" ) == 0 || word.Icmp( "float" ) == 0 || word.Icmp( "vec4" ) == 0;
+		if( variable && first < r.tokens.Num() )
+		{
+			s.key += " ";
+			s.key += r.Text( r.tokens[first] );
+			first++;
+		}
+		const int last = ValueEnd( r, first, t.line );
+		if( last < first || first >= r.tokens.Num() )
+		{
+			// a key with nothing after it on its line
+			s.valueStart = s.valueEnd = t.end;
+			r.at = first;
+		}
+		else
+		{
+			s.valueStart = r.tokens[first].start;
+			s.valueEnd = r.tokens[last].end;
+			s.value.Append( r.text + s.valueStart, s.valueEnd - s.valueStart );
+			r.at = last + 1;
+		}
+		r.doc->windows[index].settings.Append( s );
+	}
+	return r.Fail( va( "%s has no closing }", r.doc->windows[index].name.c_str() ), r.doc->windows[index].line );
+}
+
+static bool ReadWindow( reader_t& r, int parent, int depth )
+{
+	const token_t& kind = r.tokens[r.at];
+	if( r.at + 2 >= r.tokens.Num() )
+	{
+		return r.Fail( "a window with no name or body", kind.line );
+	}
+	const int index = r.doc->windows.Num();
+	window_t& w = r.doc->windows.Alloc();
+	w.kind = r.Text( kind );
+	w.name = r.Text( r.tokens[r.at + 1] );
+	w.name.StripQuotes();
+	w.parent = parent;
+	w.depth = depth;
+	w.start = kind.start;
+	w.line = kind.line;
+	if( !r.Is( r.at + 2, "{" ) )
+	{
+		return r.Fail( va( "%s %s has no {", w.kind.c_str(), w.name.c_str() ), kind.line );
+	}
+	w.open = r.tokens[r.at + 2].start;
+	if( parent >= 0 )
+	{
+		r.doc->windows[parent].children.Append( index );
+	}
+	r.at += 3;
+	return ReadBody( r, index );
+}
+
+bool ParseRect( const char* value, idVec4& rect )
+{
+	idStrList parts;
+	idStr v = value;
+	int n = 0;
+	int from = 0;
+	for( int i = 0; i <= v.Length(); i++ )
+	{
+		if( i == v.Length() || v[i] == ',' )
+		{
+			idStr part = v.Mid( from, i - from );
+			part.StripLeading( ' ' );
+			part.StripTrailingWhitespace();
+			part.StripLeading( '\t' );
+			if( part.Length() == 0 || n >= 4 )
+			{
+				return false;
+			}
+			for( int c = 0; c < part.Length(); c++ )
+			{
+				if( !( idStr::CharIsNumeric( part[c] ) || part[c] == '.' || ( part[c] == '-' && c == 0 ) ) )
+				{
+					return false;
+				}
+			}
+			rect[n++] = atof( part );
+			from = i + 1;
+		}
+	}
+	return n == 4;
+}
+
+idStr RectText( const idVec4& rect )
+{
+	idStr out;
+	for( int i = 0; i < 4; i++ )
+	{
+		float v = rect[i];
+		out += idMath::Fabs( v - idMath::Rint( v ) ) < 0.001f ? va( "%d", ( int )idMath::Rint( v ) ) : va( "%g", v );
+		if( i < 3 )
+		{
+			out += ", ";
+		}
+	}
+	return out;
+}
+
+bool Parse( doc_t& doc, const char* text )
+{
+	doc.text = text;
+	doc.windows.Clear();
+	doc.error.Clear();
+	doc.errorLine = 0;
+	reader_t r;
+	r.doc = &doc;
+	r.text = doc.text.c_str();
+	Tokenize( r.text, r.tokens );
+	while( r.at < r.tokens.Num() )
+	{
+		const token_t& t = r.tokens[r.at];
+		if( t.kind == TOKEN_WORD && IsWindowKind( r.Text( t ) ) )
+		{
+			if( !ReadWindow( r, -1, 0 ) )
+			{
+				break;
+			}
+			continue;
+		}
+		r.Fail( va( "'%s' outside any window", r.Text( t ).c_str() ), t.line );
+		break;
+	}
+	// where each window is
+	for( int i = 0; i < doc.windows.Num(); i++ )
+	{
+		window_t& w = doc.windows[i];
+		const setting_t* rect = FindSetting( w, "rect" );
+		w.rectKnown = rect != NULL ? ParseRect( rect->value, w.rect ) : ( w.parent < 0 );
+		if( rect == NULL && w.parent < 0 )
+		{
+			w.rect.Set( 0, 0, 640, 480 );
+		}
+		w.absolute = w.rect;
+		if( w.parent >= 0 )
+		{
+			const window_t& p = doc.windows[w.parent];
+			w.absolute.x += p.absolute.x;
+			w.absolute.y += p.absolute.y;
+			w.rectKnown = w.rectKnown && p.rectKnown;
+		}
+	}
+	return doc.error.Length() == 0;
+}
+
+int FindWindow( const doc_t& doc, const char* name )
+{
+	for( int i = 0; i < doc.windows.Num(); i++ )
+	{
+		if( doc.windows[i].name.Icmp( name ) == 0 )
+		{
+			return i;
+		}
+	}
+	return -1;
+}
+
+const setting_t* FindSetting( const window_t& window, const char* key )
+{
+	for( int i = 0; i < window.settings.Num(); i++ )
+	{
+		if( window.settings[i].key.Icmp( key ) == 0 )
+		{
+			return &window.settings[i];
+		}
+	}
+	return NULL;
+}
+
+int LineOf( const doc_t& doc, int at )
+{
+	int line = 1;
+	for( int i = 0; i < at && i < doc.text.Length(); i++ )
+	{
+		if( doc.text[i] == '\n' )
+		{
+			line++;
+		}
+	}
+	return line;
+}
+
+/*
+===============================================================================
+
+	Writing: only the bytes that change
+
+===============================================================================
+*/
+
+static bool Replace( doc_t& doc, int start, int end, const char* with )
+{
+	idStr text = doc.text.Left( start );
+	text += with;
+	text += doc.text.c_str() + end;
+	return Parse( doc, text );
+}
+
+// the whitespace a line starts with
+static idStr IndentAt( const doc_t& doc, int at )
+{
+	int s = at;
+	while( s > 0 && doc.text[s - 1] != '\n' )
+	{
+		s--;
+	}
+	idStr out;
+	while( s < doc.text.Length() && ( doc.text[s] == ' ' || doc.text[s] == '\t' ) )
+	{
+		out += doc.text[s++];
+	}
+	return out;
+}
+
+// the file's own line ending
+static const char* LineEnd( const doc_t& doc )
+{
+	return doc.text.Find( "\r\n" ) >= 0 ? "\r\n" : "\n";
+}
+
+bool SetValue( doc_t& doc, int window, const char* key, const char* value )
+{
+	if( window < 0 || window >= doc.windows.Num() )
+	{
+		return false;
+	}
+	const window_t& w = doc.windows[window];
+	const setting_t* s = FindSetting( w, key );
+	if( s != NULL )
+	{
+		if( s->valueStart == s->valueEnd )
+		{
+			return Replace( doc, s->valueEnd, s->valueEnd, va( " %s", value ) );
+		}
+		return Replace( doc, s->valueStart, s->valueEnd, value );
+	}
+	// a new one: after the last setting, or first in the window
+	const char* eol = LineEnd( doc );
+	if( w.settings.Num() > 0 )
+	{
+		const setting_t& last = w.settings[w.settings.Num() - 1];
+		const idStr indent = IndentAt( doc, last.start );
+		return Replace( doc, last.valueEnd, last.valueEnd, va( "%s%s%s\t%s", eol, indent.c_str(), key, value ) );
+	}
+	const idStr indent = IndentAt( doc, w.start ) + "\t";
+	return Replace( doc, w.open + 1, w.open + 1, va( "%s%s%s\t%s", eol, indent.c_str(), key, value ) );
+}
+
+bool RemoveSetting( doc_t& doc, int window, const char* key )
+{
+	if( window < 0 || window >= doc.windows.Num() )
+	{
+		return false;
+	}
+	const setting_t* s = FindSetting( doc.windows[window], key );
+	if( s == NULL )
+	{
+		return false;
+	}
+	// the whole line when the setting has it to itself
+	int start = s->start;
+	int end = s->valueEnd;
+	int lineStart = start;
+	while( lineStart > 0 && ( doc.text[lineStart - 1] == ' ' || doc.text[lineStart - 1] == '\t' ) )
+	{
+		lineStart--;
+	}
+	int lineEnd = end;
+	while( lineEnd < doc.text.Length() && ( doc.text[lineEnd] == ' ' || doc.text[lineEnd] == '\t' || doc.text[lineEnd] == '\r' ) )
+	{
+		lineEnd++;
+	}
+	if( ( lineStart == 0 || doc.text[lineStart - 1] == '\n' ) && ( lineEnd >= doc.text.Length() || doc.text[lineEnd] == '\n' ) )
+	{
+		start = lineStart;
+		end = Min( doc.text.Length(), lineEnd + 1 );
+	}
+	return Replace( doc, start, end, "" );
+}
+
+idStr FreeName( const doc_t& doc, const char* base )
+{
+	if( FindWindow( doc, base ) < 0 )
+	{
+		return base;
+	}
+	for( int n = 2; ; n++ )
+	{
+		const idStr name = va( "%s%d", base, n );
+		if( FindWindow( doc, name ) < 0 )
+		{
+			return name;
+		}
+	}
+}
+
+int AddWindow( doc_t& doc, int parent, const char* kind, const char* name, const char* rect )
+{
+	if( parent < 0 || parent >= doc.windows.Num() || !IsWindowKind( kind ) )
+	{
+		return -1;
+	}
+	const window_t& p = doc.windows[parent];
+	const char* eol = LineEnd( doc );
+	const idStr outer = IndentAt( doc, p.start );
+	const idStr inner = outer + "\t";
+	// before the parent's }, on a line of its own
+	int at = p.close;
+	while( at > 0 && ( doc.text[at - 1] == ' ' || doc.text[at - 1] == '\t' ) )
+	{
+		at--;
+	}
+	idStr block;
+	if( at > 0 && doc.text[at - 1] != '\n' )
+	{
+		block += eol;
+	}
+	block += va( "%s%s %s%s%s{%s", inner.c_str(), kind, name, eol, inner.c_str(), eol );
+	block += va( "%s\trect\t%s%s", inner.c_str(), rect, eol );
+	block += va( "%s\tvisible\t1%s", inner.c_str(), eol );
+	block += va( "%s}%s", inner.c_str(), eol );
+	if( !Replace( doc, at, at, block ) )
+	{
+		return -1;
+	}
+	return FindWindow( doc, name );
+}
+
+bool RemoveWindow( doc_t& doc, int window )
+{
+	if( window <= 0 || window >= doc.windows.Num() )
+	{
+		return false;	// never the top one
+	}
+	const window_t& w = doc.windows[window];
+	int start = w.start;
+	while( start > 0 && ( doc.text[start - 1] == ' ' || doc.text[start - 1] == '\t' ) )
+	{
+		start--;
+	}
+	int end = w.close + 1;
+	while( end < doc.text.Length() && ( doc.text[end] == ' ' || doc.text[end] == '\t' || doc.text[end] == '\r' ) )
+	{
+		end++;
+	}
+	if( end < doc.text.Length() && doc.text[end] == '\n' && ( start == 0 || doc.text[start - 1] == '\n' ) )
+	{
+		end++;
+	}
+	return Replace( doc, start, end, "" );
+}
+
+bool RenameWindow( doc_t& doc, int window, const char* name )
+{
+	// a name starts with a letter or _, as DOOM 3's script names do
+	if( window < 0 || window >= doc.windows.Num() || name == NULL || !( idStr::CharIsAlpha( name[0] ) || name[0] == '_' ) || FindWindow( doc, name ) >= 0 )
+	{
+		return false;
+	}
+	for( const char* c = name; *c != '\0'; c++ )
+	{
+		if( !( idStr::CharIsAlpha( *c ) || idStr::CharIsNumeric( *c ) || *c == '_' ) )
+		{
+			return false;
+		}
+	}
+	const window_t& w = doc.windows[window];
+	// the name follows the kind
+	const int at = doc.text.Find( w.name, true, w.start + w.kind.Length() );
+	if( at < 0 || at > w.open )
+	{
+		return false;
+	}
+	return Replace( doc, at, at + w.name.Length(), name );
+}
+
+}
+}

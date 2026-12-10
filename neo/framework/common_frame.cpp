@@ -326,6 +326,9 @@ void idCommonLocal::Draw()
 		Sys_Sleep( com_sleepDraw.GetInteger() );
 	}
 
+	// Daedalus: panels that show something the engine draws (a GUI) draw it into an image first
+	DaedalusEditor::DrawOffscreen();
+
 	if( loadPacifierBinarizeActive || LoadPacifierRunning() )
 	{
 		// foresthale 2014-05-30: when binarizing an asset we show a special

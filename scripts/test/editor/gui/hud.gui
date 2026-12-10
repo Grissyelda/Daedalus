@@ -1,0 +1,45 @@
+// A test GUI made for Daedalus's tests: a small HUD
+#define HUD_RED	"0.8, 0.1, 0.1, 1"
+
+windowDef Desktop
+{
+	rect	0, 0, 640, 480
+	backcolor	0, 0, 0, 0
+	definefloat	pulse	0
+
+	/* the health box */
+	windowDef HealthBox
+	{
+		rect	16, 400, 160, 64
+		backcolor	0.1, 0.1, 0.1, 0.6
+		visible	1
+
+		windowDef HealthText
+		{
+			rect	8, 8, 144, 48
+			text	"gui::player_health"
+			textscale	0.6
+			forecolor	1, 1, 1, 1
+		}
+	}
+
+	windowDef Flash
+	{
+		rect	0, 0, 640, 480
+		backcolor	1, 0, 0, 0
+		visible	0
+		onNamedEvent hurt {
+			set "visible" "1" ;
+			transition "backcolor" "1 0 0 0.4" "1 0 0 0" "300" ;
+		}
+	}
+
+	windowDef Follow
+	{
+		rect	"gui::x", 20, 32, 32
+		backcolor	HUD_RED
+		onTime 0 {
+			set "pulse" "1" ;
+		}
+	}
+}
