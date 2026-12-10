@@ -368,6 +368,10 @@ public:
 	virtual void			CropRenderSize( int width, int height ) = 0;
 	virtual void            CropRenderSize( int x, int y, int width, int height, bool topLeftAncor ) = 0;
 	virtual void			CaptureRenderToImage( const char* imageName, bool clearColorAfterCopy = false ) = 0;
+	// Daedalus: what is drawn between these goes into the image "_daedalusGuiCanvas" (1024 x 768) instead of
+	// the screen: the GUI panel draws the open GUI there. What was drawn before is sent to the screen first
+	virtual void			BeginGuiToImage() = 0;
+	virtual void			EndGuiToImage() = 0;
 	virtual void			UnCrop() = 0;
 
 	// the image has to be already loaded ( most straightforward way would be through a FindMaterial )

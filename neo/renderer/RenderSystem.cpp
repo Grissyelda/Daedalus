@@ -930,6 +930,35 @@ void idRenderSystemLocal::UnCrop()
 idRenderSystemLocal::CaptureRenderToImage
 ================
 */
+void idRenderSystemLocal::BeginGuiToImage()
+{
+	if( !IsInitialized() )
+	{
+		return;
+	}
+	guiModel->EmitFullScreen();
+	guiModel->Clear();
+}
+
+void idRenderSystemLocal::EndGuiToImage()
+{
+	if( !IsInitialized() )
+	{
+		return;
+	}
+	Framebuffer* target = Framebuffer::ForImages( EDITOR_CAPTURE_IMAGE, globalImages->GetImage( EDITOR_CAPTURE_IMAGE ), globalImages->GetImage( EDITOR_CAPTURE_DEPTH_IMAGE ) );
+	if( target != NULL )
+	{
+		guiModel->EmitFullScreen( target, true );
+	}
+	guiModel->Clear();
+}
+
+/*
+==============
+CaptureRenderToImage
+==============
+*/
 void idRenderSystemLocal::CaptureRenderToImage( const char* imageName, bool clearColorAfterCopy )
 {
 	if( !IsInitialized() )

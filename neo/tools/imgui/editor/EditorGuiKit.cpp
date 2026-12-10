@@ -271,10 +271,13 @@ idStr StampText( stamp_t stamp, const char* name, const idVec4& r )
 			out += ButtonLines( name, rect, "Press", "", "" );
 			break;
 		case STAMP_BAR:
+		{
+			const idStr perPoint = va( "%g", r.z / 100.0f );	// va can't be inside another va
 			out += va( "windowDef %s\n{\n\trect\t\t%s\n\tbackcolor\t0, 0, 0, 0.5\n\tbordersize\t1\n\tbordercolor\t1, 1, 1, 0.3\n\tnoevents\t1\n\n", name, rect.c_str() );
 			out += va( "\t// fills with gui::player_health, from 0 to 100\n\twindowDef %sFill\n\t{\n\t\trect\t\t0, 0, \"gui::player_health\" * %s, %s\n\t\tbackcolor\t0.85, 0.2, 0.2, 0.9\n\t}\n}\n",
-					   name, va( "%g", r.z / 100.0f ), Num( r.w ).c_str() );
+					   name, perPoint.c_str(), Num( r.w ).c_str() );
 			break;
+		}
 		case STAMP_LIST:
 			out += va( "listDef %s\n{\n\trect\t\t%s\n\tbackcolor\t0, 0, 0, 0.4\n\tbordersize\t1\n\tbordercolor\t1, 1, 1, 0.3\n\tforecolor\t1, 1, 1, 1\n\ttextscale\t0.3\n", name, rect.c_str() );
 			out += va( "\t// rows: the game sets gui::%s_item_0, gui::%s_item_1 and on\n\tlistName\t\"%s\"\n}\n", name, name, name );

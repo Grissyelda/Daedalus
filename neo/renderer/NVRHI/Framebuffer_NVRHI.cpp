@@ -86,6 +86,32 @@ void Framebuffer::Init()
 	ResizeFramebuffers();
 }
 
+Framebuffer* Framebuffer::ForImages( const char* name, idImage* color, idImage* depth )
+{
+	if( color == NULL || depth == NULL || !color->IsLoaded() || !depth->IsLoaded() )
+	{
+		return NULL;
+	}
+	nvrhi::ITexture* colorTexture = ( nvrhi::ITexture* )color->GetTextureID();
+	nvrhi::ITexture* depthTexture = ( nvrhi::ITexture* )depth->GetTextureID();
+	if( colorTexture == NULL || depthTexture == NULL )
+	{
+		return NULL;
+	}
+	Framebuffer* found = Find( name );
+	if( found != NULL )
+	{
+		const nvrhi::FramebufferDesc& desc = found->GetApiObject()->getDesc();
+		if( desc.colorAttachments.size() == 1 && desc.colorAttachments[0].texture == colorTexture && desc.depthAttachment.texture == depthTexture )
+		{
+			return found;
+		}
+		framebuffers.Remove( found );
+		delete found;
+	}
+	return new Framebuffer( name, nvrhi::FramebufferDesc().addColorAttachment( colorTexture ).setDepthAttachment( depthTexture ) );
+}
+
 void Framebuffer::CheckFramebuffers()
 {
 	//int screenWidth = renderSystem->GetWidth();

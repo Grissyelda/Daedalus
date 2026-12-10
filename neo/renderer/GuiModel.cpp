@@ -221,7 +221,7 @@ idGuiModel::EmitFullScreen
 Creates a view that covers the screen and emit the surfaces
 ================
 */
-void idGuiModel::EmitFullScreen( Framebuffer* renderTarget )
+void idGuiModel::EmitFullScreen( Framebuffer* renderTarget, bool virtualScreen )
 {
 	if( surfaces[0].numIndexes == 0 )
 	{
@@ -264,7 +264,13 @@ void idGuiModel::EmitFullScreen( Framebuffer* renderTarget )
 
 	idVec2 screenSize( renderSystem->GetVirtualWidth(), renderSystem->GetVirtualHeight() );
 
-	if( renderTarget )
+	if( renderTarget && virtualScreen )
+	{
+		// a .gui's screen (480 high), as wide as the target's shape: a 4:3 GUI fills a 4:3 target
+		screenSize.y = SCREEN_HEIGHT;
+		screenSize.x = screenSize.y * renderTarget->GetWidth() / Max( 1, renderTarget->GetHeight() );
+	}
+	else if( renderTarget )
 	{
 		screenSize.x = renderTarget->GetWidth();
 		screenSize.y = renderTarget->GetHeight();

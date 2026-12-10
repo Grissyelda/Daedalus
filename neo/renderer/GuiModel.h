@@ -57,7 +57,7 @@ public:
 	void		BeginFrame();
 
 	void		EmitToCurrentView( float modelMatrix[16], bool depthHack );
-	void		EmitFullScreen( Framebuffer* renderTarget = nullptr );
+	void		EmitFullScreen( Framebuffer* renderTarget = nullptr, bool virtualScreen = false );	// Daedalus: virtualScreen fills the target with a .gui's screen
 	void		EmitSurfaces( float modelMatrix[16], float modelViewMatrix[16], bool depthHack, bool allowFullScreenStereoDepth, bool linkAsEntity );
 
 	// RB

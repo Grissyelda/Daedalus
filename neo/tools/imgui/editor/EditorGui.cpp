@@ -36,6 +36,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorTheme.h"
 #include "EditorIcons.h"
 #include "../../../ui/UserInterface.h"
+#include "renderer/RenderCommon.h"	// EDITOR_CAPTURE_WIDTH
 
 namespace DaedalusEditor
 {
@@ -43,7 +44,7 @@ namespace Gui
 {
 
 static const char* const PREVIEW_FILE	= "guis/_daedalus_preview.gui";
-static const char* const PREVIEW_IMAGE	= "_daedalusGuiPreview";
+static const char* const PREVIEW_IMAGE	= EDITOR_CAPTURE_IMAGE;
 
 static GuiDoc::doc_t	doc;
 static bool				open = false;
@@ -653,19 +654,17 @@ void RenderOffscreen()
 	{
 		return;
 	}
-	// drawn into a corner of the frame, copied out, and cleared before the frame draws there
-	previewWidth = Min( 1024, renderSystem->GetWidth() );
-	previewHeight = Min( previewWidth * 3 / 4, renderSystem->GetHeight() );
-	previewWidth = previewHeight * 4 / 3;
-	renderSystem->CropRenderSize( previewWidth, previewHeight );
+	// drawn into an image of its own, the whole GUI screen (640 x 480) filling it
+	previewWidth = EDITOR_CAPTURE_WIDTH;
+	previewHeight = EDITOR_CAPTURE_HEIGHT;
+	renderSystem->BeginGuiToImage();
 	preview->Redraw( now - previewStart );
-	renderSystem->CaptureRenderToImage( PREVIEW_IMAGE, true );
-	renderSystem->UnCrop();
+	renderSystem->EndGuiToImage();
 	previewDrawn = true;
 	previewsDrawn++;
 	if( previewMaterial == NULL )
 	{
-		previewMaterial = declManager->FindMaterial( PREVIEW_IMAGE );
+		previewMaterial = declManager->FindMaterial( va( "editorpic/%s", PREVIEW_IMAGE ) );	// drawn flat
 	}
 }
 
@@ -726,7 +725,7 @@ static void DrawNewPopup()
 	ImGui::PopTextWrapPos();
 	ImGui::SetNextItemWidth( 260.0f * UI::Scale() );
 	ImGui::InputTextWithHint( "##newname", va( "Its name: my_%s", GuiKit::KindName( ( GuiKit::kind_t )newKind ) ), newName, sizeof( newName ) );
-	const char* name = newName[0] != '\0' ? newName : va( "my_%s", GuiKit::KindName( ( GuiKit::kind_t )newKind ) );
+	const idStr name = newName[0] != '\0' ? idStr( newName ) : idStr( va( "my_%s", GuiKit::KindName( ( GuiKit::kind_t )newKind ) ) );
 	const bool world = IsWorldKind( newKind );
 	if( document.IsOpen() )
 	{

@@ -658,6 +658,12 @@ TR_CMDS
 =============================================================
 */
 
+// Daedalus: the editor's GUI canvas, an image a GUI is drawn into (BeginGuiToImage / EndGuiToImage)
+const int EDITOR_CAPTURE_WIDTH = 1024;
+const int EDITOR_CAPTURE_HEIGHT = 768;
+#define EDITOR_CAPTURE_IMAGE		"_daedalusGuiCanvas"
+#define EDITOR_CAPTURE_DEPTH_IMAGE	"_daedalusGuiCanvasDepth"
+
 enum renderCommand_t
 {
 	RC_NOP,
@@ -943,6 +949,8 @@ public:
 	virtual void			CropRenderSize( int width, int height );
 	virtual void            CropRenderSize( int x, int y, int width, int height, bool topLeftAncor );
 	virtual void			CaptureRenderToImage( const char* imageName, bool clearColorAfterCopy = false );
+	virtual void			BeginGuiToImage();
+	virtual void			EndGuiToImage();
 	virtual void			UnCrop();
 	virtual bool			UploadImage( const char* imageName, const byte* data, int width, int height );
 

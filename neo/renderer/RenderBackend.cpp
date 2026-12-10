@@ -5704,6 +5704,8 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 	else if( viewDef->targetRender )
 	{
 		viewDef->targetRender->Bind();
+		// Daedalus: a GUI drawn into an image of its own (the editor's GUI canvas) starts from black
+		clearColor = !is3D;
 	}
 	else
 	{
