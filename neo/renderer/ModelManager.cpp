@@ -65,7 +65,7 @@ public:
 	virtual idRenderModel* 	DefaultModel();
 	virtual void			AddModel( idRenderModel* model );
 	virtual void			RemoveModel( idRenderModel* model );
-	virtual void			ReloadModels( bool forceAll = false );
+	virtual void			ReloadModels( bool forceAll = false, const char* onlyFile = NULL );
 	virtual void			CreateMeshBuffers( nvrhi::ICommandList* commandList );
 	virtual void			FreeModelVertexCaches();
 	virtual void			WritePrecacheCommands( idFile* file );
@@ -177,6 +177,11 @@ void idRenderModelManagerLocal::ReloadModels_f( const idCmdArgs& args )
 	if( idStr::Icmp( args.Argv( 1 ), "all" ) == 0 )
 	{
 		localModelManager.ReloadModels( true );
+	}
+	else if( args.Argc() > 1 )
+	{
+		// reloadModels <file>: the models made from that file, changed or not
+		localModelManager.ReloadModels( false, args.Argv( 1 ) );
 	}
 	else
 	{
@@ -692,10 +697,17 @@ idRenderModelManagerLocal::ReloadModels
 */
 #include "../d3xp/anim/Anim.h" // RB: required for idDeclModelDef
 
-void idRenderModelManagerLocal::ReloadModels( bool forceAll )
+void idRenderModelManagerLocal::ReloadModels( bool forceAll, const char* onlyFile )
 {
 #if !defined( DMAP )
-	if( forceAll )
+	idStr only;
+	if( onlyFile != NULL && onlyFile[0] != '\0' )
+	{
+		only = onlyFile;
+		only.BackSlashesToSlashes();
+		common->Printf( "Reloading %s...\n", only.c_str() );
+	}
+	else if( forceAll )
 	{
 		common->Printf( "Reloading all model files...\n" );
 	}
@@ -730,7 +742,28 @@ void idRenderModelManagerLocal::ReloadModels( bool forceAll )
 		isGLTF = extension.Icmp( "glb" ) == 0 || extension.Icmp( "gltf" ) == 0;
 		const idDeclModelDef* modelDef = NULL;
 
-		if( !forceAll )
+		if( only.Length() > 0 )
+		{
+			// the file the model was made from (a glTF model's name has the mesh after it)
+			idStr source = filename;
+			if( isGLTF )
+			{
+				int meshID = -1;
+				idStr meshName;
+				gltfManager::ExtractIdentifier( source, meshID, meshName );
+			}
+			source.BackSlashesToSlashes();
+			if( source.Icmp( only ) != 0 )
+			{
+				continue;
+			}
+			const char* modelDefName = model->GetModelDefName();
+			if( idStr::Cmp( modelDefName, "" ) != 0 )
+			{
+				modelDef = static_cast<const idDeclModelDef*>( declManager->FindType( DECL_MODELDEF, modelDefName, false ) );
+			}
+		}
+		else if( !forceAll )
 		{
 			// check timestamp
 			ID_TIME_T current;

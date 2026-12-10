@@ -345,14 +345,14 @@ void Sys_ExtraWindowSetPos( void* handle, int x, int y )
 {
 	RECT r = { x, y, x, y };
 	AdjustWindowRectEx( &r, EXTRA_STYLE, FALSE, EXTRA_EX_STYLE );
-	SetWindowPos( ( HWND )handle, NULL, r.left, r.top, 0, 0, SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE );
+	SetWindowPos( ( HWND )handle, NULL, r.left, r.top, 0, 0, SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS );
 }
 
 void Sys_ExtraWindowSetSize( void* handle, int w, int h )
 {
 	RECT r = { 0, 0, w, h };
 	AdjustWindowRectEx( &r, EXTRA_STYLE, FALSE, EXTRA_EX_STYLE );
-	SetWindowPos( ( HWND )handle, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE );
+	SetWindowPos( ( HWND )handle, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS );
 }
 
 bool Sys_ExtraWindowGetRect( void* handle, sysScreenRect_t& rect )
@@ -375,6 +375,16 @@ bool Sys_ExtraWindowGetRect( void* handle, sysScreenRect_t& rect )
 void Sys_ExtraWindowFocus( void* handle )
 {
 	HWND hwnd = ( HWND )handle;
+	if( GetWindowThreadProcessId( hwnd, NULL ) != GetCurrentThreadId() )
+	{
+		// Daedalus: another thread's window (the editor focusing the game window from the game
+		// thread). BringWindowToTop would wait for that thread to answer, and that thread may be
+		// waiting for this one to finish its frame: both stopped for good. Asked without waiting,
+		// the window comes to the top when its own thread next reads its messages.
+		SetWindowPos( hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS );
+		SetForegroundWindow( hwnd );	// queued to the window's thread; keyboard focus follows it
+		return;
+	}
 	BringWindowToTop( hwnd );
 	SetForegroundWindow( hwnd );
 	SetFocus( hwnd );

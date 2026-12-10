@@ -1,5 +1,5 @@
 // A test GUI made for Daedalus's tests: a small HUD
-#define HUD_RED	"0.8, 0.1, 0.1, 1"
+#define HUD_RED	0.8, 0.1, 0.1, 1
 
 windowDef Desktop
 {

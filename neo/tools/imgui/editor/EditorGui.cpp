@@ -26,6 +26,8 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "precompiled.h"
 #pragma hdrstop
 
+#if defined( DAEDALUS_EDITOR )
+
 #include "EditorGui.h"
 #include "EditorTheme.h"
 #include "EditorIcons.h"
@@ -506,12 +508,12 @@ static void DrawCanvas( const ImVec2& size )
 		draw->AddRect( corners[0], corners[2], ImGui::GetColorU32( UI::Accent() ), 0.0f, 0, 2.0f );
 		for( int c = 0; c < 4; c++ )
 		{
-			const bool near = idMath::Fabs( io.MousePos.x - corners[c].x ) <= handle * 2 && idMath::Fabs( io.MousePos.y - corners[c].y ) <= handle * 2;
-			if( near )
+			const bool nearCorner = idMath::Fabs( io.MousePos.x - corners[c].x ) <= handle * 2 && idMath::Fabs( io.MousePos.y - corners[c].y ) <= handle * 2;
+			if( nearCorner )
 			{
 				hoverCorner = c;
 			}
-			draw->AddRectFilled( ImVec2( corners[c].x - handle, corners[c].y - handle ), ImVec2( corners[c].x + handle, corners[c].y + handle ), near ? IM_COL32_WHITE : ImGui::GetColorU32( UI::Accent() ) );
+			draw->AddRectFilled( ImVec2( corners[c].x - handle, corners[c].y - handle ), ImVec2( corners[c].x + handle, corners[c].y + handle ), nearCorner ? IM_COL32_WHITE : ImGui::GetColorU32( UI::Accent() ) );
 		}
 		draw->AddText( ImVec2( corners[0].x, corners[0].y - ImGui::GetFontSize() - 2.0f ), ImGui::GetColorU32( UI::Accent() ), doc.windows[selected].name );
 	}
@@ -1120,3 +1122,5 @@ void RegisterCommands()
 
 }
 }
+
+#endif

@@ -154,7 +154,9 @@ public:
 
 	// the reloadModels console command calls this, but it can
 	// also be explicitly invoked
-	virtual	void			ReloadModels( bool forceAll = false ) = 0;
+	// Daedalus: onlyFile reloads just the models made from that file, whatever its timestamp
+	// says (a file rewritten within the second it was loaded in looks unchanged)
+	virtual	void			ReloadModels( bool forceAll = false, const char* onlyFile = NULL ) = 0;
 
 	// loads the mesh vertices/indices into the vertex cache.
 	virtual void			CreateMeshBuffers( nvrhi::ICommandList* commandList ) = 0;

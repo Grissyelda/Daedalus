@@ -26,6 +26,8 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "precompiled.h"
 #pragma hdrstop
 
+#if defined( DAEDALUS_EDITOR )
+
 #include "EditorGuiDoc.h"
 
 namespace DaedalusEditor
@@ -703,3 +705,5 @@ bool RenameWindow( doc_t& doc, int window, const char* name )
 
 }
 }
+
+#endif

@@ -190,7 +190,25 @@ void idScriptDebug::Hold( idInterpreter* interpreter, const statement_t& st, con
 	heldLine = st.linenumber;
 	heldReason = reason;
 	active = true;
-	gameLocal.Printf( "script: stopped at %s line %d (%s, thread '%s')\n", heldFile.c_str(), heldLine, reason, heldThreadName.c_str() );
+	// a full path (as Windows has it) is said from the project's own maps/ or script/ folder
+	idStr said = heldFile;
+	if( said.Find( ':' ) >= 0 || said[0] == '/' )
+	{
+		const char* const folders[] = { "/maps/", "/scripts/", "/script/" };
+		int from = -1;
+		for( int i = 0; i < 3; i++ )
+		{
+			for( int at = said.Find( folders[i], false ); at >= 0; at = said.Find( folders[i], false, at + 1 ) )
+			{
+				from = Max( from, at );
+			}
+		}
+		if( from >= 0 )
+		{
+			said = said.c_str() + from + 1;
+		}
+	}
+	gameLocal.Printf( "script: stopped at %s line %d (%s, thread '%s')\n", said.c_str(), heldLine, reason, heldThreadName.c_str() );
 }
 
 bool idScriptDebug::Where( idStr& file, int& line, idStr& thread, idStr& reason )

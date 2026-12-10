@@ -2061,7 +2061,7 @@ extern int ZEXPORT zipCloseFileInZipRaw64( zipFile file, ZPOS64_T uncompressed_s
 		err = add_data_in_datablock( &zi->central_dir, zi->ci.central_header, ( uLong )zi->ci.size_centralheader );
 	}
 
-	free( zi->ci.central_header );
+	TRYFREE( zi->ci.central_header );	// Daedalus: it came from ALLOC (Mem_Alloc); free() corrupted the heap on Windows
 
 	if( err == ZIP_OK )
 	{

@@ -19,7 +19,7 @@ gui: undone
 gui: HealthBox no longer has bordersize
 # everything else as it was: comments, the #define, the events
 gui 1: // A test GUI made for Daedalus's tests: a small HUD
-gui 2: #define HUD_RED	"0.8, 0.1, 0.1, 1"
+gui 2: #define HUD_RED	0.8, 0.1, 0.1, 1
 gui 10: 	/* the health box */
 gui 13: 		rect	24, 384, 160, 64
 gui 20: 			text	"Health"
@@ -34,3 +34,5 @@ gui: preview drawn yes
 gui: the game reads guis/test/hud_edited.gui
 !gui: round trip differs
 !can't be read:
+# the game reads it without complaint
+!expected ',' but found

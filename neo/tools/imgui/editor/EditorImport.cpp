@@ -2721,7 +2721,8 @@ static void ReloadInEngine( const model_t& m, bool materialsChanged, const idStr
 	}
 	if( modelChanged && ( what & 4 ) )
 	{
-		cmdSystem->BufferCommandText( CMD_EXEC_INSERT, "reloadModels\n" );
+		// by name: rewritten within the second it was last loaded in, its timestamp looks unchanged
+		cmdSystem->BufferCommandText( CMD_EXEC_INSERT, va( "reloadModels \"%s\"\n", m.model.c_str() ) );
 	}
 }
 

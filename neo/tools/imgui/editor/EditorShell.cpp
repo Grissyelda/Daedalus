@@ -14571,8 +14571,12 @@ static void EditorScriptWatch_f( const idCmdArgs& args )
 		common->Printf( "usage: editorScriptWatch <name>\n" );
 		return;
 	}
-	// "$thing" comes in as "$" and "thing"
-	const idStr name = args.Argc() > 2 && idStr::Cmp( args.Argv( 1 ), "$" ) == 0 ? va( "$%s", args.Argv( 2 ) ) : args.Argv( 1 );
+	// "$thing" must be quoted (the console reads $name as a setting); any words are joined again
+	idStr name;
+	for( int i = 1; i < args.Argc(); i++ )
+	{
+		name += args.Argv( i );
+	}
 	common->Printf( "debug watch: %s = %s\n", name.c_str(), Script::DebugValue( name ).c_str() );
 }
 
