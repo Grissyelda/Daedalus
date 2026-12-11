@@ -70,6 +70,18 @@ bool		IsDaedalusFile();
 bool		SetClassic( bool classic );
 bool		SetAnchor( int window, int anchorBits );
 bool		UseAsLevelHud();
+// 3.9c4: fonts. A .ttf or .otf brought in goes to the project's fonts/<name>.<ext>; the fonts a window
+// can use: Daedalus's Inter, the ones brought in, and DOOM 3's (from the player's own install)
+struct font_t
+{
+	idStr	name;		// what goes after "fonts/" in a window's font key
+	idStr	label;		// in the picker
+	bool	classic;	// DOOM 3's: works in a classic file too
+};
+bool		IsFontFile( const char* path );
+bool		ImportFont( const char* osPath, idStr& message );
+void		Fonts( idList<font_t>& fonts );
+bool		SetFont( int window, const char* font );
 bool		PutOnWall( const idVec3* point = NULL, const idVec3* normal = NULL );
 
 }

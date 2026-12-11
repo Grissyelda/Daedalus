@@ -84,6 +84,16 @@ On the screen, a picked row, column or grid shows its places, numbered in order.
 
 A row, column or grid follows a wider screen like any window, and places its windows again in the room it then has.
 
+## Fonts
+
+A GUI made in Daedalus writes in **Inter**, a clear font that stays sharp at any size. Pick another under **Look**, **Font**:
+
+- **Inter** or **Inter SemiBold**, which come with Daedalus.
+- **Your own:** drop a .ttf or .otf font file on the editor and it's brought into your project's fonts folder, ready to pick. Make sure its licence lets you ship it with a game.
+- **DOOM 3's fonts**, when your DOOM 3 is set up (see [Games](panels/games)). A classic file can only use these.
+
+The game makes each font into a picture of its letters' outlines the first time it's used, and again whenever the font file changes.
+
 ## Rounded corners and frames
 
 Under **Look** in a window's settings:
@@ -97,4 +107,4 @@ Under **Look** in a window's settings:
 
 ## Coming next
 
-Sharp text at any size (Inter by default, your own fonts, or DOOM 3's), styles shared between widgets, states like hover and pressed, animation, pretend game values, and previews at the Steam Deck's size.
+Styles shared between widgets, states like hover and pressed, animation, pretend game values, and previews at the Steam Deck's size.

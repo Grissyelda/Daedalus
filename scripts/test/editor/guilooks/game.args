@@ -1,0 +1,1 @@
++dmap testmaps/looks_test +map testmaps/looks_test +wait 90 +screenshot +wait 10

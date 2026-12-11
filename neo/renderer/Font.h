@@ -59,6 +59,12 @@ public:
 
 private:
 	static idFont* RemapFont( const char* baseName );
+public:
+	// Daedalus (3.9c4): the .ttf or .otf a font name is made from ("inter" is Daedalus's own Inter),
+	// false when it has none (DOOM 3's fonts and the BFG fonts have their own files)
+	static bool		TrueTypeSource( const char* name, idStr& path );
+	bool			IsDistanceField() const;
+private:
 
 	int	GetGlyphIndex( uint32 idx ) const;
 
@@ -96,6 +102,8 @@ private:
 		char		ascii[128];
 
 		const idMaterial* 	material;
+		bool		distanceField = false;	// Daedalus: made from a TrueType font, a distance field
+		float		metricScale = 1.0f;		// Daedalus: 48 / the size it was made at (its metrics in 48ths)
 	};
 
 	// base name of the font (minus "fonts/" and ".dat")

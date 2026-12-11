@@ -8971,9 +8971,16 @@ static void ModelsUpdate()
 			soundDropPending = dropped;
 			continue;
 		}
+		if( Gui::IsFontFile( dropped ) )
+		{
+			idStr message;
+			Gui::ImportFont( dropped, message );
+			Status( message );
+			continue;
+		}
 		if( !Import::IsModelFile( dropped ) )
 		{
-			Status( "Drop .glb, .gltf, .fbx or .obj models, .wav or .ogg sounds, or .png, .jpg or .tga pictures to make materials." );
+			Status( "Drop .glb, .gltf, .fbx or .obj models, .wav or .ogg sounds, .ttf or .otf fonts, or .png, .jpg or .tga pictures to make materials." );
 			continue;
 		}
 		// dropped on the view: place it where it landed (the mouse position arrives with the next events)

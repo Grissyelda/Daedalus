@@ -1,0 +1,19 @@
+# brought in, and a file that isn't a font refused
+Editor: Brought in the font my_font: pick it under Look
+fake.ttf isn't a font Daedalus can read
+# the fonts a window can pick
+font inter: Inter
+font inter_semibold: Inter SemiBold
+font my_font: my_font (yours)
+# picked; Inter is a Daedalus GUI's own, so it needs no key
+gui: Title's font is my_font
+gui: Words's font is inter_semibold
+gui: Words's font is inter
+"fonts/my_font"
+# the game makes both into distance-field fonts
+Made font inter from editor/fonts/Inter-Regular.ttf
+Made font my_font from fonts/my_font.ttf
+!Could not load font my_font
+!Could not load font inter
+!signal caught
+!Sys_Error

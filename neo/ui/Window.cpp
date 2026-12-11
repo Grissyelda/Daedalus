@@ -115,7 +115,8 @@ void idWindow::CommonInit()
 	flags = 0;
 	lastTimeRun = 0;
 	origin.Zero();
-	font = renderSystem->RegisterFont( "" );
+	// Daedalus (3.9c4): a Daedalus GUI's text is Inter, sharp at any size, unless it says otherwise
+	font = renderSystem->RegisterFont( gui != NULL && gui->IsDaedalusGui() ? "inter" : "" );
 	timeLine = -1;
 	xOffset = yOffset = 0.0;
 	cursor = 0;

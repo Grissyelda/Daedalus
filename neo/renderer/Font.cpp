@@ -33,6 +33,12 @@ If you have questions concerning this license or the applicable additional terms
 // Daedalus: engine default font, generated from DejaVu Sans by scripts/content/make_font.py
 const char* DEFAULT_FONT = "daedalussans";
 
+// Daedalus (3.9c4): TrueType fonts made into distance-field atlases (stb_truetype, as ImGui has it;
+// a private copy here, as ImGui keeps its own static)
+#define STBTT_STATIC
+#define STB_TRUETYPE_IMPLEMENTATION
+#include "../libs/imgui/imstb_truetype.h"
+
 static const float old_scale2 = 0.6f;
 static const float old_scale1 = 0.3f;
 
@@ -56,6 +62,13 @@ idFont* idFont::RemapFont( const char* baseName )
 	idStr cleanName = baseName;
 
 	if( cleanName == DEFAULT_FONT )
+	{
+		return NULL;
+	}
+
+	// Daedalus: a TrueType font of that name is itself, never another font
+	idStr trueType;
+	if( TrueTypeSource( cleanName, trueType ) )
 	{
 		return NULL;
 	}
@@ -322,12 +335,232 @@ static bool ConvertOldFont( const char* name )
 
 /*
 ==============================
+idFont::TrueTypeSource
+==============================
+*/
+bool idFont::TrueTypeSource( const char* name, idStr& path )
+{
+	if( name == NULL || name[0] == '\0' )
+	{
+		return false;
+	}
+	// Daedalus's own Inter (the default font of a Daedalus GUI)
+	if( idStr::Icmp( name, "inter" ) == 0 )
+	{
+		path = "editor/fonts/Inter-Regular.ttf";
+	}
+	else if( idStr::Icmp( name, "inter_semibold" ) == 0 )
+	{
+		path = "editor/fonts/Inter-SemiBold.ttf";
+	}
+	else
+	{
+		// the project's fonts/<name>.ttf or .otf (brought in from the editor)
+		path = va( "fonts/%s.ttf", name );
+		if( fileSystem->ReadFile( path, NULL, NULL ) > 0 )
+		{
+			return true;
+		}
+		path = va( "fonts/%s.otf", name );
+	}
+	return fileSystem->ReadFile( path, NULL, NULL ) > 0;
+}
+
+bool idFont::IsDistanceField() const
+{
+	if( alias != NULL )
+	{
+		return alias->IsDistanceField();
+	}
+	return fontInfo != NULL && fontInfo->distanceField;
+}
+
+static const int FONT_INFO_MAGIC = ( 42 | ( 'i' << 24 ) | ( 'd' << 16 ) | ( 'f' << 8 ) );
+static const int FONT_INFO_MAGIC_SDF = ( 43 | ( 'i' << 24 ) | ( 'd' << 16 ) | ( 'f' << 8 ) );	// Daedalus: a distance field
+
+/*
+==============================
+ConvertTrueTypeFont
+
+Daedalus (3.9c4): a .ttf or .otf made into newfonts/<name>/48.dat and a distance-field picture
+(the glyphs' outlines as distances, so text is sharp at any size: drawn alpha-tested, Valve's
+2007 way), in the save folder, made again when the font file is newer
+==============================
+*/
+static bool ConvertTrueTypeFont( const char* name, const char* sourcePath )
+{
+	void* data = NULL;
+	const int length = fileSystem->ReadFile( sourcePath, &data, NULL );
+	if( length <= 0 || data == NULL )
+	{
+		return false;
+	}
+	stbtt_fontinfo info;
+	const unsigned char* bytes = ( const unsigned char* )data;
+	if( !stbtt_InitFont( &info, bytes, stbtt_GetFontOffsetForIndex( bytes, 0 ) ) )
+	{
+		fileSystem->FreeFile( data );
+		idLib::Warning( "%s isn't a font Daedalus can read", sourcePath );
+		return false;
+	}
+	// made at 96 pixels (twice the engine's 48, the file says so), so big text stays crisp
+	const float MADE_AT = 96.0f;
+	const float scale = stbtt_ScaleForPixelHeight( &info, MADE_AT );
+	int ascent = 0, descent = 0, lineGap = 0;
+	stbtt_GetFontVMetrics( &info, &ascent, &descent, &lineGap );
+
+	// the distance field: half (128) on the outline, solid a pixel inside and gone a pixel outside, so
+	// the picture blended as it is draws a smooth, crisp edge up to about twice the size it was made
+	// at (a GUI pass that alpha-tests would want a gentler slope: the depth-less 2D pass drops
+	// alpha-tested stages)
+	const int PADDING = 2;
+	const unsigned char ON_EDGE = 128;
+	const float PER_PIXEL = 128.0f;
+	const int ATLAS_WIDTH = 2048;
+
+	struct newGlyph_t
+	{
+		byte	width;
+		byte	height;
+		signed char	top;
+		signed char	left;
+		byte	xSkip;
+		uint16	s;
+		uint16	t;
+	};
+	idList<newGlyph_t> glyphs;
+	idList<uint32> chars;
+	idList<byte> atlas;
+	int penX = 1, penY = 1, rowHeight = 0, atlasHeight = 0;
+	struct pending_t
+	{
+		unsigned char* sdf;
+		int w, h;
+	};
+	idList<pending_t> pending;
+	for( uint32 cp = 32; cp < 256; cp++ )
+	{
+		if( cp >= 127 && cp < 160 )
+		{
+			continue;
+		}
+		if( cp != 32 && stbtt_FindGlyphIndex( &info, cp ) == 0 )
+		{
+			continue;
+		}
+		int advance = 0, bearing = 0;
+		stbtt_GetCodepointHMetrics( &info, cp, &advance, &bearing );
+		int w = 0, h = 0, xoff = 0, yoff = 0;
+		unsigned char* sdf = stbtt_GetCodepointSDF( &info, scale, cp, PADDING, ON_EDGE, PER_PIXEL, &w, &h, &xoff, &yoff );
+		if( w > 255 || h > 255 )
+		{
+			stbtt_FreeSDF( sdf, NULL );
+			continue;
+		}
+		if( penX + w + 1 > ATLAS_WIDTH )
+		{
+			penX = 1;
+			penY += rowHeight + 1;
+			rowHeight = 0;
+		}
+		newGlyph_t g;
+		g.width = ( byte )w;
+		g.height = ( byte )h;
+		g.top = ( signed char )idMath::ClampInt( -128, 127, -yoff );
+		g.left = ( signed char )idMath::ClampInt( -128, 127, xoff );
+		g.xSkip = ( byte )idMath::ClampInt( 0, 255, idMath::Ftoi( advance * scale + 0.5f ) );
+		g.s = ( uint16 )penX;
+		g.t = ( uint16 )penY;
+		glyphs.Append( g );
+		chars.Append( cp );
+		pending_t p = { sdf, w, h };
+		pending.Append( p );
+		penX += w + 1;
+		rowHeight = Max( rowHeight, h );
+		atlasHeight = Max( atlasHeight, penY + h + 1 );
+	}
+	int height = 64;
+	while( height < atlasHeight )
+	{
+		height *= 2;
+	}
+	atlas.SetNum( ATLAS_WIDTH * height * 4 );
+	for( int i = 0; i < atlas.Num(); i += 4 )
+	{
+		atlas[i] = atlas[i + 1] = atlas[i + 2] = 255;
+		atlas[i + 3] = 0;
+	}
+	for( int i = 0; i < glyphs.Num(); i++ )
+	{
+		const pending_t& p = pending[i];
+		for( int y = 0; y < p.h && p.sdf != NULL; y++ )
+		{
+			for( int x = 0; x < p.w; x++ )
+			{
+				atlas[( ( glyphs[i].t + y ) * ATLAS_WIDTH + glyphs[i].s + x ) * 4 + 3] = p.sdf[y * p.w + x];
+			}
+		}
+		if( p.sdf != NULL )
+		{
+			stbtt_FreeSDF( p.sdf, NULL );
+		}
+	}
+	fileSystem->FreeFile( data );
+	if( glyphs.Num() == 0 )
+	{
+		return false;
+	}
+
+	idFile* f = fileSystem->OpenFileWrite( va( "newfonts/%s/48.dat", name ), "fs_savepath" );
+	if( f == NULL )
+	{
+		return false;
+	}
+	f->WriteBig( ( uint32 )FONT_INFO_MAGIC_SDF );
+	f->WriteBig( ( short )MADE_AT );
+	f->WriteBig( ( short )idMath::Ftoi( ascent * scale + 0.5f ) );
+	f->WriteBig( ( short )idMath::Ftoi( descent * scale - 0.5f ) );
+	f->WriteBig( ( short )glyphs.Num() );
+	for( int i = 0; i < glyphs.Num(); i++ )
+	{
+		newGlyph_t g = glyphs[i];
+		idSwap::Little( g.s );
+		idSwap::Little( g.t );
+		f->Write( &g, sizeof( g ) );
+	}
+	for( int i = 0; i < chars.Num(); i++ )
+	{
+		uint32 c = chars[i];
+		idSwap::Little( c );
+		f->Write( &c, sizeof( c ) );
+	}
+	fileSystem->CloseFile( f );
+	R_WriteTGA( va( "newfonts/%s/48.tga", name ), atlas.Ptr(), ATLAS_WIDTH, height, false, "fs_savepath" );
+	idLib::Printf( "Made font %s from %s (%d glyphs, %d x %d distance field)\n", name, sourcePath, glyphs.Num(), ATLAS_WIDTH, height );
+	return true;
+}
+
+/*
+==============================
 idFont::LoadFont
 ==============================
 */
 bool idFont::LoadFont()
 {
 	idStr fontName = va( "newfonts/%s/48.dat", GetName() );
+	// Daedalus: a TrueType font is made (again, when its file is newer than what was made)
+	idStr trueType;
+	if( TrueTypeSource( GetName(), trueType ) )
+	{
+		ID_TIME_T made = FILE_NOT_FOUND_TIMESTAMP;
+		fileSystem->ReadFile( fontName, NULL, &made );
+		ID_TIME_T source = FILE_NOT_FOUND_TIMESTAMP;
+		fileSystem->ReadFile( trueType, NULL, &source );
+		if( made == FILE_NOT_FOUND_TIMESTAMP || ( source != FILE_NOT_FOUND_TIMESTAMP && source > made ) )
+		{
+			ConvertTrueTypeFont( GetName(), trueType );
+		}
+	}
 	idFile* fd = fileSystem->OpenFileRead( fontName );
 	if( fd == NULL && ConvertOldFont( GetName() ) )
 	{
@@ -338,12 +571,9 @@ bool idFont::LoadFont()
 		return false;
 	}
 
-	const int FONT_INFO_VERSION = 42;
-	const int FONT_INFO_MAGIC = ( FONT_INFO_VERSION | ( 'i' << 24 ) | ( 'd' << 16 ) | ( 'f' << 8 ) );
-
 	uint32 version = 0;
 	fd->ReadBig( version );
-	if( version != FONT_INFO_MAGIC )
+	if( version != FONT_INFO_MAGIC && version != FONT_INFO_MAGIC_SDF )
 	{
 		idLib::Warning( "Wrong version in %s", GetName() );
 		delete fd;
@@ -351,11 +581,14 @@ bool idFont::LoadFont()
 	}
 
 	fontInfo = new( TAG_FONT ) fontInfo_t;
+	fontInfo->distanceField = version == FONT_INFO_MAGIC_SDF;
 
 	short pointSize = 0;
 
 	fd->ReadBig( pointSize );
-	assert( pointSize == 48 );
+	// Daedalus: a TrueType font is made bigger than 48 (its metrics are scaled back to 48)
+	assert( pointSize == 48 || fontInfo->distanceField );
+	fontInfo->metricScale = pointSize > 0 ? 48.0f / pointSize : 1.0f;
 
 	fd->ReadBig( fontInfo->ascender );
 	fd->ReadBig( fontInfo->descender );
@@ -399,6 +632,12 @@ bool idFont::LoadFont()
 	fontTextureName.SetFileExtension( "tga" );
 
 	fontInfo->material = declManager->FindMaterial( fontTextureName );
+	if( fontInfo->distanceField )
+	{
+		// Daedalus: the distance field blended as it is (its slope makes the edge)
+		const idStr text = va( "%s // Daedalus: a distance-field font\n{\n\t{\n\t\tblend blend\n\t\tcolored\n\t\tmap \"%s\"\n\t\tclamp\n\t}\n}\n", fontTextureName.c_str(), fontTextureName.c_str() );
+		const_cast<idMaterial*>( fontInfo->material )->Parse( text.c_str(), text.Length(), false );
+	}
 	fontInfo->material->SetSort( SS_GUI );
 
 	// Load the old glyph data because we want our new fonts to fit in the old glyph metrics
@@ -441,8 +680,8 @@ bool idFont::LoadFont()
 					mw = fontInfo->glyphData[g].xSkip;
 				}
 			}
-			fontInfo->oldInfo[i].maxWidth = mw;
-			fontInfo->oldInfo[i].maxHeight = mh;
+			fontInfo->oldInfo[i].maxWidth = mw * fontInfo->metricScale;
+			fontInfo->oldInfo[i].maxHeight = mh * fontInfo->metricScale;
 		}
 	}
 	delete fd;
@@ -514,7 +753,7 @@ float idFont::GetAscender( float scale ) const
 	}
 	if( fontInfo != NULL )
 	{
-		return scale * fontInfo->ascender;
+		return scale * fontInfo->ascender * fontInfo->metricScale;
 	}
 	return 0.0f;
 }
@@ -558,7 +797,7 @@ float idFont::GetGlyphWidth( float scale, uint32 idx ) const
 		}
 		if( i >= 0 )
 		{
-			return scale * fontInfo->glyphData[i].xSkip;
+			return scale * fontInfo->metricScale * fontInfo->glyphData[i].xSkip;
 		}
 	}
 	return 0.0f;
@@ -588,6 +827,7 @@ void idFont::GetScaledGlyph( float scale, uint32 idx, scaledGlyphInfo_t& glyphIn
 			float invMaterialWidth = 1.0f / fontInfo->material->GetImageWidth();
 			float invMaterialHeight = 1.0f / fontInfo->material->GetImageHeight();
 			glyphInfo_t& gi = fontInfo->glyphData[i];
+			scale *= fontInfo->metricScale;	// Daedalus: glyphs made bigger than 48
 			glyphInfo.xSkip = scale * gi.xSkip;
 			glyphInfo.top = scale * gi.top;
 			glyphInfo.left = scale * gi.left;

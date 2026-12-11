@@ -35,6 +35,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorShell.h"
 #include "EditorTheme.h"
 #include "EditorIcons.h"
+#include "EditorSounds.h"	// NameFromFile
 #include "../../../ui/UserInterface.h"
 #include "../../../ui/Window.h"	// anchors
 #include "renderer/RenderCommon.h"	// EDITOR_CAPTURE_WIDTH
@@ -1756,16 +1757,199 @@ static bool DrawArrange( int window )
 	return changed;
 }
 
+/*
+===============================================================================
+
+	Fonts (3.9c4)
+
+===============================================================================
+*/
+
+bool IsFontFile( const char* path )
+{
+	idStr ext;
+	idStr( path ).ExtractFileExtension( ext );
+	return ext.Icmp( "ttf" ) == 0 || ext.Icmp( "otf" ) == 0;
+}
+
+bool ImportFont( const char* osPath, idStr& message )
+{
+	idStr shown = osPath;
+	shown.BackSlashesToSlashes();
+	shown.StripPath();
+	if( !IsFontFile( osPath ) )
+	{
+		message = va( "%s isn't a font file (.ttf or .otf).", shown.c_str() );
+		return false;
+	}
+	idFile* f = fileSystem->OpenExplicitFileRead( osPath );
+	if( f == NULL )
+	{
+		message = va( "Couldn't read %s.", shown.c_str() );
+		return false;
+	}
+	idList<byte> bytes;
+	bytes.SetNum( f->Length() );
+	const int read = bytes.Num() > 0 ? f->Read( bytes.Ptr(), bytes.Num() ) : 0;
+	fileSystem->CloseFile( f );
+	// a font starts with its version: 0x00010000 or "true" (TrueType), "OTTO" (OpenType), "ttcf" (a collection)
+	if( read != bytes.Num() || bytes.Num() < 12 ||
+			!( ( bytes[0] == 0 && bytes[1] == 1 && bytes[2] == 0 && bytes[3] == 0 ) || memcmp( bytes.Ptr(), "true", 4 ) == 0 ||
+			   memcmp( bytes.Ptr(), "OTTO", 4 ) == 0 || memcmp( bytes.Ptr(), "ttcf", 4 ) == 0 ) )
+	{
+		message = va( "%s isn't a font Daedalus can read.", shown.c_str() );
+		return false;
+	}
+	const idStr name = Sounds::NameFromFile( osPath );
+	idStr ext;
+	idStr( osPath ).ExtractFileExtension( ext );
+	ext.ToLower();
+	const idStr to = va( "fonts/%s.%s", name.c_str(), ext.c_str() );
+	idStr other = to;
+	other.SetFileExtension( ext == "ttf" ? "otf" : "ttf" );
+	fileSystem->RemoveFile( other );	// one file a name
+	const bool existed = fileSystem->ReadFile( to, NULL, NULL ) > 0;
+	if( fileSystem->WriteFile( to, bytes.Ptr(), bytes.Num(), "fs_basepath" ) != bytes.Num() )
+	{
+		message = va( "Couldn't write %s.", to.c_str() );
+		return false;
+	}
+	// a font already in use is made again from the new file the next time the game starts
+	message = va( "%s the font %s: pick it under Look in a GUI window's settings.", existed ? "Updated" : "Brought in", name.c_str() );
+	return true;
+}
+
+// DOOM 3's own fonts (fonts/english/<name>), when the player's install has them
+static const char* const doom3Fonts[][2] = { { "an", "DOOM 3 (an)" }, { "bank", "DOOM 3 bank" }, { "micro", "DOOM 3 micro" } };
+
+void Fonts( idList<font_t>& fonts )
+{
+	fonts.Clear();
+	font_t f;
+	f.classic = false;
+	f.name = "inter";
+	f.label = "Inter";
+	fonts.Append( f );
+	f.name = "inter_semibold";
+	f.label = "Inter SemiBold";
+	fonts.Append( f );
+	const char* const exts[] = { ".ttf", ".otf" };
+	for( int e = 0; e < 2; e++ )
+	{
+		idFileList* list = fileSystem->ListFiles( "fonts", exts[e], true );
+		for( int i = 0; i < list->GetNumFiles(); i++ )
+		{
+			idStr name = list->GetFile( i );
+			name.StripFileExtension();
+			f.name = name;
+			f.label = name + " (yours)";
+			fonts.Append( f );
+		}
+		fileSystem->FreeFileList( list );
+	}
+	for( int i = 0; i < ( int )( sizeof( doom3Fonts ) / sizeof( doom3Fonts[0] ) ); i++ )
+	{
+		if( fileSystem->ReadFile( va( "fonts/english/%s/fontImage_48.dat", doom3Fonts[i][0] ), NULL, NULL ) > 0 )
+		{
+			f.name = doom3Fonts[i][0];
+			f.label = doom3Fonts[i][1];
+			f.classic = true;
+			fonts.Append( f );
+		}
+	}
+}
+
+bool SetFont( int window, const char* font )
+{
+	if( window < 0 || window >= doc.windows.Num() )
+	{
+		return false;
+	}
+	Remember();
+	bool done = true;
+	// a Daedalus GUI's own font needs no key
+	if( font == NULL || font[0] == '\0' || ( IsDaedalusFile() && idStr::Icmp( font, "inter" ) == 0 ) )
+	{
+		GuiDoc::RemoveSetting( doc, window, "font" );
+	}
+	else
+	{
+		done = GuiDoc::SetValue( doc, window, "font", va( "\"fonts/%s\"", font ) );
+	}
+	Changed();
+	return done;
+}
+
+// the window's font as written (no key: Inter in a Daedalus GUI)
+static idStr WindowFont( int window )
+{
+	const GuiDoc::setting_t* s = GuiDoc::FindSetting( doc.windows[window], "font" );
+	if( s == NULL )
+	{
+		return IsDaedalusFile() ? "inter" : "";
+	}
+	idStr v = s->value;
+	v.StripLeading( '"' );
+	v.StripTrailing( '"' );
+	v.StripLeading( "fonts/" );
+	return v;
+}
+
+static bool DrawFont( int window )
+{
+	static idList<font_t> fonts;
+	static int fontsFrame = -1000;
+	if( ImGui::GetFrameCount() - fontsFrame > 120 )
+	{
+		Fonts( fonts );	// now and then: a font brought in shows up
+		fontsFrame = ImGui::GetFrameCount();
+	}
+	const bool daedalus = IsDaedalusFile();
+	const idStr current = WindowFont( window );
+	idStr shown = current.Length() > 0 ? current : idStr( "the game's own" );
+	for( int i = 0; i < fonts.Num(); i++ )
+	{
+		if( fonts[i].name.Icmp( current ) == 0 )
+		{
+			shown = fonts[i].label;
+		}
+	}
+	bool changed = false;
+	ImGui::SetNextItemWidth( 14.0f * ImGui::GetFontSize() );
+	if( ImGui::BeginCombo( "Font##look", shown ) )
+	{
+		for( int i = 0; i < fonts.Num(); i++ )
+		{
+			if( !daedalus && !fonts[i].classic )
+			{
+				continue;	// a classic file: only what stock DOOM 3 has
+			}
+			if( ImGui::Selectable( fonts[i].label, fonts[i].name.Icmp( current ) == 0 ) && fonts[i].name.Icmp( current ) != 0 )
+			{
+				changed = SetFont( window, fonts[i].name );
+			}
+		}
+		ImGui::EndCombo();
+	}
+	UI::Tip( daedalus ? "Inter unless you pick another: sharp at any size. Drop a .ttf or .otf on the editor to bring in your own. DOOM 3's fonts come from your DOOM 3, when it's set up" :
+			 "A classic file can use DOOM 3's own fonts" );
+	return changed;
+}
+
 // rounded corners, and a picture whose edges keep their size (nine-slice)
 static bool DrawLook( int window )
 {
+	const GuiDoc::window_t& w = doc.windows[window];
+	ImGui::Spacing();
+	ImGui::TextColored( UI::Accent(), ICON_PAINT "  Look" );
+	if( DrawFont( window ) )
+	{
+		return true;
+	}
 	if( !IsDaedalusFile() )
 	{
 		return false;
 	}
-	const GuiDoc::window_t& w = doc.windows[window];
-	ImGui::Spacing();
-	ImGui::TextColored( UI::Accent(), ICON_PAINT "  Look" );
 	bool changed = false;
 	const GuiDoc::setting_t* s = GuiDoc::FindSetting( w, "corners" );
 	float corners = s != NULL ? ( float )atof( s->value ) : 0.0f;
@@ -2466,6 +2650,45 @@ static void EditorGuiLayout_f( const idCmdArgs& args )
 	uiManager->DeAlloc( gui );
 }
 
+static void EditorGuiFont_f( const idCmdArgs& args )
+{
+	if( args.Argc() < 3 )
+	{
+		common->Printf( "usage: editorGuiFont <window> <font>\n" );
+		return;
+	}
+	const int window = GuiDoc::FindWindow( doc, args.Argv( 1 ) );
+	if( window < 0 || !SetFont( window, args.Argv( 2 ) ) )
+	{
+		common->Printf( "gui: %s can't have that font\n", args.Argv( 1 ) );
+		return;
+	}
+	common->Printf( "gui: %s's font is %s\n", args.Argv( 1 ), WindowFont( window ).c_str() );
+}
+
+static void EditorGuiFonts_f( const idCmdArgs& args )
+{
+	idList<font_t> fonts;
+	Fonts( fonts );
+	for( int i = 0; i < fonts.Num(); i++ )
+	{
+		common->Printf( "font %s: %s%s\n", fonts[i].name.c_str(), fonts[i].label.c_str(), fonts[i].classic ? ", classic" : "" );
+	}
+	common->Printf( "%d fonts\n", fonts.Num() );
+}
+
+static void EditorImportFont_f( const idCmdArgs& args )
+{
+	if( args.Argc() < 2 )
+	{
+		common->Printf( "usage: editorImportFont <file.ttf|.otf>\n" );
+		return;
+	}
+	idStr message;
+	ImportFont( args.Args( 1, -1 ), message );
+	common->Printf( "Editor: %s\n", message.c_str() );
+}
+
 // editorGuiArrange <window> <none|row|column|grid> [gap [padding [columns]]]
 static void EditorGuiArrange_f( const idCmdArgs& args )
 {
@@ -2603,6 +2826,9 @@ void RegisterCommands()
 	cmdSystem->AddCommand( "editorGuiUseAsHud", EditorGuiUseAsHud_f, CMD_FL_SYSTEM, "makes the open GUI the level's HUD" );
 	cmdSystem->AddCommand( "editorGuiLayout", EditorGuiLayout_f, CMD_FL_SYSTEM, "editorGuiLayout [width/height]: prints the saved GUI's windows laid out at that shape" );
 	cmdSystem->AddCommand( "editorGuiClassic", EditorGuiClassic_f, CMD_FL_SYSTEM, "editorGuiClassic [0|1]: a Daedalus GUI or classic" );
+	cmdSystem->AddCommand( "editorGuiFont", EditorGuiFont_f, CMD_FL_SYSTEM, "editorGuiFont <window> <font>: its font (inter, one brought in, an, bank, micro)" );
+	cmdSystem->AddCommand( "editorGuiFonts", EditorGuiFonts_f, CMD_FL_SYSTEM, "lists the fonts a GUI window can use" );
+	cmdSystem->AddCommand( "editorImportFont", EditorImportFont_f, CMD_FL_SYSTEM, "editorImportFont <file.ttf|.otf>: brings a font into the project" );
 	cmdSystem->AddCommand( "editorGuiArrange", EditorGuiArrange_f, CMD_FL_SYSTEM, "editorGuiArrange <window> <none|row|column|grid> [gap [padding [columns]]]: arranges its children" );
 	cmdSystem->AddCommand( "editorGuiOrder", EditorGuiOrder_f, CMD_FL_SYSTEM, "editorGuiOrder <window> <place>: moves a window among its parent's children (1 first)" );
 	cmdSystem->AddCommand( "editorGuiAnchor", EditorGuiAnchor_f, CMD_FL_SYSTEM, "editorGuiAnchor <window> <left right hcenter top bottom vcenter|safe|unsafe>" );
