@@ -489,6 +489,44 @@ protected:
 	idList<idRectangle> childSlots;	// Daedalus: where arranged children go, from the last CalcClientRect
 	float corners;					// Daedalus (3.9c3): rounded corners' radius, for its colour, picture and border
 	bool maskInside;				// Daedalus (3.9c6): its text and children cut to its shape (rect and corners)
+public:
+	// Daedalus (3.9d2): looks while it's hovered, pressed, focused or can't be pressed (noevents):
+	// state <name> { key value ... } in a window; the first that holds, in this order, wins
+	enum
+	{
+		LOOK_DISABLED,
+		LOOK_PRESSED,
+		LOOK_HOVER,
+		LOOK_FOCUSED,
+		LOOK_COUNT
+	};
+	static int			LookFromWord( const char* word );	// -1: not one
+	static const char*	LookWord( int look );
+	int					CurrentLook() const
+	{
+		return currentLook;
+	}
+protected:
+	struct stateLook_t
+	{
+		idStrList	keys;
+		idStrList	values;
+	};
+	struct heldLook_t
+	{
+		idWinVar*	var;
+		idStr		original;	// as it was before a look changed it
+		bool		eval;		// whether its own value (its register) drove it
+		int			restoreAt;	// fading back: when its own value takes over again (0: held)
+	};
+	stateLook_t stateLooks[LOOK_COUNT];
+	bool hasStateLooks;
+	int stateTime;					// a look fades in and out over this many ms (0: at once)
+	int currentLook;				// -1: none
+	idList<heldLook_t> heldLooks;
+	void ParseStateLook( idTokenParser* src );
+	void UpdateStateLook();
+	void SetLookValue( idWinVar* var, const char* value, bool fade );
 	const idMaterial* maskPicture;	// Daedalus: and to where this picture is solid (GUIs on the screen)
 	idVec4 slice;					// Daedalus: its picture's edges that keep their size (left top right bottom, in pixels)
 	float sliceScale;				// Daedalus: GUI units a pixel of those edges

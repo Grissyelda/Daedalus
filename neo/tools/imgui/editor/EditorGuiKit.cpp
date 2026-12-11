@@ -109,8 +109,10 @@ static idStr ButtonLines( const char* name, const char* rect, const char* words,
 	out += va( "%s\ttextscale\t0.4\n", indent );
 	out += va( "%s\ttextalign\t1\n", indent );
 	out += va( "%s\ttextaligny\t8\n\n", indent );
-	out += va( "%s\tonMouseEnter\n%s\t{\n%s\t\tset \"backcolor\" \"0.45 0.92 0.75 1\" ;\n%s\t}\n", indent, indent, indent, indent );
-	out += va( "%s\tonMouseExit\n%s\t{\n%s\t\tset \"backcolor\" \"0.2 0.83 0.6 1\" ;\n%s\t}\n", indent, indent, indent, indent );
+	// Daedalus (3.9d2): lighter while the mouse is over it, darker while pressed, fading between
+	out += va( "%s\tstatetime\t100\n", indent );
+	out += va( "%s\tstate hover\n%s\t{\n%s\t\tbackcolor\t0.45, 0.92, 0.75, 1\n%s\t}\n", indent, indent, indent, indent );
+	out += va( "%s\tstate pressed\n%s\t{\n%s\t\tbackcolor\t0.12, 0.62, 0.45, 1\n%s\t}\n", indent, indent, indent, indent );
 	out += va( "%s\tonAction\n%s\t{\n", indent, indent );
 	if( action != NULL && action[0] != '\0' )
 	{

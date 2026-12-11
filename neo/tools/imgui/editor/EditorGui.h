@@ -94,6 +94,10 @@ int			ClearOverrides( int window );
 void		SelectStyle( int style );
 // 3.9d1: a game value the preview pretends ("" or NULL: as the game sets it); saved with the GUI
 bool		SetPretend( const char* name, const char* value );
+// 3.9d2: a window's look while hovered, pressed, focused or disabled ("" value: as normal); the canvas
+// showing a window in a state (NULL or "normal": as it is)
+bool		SetState( int window, const char* look, const char* key, const char* value );
+void		ShowState( int window, const char* look );
 bool		PutOnWall( const idVec3* point = NULL, const idVec3* normal = NULL );
 
 }

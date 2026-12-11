@@ -4,7 +4,7 @@ gui: Frame slice = "16, 16, 16, 16"
 Editor: saved guis/looks.gui
 Wrote screenshots/
 # the templates' buttons are rounded too, so a classic file can't have them
-it can't be classic while it uses Press: corners; Round: corners; Frame: slice; Frame: slicescale
+it can't be classic while it uses Press: corners; Press: statetime; Round: corners; Frame: slice; Frame: slicescale; Press: state hover; Press: state pressed
 !Couldn't load image: guis/assets/test/frame
 !signal caught
 !Sys_Error

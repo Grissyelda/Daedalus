@@ -1,0 +1,16 @@
+# hover with two settings, pressed with one; focused added and taken away again; a state that isn't one refused
+gui: Press when hover: 2 settings
+gui: Press when pressed: 1 settings
+gui: Press when focused: 0 settings
+gui: Press can't have that state
+gui: showing Press hover
+# written in the window, after its settings
+state hover
+backcolor	0.95, 0.75, 0.2, 1
+state pressed
+Editor: saved guis/states.gui
+Wrote screenshots/
+it can't be classic while it uses Press: corners; Press: statetime; Press: state hover; Press: state pressed
+!isn't hover, pressed
+!signal caught
+!Sys_Error

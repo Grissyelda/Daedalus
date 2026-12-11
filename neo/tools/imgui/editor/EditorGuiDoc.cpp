@@ -269,6 +269,7 @@ static int SkipBlock( reader_t& r, int open )
 }
 
 static bool ReadWindow( reader_t& r, int parent, int depth );
+static bool ReadStyle( reader_t& r, idList<window_t>& list, bool named );
 
 static bool ReadBody( reader_t& r, int index )
 {
@@ -289,6 +290,17 @@ static bool ReadBody( reader_t& r, int index )
 		if( r.style && ( IsWindowKind( word ) || ( word.Length() > 2 && idStr::Icmpn( word, "on", 2 ) == 0 ) ) )
 		{
 			return r.Fail( va( "style %s can only hold settings, not %s", ( *r.list )[index].name.c_str(), word.c_str() ), t.line );
+		}
+		// 3.9d2: state hover { settings }
+		if( !r.style && word == "state" && r.Is( r.at + 2, "{" ) )
+		{
+			const int look = r.doc->looks.Num();
+			if( !ReadStyle( r, r.doc->looks, true ) )
+			{
+				return false;
+			}
+			r.doc->looks[look].parent = index;
+			continue;
 		}
 		if( IsWindowKind( word ) )
 		{
@@ -590,6 +602,7 @@ bool Parse( doc_t& doc, const char* text )
 	doc.windows.Clear();
 	doc.styles.Clear();
 	doc.pretend.Clear();
+	doc.looks.Clear();
 	doc.error.Clear();
 	doc.errorLine = 0;
 	reader_t r;
@@ -1146,6 +1159,93 @@ bool SetPretend( doc_t& doc, const char* name, const char* value )
 		}
 	}
 	return SetValueIn( doc, doc.pretend[0], name, quoted );
+}
+
+/*
+===============================================================================
+
+	States (3.9d2)
+
+===============================================================================
+*/
+
+int FindLook( const doc_t& doc, int window, const char* look )
+{
+	for( int i = 0; i < doc.looks.Num(); i++ )
+	{
+		if( doc.looks[i].parent == window && doc.looks[i].name.Icmp( look ) == 0 )
+		{
+			return i;
+		}
+	}
+	return -1;
+}
+
+bool SetLookValue( doc_t& doc, int window, const char* look, const char* key, const char* value )
+{
+	if( window < 0 || window >= doc.windows.Num() || idWindow::LookFromWord( look ) < 0 )
+	{
+		return false;
+	}
+	int at = FindLook( doc, window, look );
+	if( value == NULL || value[0] == '\0' )
+	{
+		if( at < 0 || !RemoveSettingIn( doc, doc.looks[at], key ) )
+		{
+			return true;
+		}
+		at = FindLook( doc, window, look );
+		if( at >= 0 && doc.looks[at].settings.Num() == 0 )
+		{
+			const window_t& l = doc.looks[at];
+			int start = l.start;
+			while( start > 0 && ( doc.text[start - 1] == ' ' || doc.text[start - 1] == '\t' ) )
+			{
+				start--;
+			}
+			int end = l.close + 1;
+			while( end < doc.text.Length() && ( doc.text[end] == ' ' || doc.text[end] == '\t' || doc.text[end] == '\r' ) )
+			{
+				end++;
+			}
+			if( end < doc.text.Length() && doc.text[end] == '\n' )
+			{
+				end++;
+			}
+			return Replace( doc, start, end, "" );
+		}
+		return true;
+	}
+	if( at < 0 )
+	{
+		// after the window's settings (and its other states), before its windows and events
+		const window_t& w = doc.windows[window];
+		const char* eol = LineEnd( doc );
+		int after = w.open + 1;
+		idStr indent = IndentAt( doc, w.start ) + "\t";
+		if( w.settings.Num() > 0 )
+		{
+			after = w.settings[w.settings.Num() - 1].valueEnd;
+			indent = IndentAt( doc, w.settings[w.settings.Num() - 1].start );
+		}
+		for( int i = 0; i < doc.looks.Num(); i++ )
+		{
+			if( doc.looks[i].parent == window && doc.looks[i].close + 1 > after )
+			{
+				after = doc.looks[i].close + 1;
+			}
+		}
+		if( !Replace( doc, after, after, va( "%s%sstate %s%s%s{%s%s}", eol, indent.c_str(), look, eol, indent.c_str(), eol, indent.c_str() ) ) )
+		{
+			return false;
+		}
+		at = FindLook( doc, window, look );
+		if( at < 0 )
+		{
+			return false;
+		}
+	}
+	return SetValueIn( doc, doc.looks[at], key, value );
 }
 
 idStr FreeName( const doc_t& doc, const char* base )

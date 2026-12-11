@@ -130,6 +130,15 @@ void idWindow::CommonInit()
 	corners = 0.0f;
 	maskInside = false;
 	maskPicture = NULL;
+	hasStateLooks = false;
+	stateTime = 0;
+	currentLook = -1;
+	for( int i = 0; i < LOOK_COUNT; i++ )
+	{
+		stateLooks[i].keys.Clear();
+		stateLooks[i].values.Clear();
+	}
+	heldLooks.Clear();
 	slice.Zero();
 	sliceScale = 1.0f;
 	matScalex = 1;
@@ -1531,6 +1540,12 @@ void idWindow::Redraw( float x, float y, bool hud )
 	actualX = drawRect.x;
 	actualY = drawRect.y;
 
+	// Daedalus (3.9d2): hovered, pressed, focused or can't be pressed
+	if( hasStateLooks || heldLooks.Num() > 0 )
+	{
+		UpdateStateLook();
+	}
+
 	idVec3	oldOrg;
 	idMat3	oldTrans;
 
@@ -2792,6 +2807,11 @@ bool idWindow::ParseInternalVar( const char* _name, idTokenParser* src )
 			return true;
 		}
 		// 3.9c6: what's drawn inside it (its own text, its children) cut to its shape
+		if( idStr::Icmp( _name, "statetime" ) == 0 )
+		{
+			stateTime = Max( src->ParseInt(), 0 );
+			return true;
+		}
 		if( idStr::Icmp( _name, "mask" ) == 0 )
 		{
 			// 1 or 0; or a picture, cut to where it's solid too (a GUI on the screen)
@@ -3386,6 +3406,11 @@ bool idWindow::Parse( idTokenParser* src, bool rebuild )
 			// Parse the float
 			regList.AddReg( work, idRegister::FLOAT, src, this, varf );
 		}
+		// Daedalus (3.9d2): state hover { keys }
+		else if( token == "state" && gui != NULL && gui->IsDaedalusGui() )
+		{
+			ParseStateLook( src );
+		}
 		// Daedalus (3.9c5): a style's keys, read here as though they were written here
 		else if( token == "style" && gui != NULL && gui->IsDaedalusGui() )
 		{
@@ -3422,6 +3447,216 @@ bool idWindow::Parse( idTokenParser* src, bool rebuild )
 	PostParse();
 
 	return ret;
+}
+
+/*
+================
+idWindow::LookFromWord / LookWord / ParseStateLook / UpdateStateLook
+
+Daedalus (3.9d2): a state's keys are window values (colours, text size, the picture, its text...).
+While a look holds, each value it changes is held: its own value (its register, which may follow the
+game) stops driving it, as a script's set does, until the look ends and gives it back
+================
+*/
+static const char* const lookWords[idWindow::LOOK_COUNT] = { "disabled", "pressed", "hover", "focused" };
+
+int idWindow::LookFromWord( const char* word )
+{
+	for( int i = 0; i < LOOK_COUNT; i++ )
+	{
+		if( idStr::Icmp( word, lookWords[i] ) == 0 )
+		{
+			return i;
+		}
+	}
+	return -1;
+}
+
+const char* idWindow::LookWord( int look )
+{
+	return look >= 0 && look < LOOK_COUNT ? lookWords[look] : "normal";
+}
+
+void idWindow::ParseStateLook( idTokenParser* src )
+{
+	idToken lookName, token;
+	if( !src->ReadToken( &lookName ) || !src->ReadToken( &token ) || token != "{" )
+	{
+		src->Warning( "a state needs a name (hover, pressed, focused or disabled) and a {" );
+		return;
+	}
+	const int look = LookFromWord( lookName );
+	if( look < 0 )
+	{
+		common->Warning( "gui %s: %s's state %s isn't hover, pressed, focused or disabled", gui->GetSourceFile(), name.c_str(), lookName.c_str() );
+	}
+	// key value, key value: a value is a token, with ", token" after it for each part (a colour)
+	while( src->ReadToken( &token ) && token != "}" )
+	{
+		idToken part;
+		idStr value;
+		bool more = src->ReadToken( &part );
+		while( more )
+		{
+			if( part == "-" && src->ReadToken( &part ) )
+			{
+				value += "-";
+			}
+			value += part;
+			idToken comma;
+			if( src->ReadToken( &comma ) )
+			{
+				if( comma == "," )
+				{
+					value += ",";
+					more = src->ReadToken( &part );
+					continue;
+				}
+				src->UnreadToken( &comma );
+			}
+			break;
+		}
+		if( look >= 0 )
+		{
+			stateLooks[look].keys.Append( token );
+			stateLooks[look].values.Append( value );
+			hasStateLooks = true;
+		}
+	}
+}
+
+void idWindow::SetLookValue( idWinVar* var, const char* value, bool fade )
+{
+	idWinVec4* v4 = dynamic_cast<idWinVec4*>( var );
+	idWinFloat* f = dynamic_cast<idWinFloat*>( var );
+	if( fade && stateTime > 0 && ( v4 != NULL || f != NULL ) )
+	{
+		idVec4 from, to;
+		if( v4 != NULL )
+		{
+			from = *v4;
+			idWinVec4 target;
+			target.Set( value );
+			to = target;
+		}
+		else
+		{
+			from.Set( *f, 0, 0, 0 );
+			to.Set( ( float )atof( value ), 0, 0, 0 );
+		}
+		// a transition already on this value gives way
+		for( int i = transitions.Num() - 1; i >= 0; i-- )
+		{
+			if( transitions[i].data == var )
+			{
+				transitions.RemoveIndex( i );
+			}
+		}
+		AddTransition( var, from, to, stateTime, 0.0f, 0.0f );
+		StartTransition();
+		return;
+	}
+	var->Set( value );
+}
+
+void idWindow::UpdateStateLook()
+{
+	const int time = gui->GetTime();
+	// what holds: a look the editor shows (look_<window> = hover...), else the cursor, the buttons, the focus
+	int want = -1;
+	const char* shown = gui->State().GetString( va( "look_%s", name.c_str() ), "" );
+	if( shown[0] != '\0' )
+	{
+		want = LookFromWord( shown );
+	}
+	else
+	{
+		const bool interactive = gui->IsInteractive();
+		const bool hovered = interactive && Contains( gui->CursorX(), gui->CursorY() );
+		const bool focused = gui->GetDesktop()->focusedChild == this;
+		bool holds[LOOK_COUNT];
+		holds[LOOK_DISABLED] = noEvents;
+		holds[LOOK_PRESSED] = !noEvents && ( ( hovered && idKeyInput::IsDown( K_MOUSE1 ) ) || ( focused && idKeyInput::IsDown( K_ENTER ) ) );
+		holds[LOOK_HOVER] = !noEvents && hovered;
+		holds[LOOK_FOCUSED] = !noEvents && focused;
+		for( int i = 0; i < LOOK_COUNT && want < 0; i++ )
+		{
+			if( holds[i] && stateLooks[i].keys.Num() > 0 )
+			{
+				want = i;
+			}
+		}
+	}
+	if( want != currentLook )
+	{
+		const stateLook_t* look = want >= 0 ? &stateLooks[want] : NULL;
+		// what the old look held and the new one doesn't: given back (fading, with its own value after)
+		for( int i = heldLooks.Num() - 1; i >= 0; i-- )
+		{
+			heldLook_t& h = heldLooks[i];
+			bool kept = false;
+			for( int k = 0; look != NULL && k < look->keys.Num() && !kept; k++ )
+			{
+				kept = GetWinVarByName( look->keys[k] ) == h.var;
+			}
+			if( kept || h.restoreAt > 0 )
+			{
+				continue;
+			}
+			if( stateTime > 0 )
+			{
+				SetLookValue( h.var, h.original, true );
+				h.restoreAt = time + stateTime;
+			}
+			else
+			{
+				h.var->Set( h.original );
+				h.var->SetEval( h.eval );
+				heldLooks.RemoveIndex( i );
+			}
+		}
+		// what the new look changes: held
+		for( int k = 0; look != NULL && k < look->keys.Num(); k++ )
+		{
+			idWinVar* var = GetWinVarByName( look->keys[k] );
+			if( var == NULL )
+			{
+				continue;
+			}
+			int held = -1;
+			for( int i = 0; i < heldLooks.Num() && held < 0; i++ )
+			{
+				held = heldLooks[i].var == var ? i : -1;
+			}
+			if( held < 0 )
+			{
+				heldLook_t h;
+				h.var = var;
+				h.original = var->c_str();
+				h.eval = var->GetEval();
+				h.restoreAt = 0;
+				heldLooks.Append( h );
+			}
+			else
+			{
+				heldLooks[held].restoreAt = 0;
+			}
+			var->SetEval( false );
+			SetLookValue( var, look->values[k], true );
+		}
+		currentLook = want;
+	}
+	// faded back: its own value drives it again
+	for( int i = heldLooks.Num() - 1; i >= 0; i-- )
+	{
+		heldLook_t& h = heldLooks[i];
+		if( h.restoreAt > 0 && time >= h.restoreAt )
+		{
+			h.var->Set( h.original );
+			h.var->SetEval( h.eval );
+			heldLooks.RemoveIndex( i );
+		}
+	}
 }
 
 /*
@@ -4810,7 +5045,7 @@ bool idWindow::IsSimple()
 	}
 	// Daedalus: a simple window has no layout of its own, and isn't placed by a container
 	if( anchor != 0 || safeArea || arrange.layout != LAYOUT_NONE || grow != 0.0f || ( parent != NULL && parent->arrange.layout != LAYOUT_NONE ) ||
-			corners > 0.0f || maskInside || slice.x > 0.0f || slice.y > 0.0f || slice.z > 0.0f || slice.w > 0.0f )
+			corners > 0.0f || maskInside || hasStateLooks || slice.x > 0.0f || slice.y > 0.0f || slice.z > 0.0f || slice.w > 0.0f )
 	{
 		return false;
 	}

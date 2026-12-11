@@ -84,6 +84,14 @@ On the screen, a picked row, column or grid shows its places, numbered in order.
 
 A row, column or grid follows a wider screen like any window, and places its windows again in the room it then has.
 
+## Hover, pressed, focused
+
+A button should answer the player: lighter when the mouse is over it, darker while it's pressed. Under **When it's** in a window's settings, pick **Hover**, **Pressed**, **Focused** (it has the gamepad's or keyboard's focus) or **Can't press**, then change its colours or text size for that state. The canvas shows the state you pick; **Normal** goes back. A state with changes has a star.
+
+**Fade** sets how long it takes to change between states. **Can't press** shows while the window is turned off; at Understand its noevents can follow a game value, so a Buy button greys out by itself when there's nothing to buy.
+
+The templates' buttons come with hover and pressed looks. States are Daedalus GUI only: a classic file uses onMouseEnter and onMouseExit scripts instead.
+
 ## Pretend game values
 
 A HUD shows what the game tells it: health, armor, ammo. In the editor there's no game running, so **Pretend values** at the top of the window list lets you pretend. Every value the GUI reads is listed in plain words; drag **Health** to 10 to see the low-health HUD, or type a message to see how it fits. **Pretend another** adds one the GUI doesn't read yet, or one of your own.
@@ -133,4 +141,4 @@ Under **Look** in a window's settings:
 
 ## Coming next
 
-States like hover and pressed, animation, pretend game values, and previews at the Steam Deck's size.
+Values that follow the game without scripts, animation on a timeline, gamepad focus order, and previews at the Steam Deck's size.

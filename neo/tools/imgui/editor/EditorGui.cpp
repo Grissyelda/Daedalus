@@ -53,6 +53,8 @@ static bool				open = false;
 static idStr			savedText;			// as it was on disk
 static int				selected = -1;
 static int				selectedStyle = -1;	// 3.9c5: a style shown in the settings, in place of a window
+static int				shownWindow = -1;	// 3.9d2: a window the preview shows in a state (shownState: hover...)
+static idStr			shownState;
 static bool				focused = false;
 static int				revision = 0;		// goes up with every change
 
@@ -287,7 +289,7 @@ static bool SetRect( int window, const idVec4& rect )
 ===============================================================================
 */
 
-static const char* const daedalusKeys[] = { "anchor", "safe", "layout", "gap", "padding", "columns", "align", "justify", "grow", "corners", "slice", "slicescale", "style", "mask", NULL };
+static const char* const daedalusKeys[] = { "anchor", "safe", "layout", "gap", "padding", "columns", "align", "justify", "grow", "corners", "slice", "slicescale", "style", "mask", "statetime", NULL };
 
 // where the first line starts, past a byte-order mark and blank lines
 static int FirstLineStart( const idStr& text )
@@ -347,6 +349,15 @@ static idStr DaedalusKeysUsed()
 			used += "; ";
 		}
 		used += va( "the style %s", doc.styles[s].name.c_str() );
+	}
+	for( int l = 0; l < doc.looks.Num(); l++ )
+	{
+		if( used.Length() )
+		{
+			used += "; ";
+		}
+		const int parent = doc.looks[l].parent;
+		used += va( "%s: state %s", parent >= 0 && parent < doc.windows.Num() ? doc.windows[parent].name.c_str() : "?", doc.looks[l].name.c_str() );
 	}
 	return used;
 }
@@ -930,6 +941,20 @@ void RenderOffscreen()
 	if( preview == NULL )
 	{
 		return;
+	}
+	// 3.9d2: the state being looked at, shown on its window (look_<window> = hover...)
+	{
+		static idStr shownOn;
+		const idStr on = shownState.Length() > 0 && shownWindow >= 0 && shownWindow < doc.windows.Num() ? doc.windows[shownWindow].name : "";
+		if( shownOn.Length() > 0 && shownOn.Icmp( on ) != 0 )
+		{
+			preview->SetStateString( va( "look_%s", shownOn.c_str() ), "" );
+		}
+		if( on.Length() > 0 )
+		{
+			preview->SetStateString( va( "look_%s", on.c_str() ), shownState );
+		}
+		shownOn = on;
 	}
 	// 3.9d1: the pretend game values, every frame (over what the GUI's own scripts set)
 	if( doc.pretend.Num() > 0 )
@@ -1695,6 +1720,7 @@ static const char* const commonKeys[][2] =
 	{ "corners", "Rounds its corners: the radius. Daedalus GUIs only" },
 	{ "slice", "Its picture's edges that keep their size: left, top, right, bottom, in the picture's pixels. Daedalus GUIs only" },
 	{ "slicescale", "How big those edges are drawn: GUI units a pixel (1 as they are)" },
+	{ "statetime", "How long its states (hover, pressed...) take to fade in and out, in ms. Daedalus GUIs only" },
 	{ "mask", "1: its text and the windows inside it are cut to its shape (its rounded corners too); a picture: and to where the picture is solid (on the screen). Daedalus GUIs only" },
 	{ "visible", "1 shows it, 0 hides it until something shows it" },
 	{ "backcolor", "The colour behind it: red, green, blue, see-through (0 to 1)" },
@@ -2601,6 +2627,155 @@ static bool DrawLook( int window )
 	return changed;
 }
 
+/*
+===============================================================================
+
+	States (3.9d2)
+
+===============================================================================
+*/
+
+// what a state can change, in the order the panel shows them
+static const char* const lookKeys[][2] =
+{
+	{ "backcolor", "Colour" },
+	{ "forecolor", "Text colour" },
+	{ "bordercolor", "Border colour" },
+	{ "matcolor", "Picture tint" },
+	{ "textscale", "Text size" },
+	{ NULL, NULL }
+};
+
+bool SetState( int window, const char* look, const char* key, const char* value )
+{
+	if( window < 0 || window >= doc.windows.Num() || !IsDaedalusFile() || idWindow::LookFromWord( look ) < 0 )
+	{
+		return false;
+	}
+	Remember();
+	const bool done = GuiDoc::SetLookValue( doc, window, look, key, value );
+	Changed();
+	return done;
+}
+
+void ShowState( int window, const char* look )
+{
+	shownWindow = window;
+	shownState = look != NULL && idWindow::LookFromWord( look ) >= 0 ? look : "";
+}
+
+static bool DrawStates( int window )
+{
+	if( !IsDaedalusFile() )
+	{
+		return false;
+	}
+	ImGui::Spacing();
+	ImGui::TextDisabled( "When it's" );
+	UI::Tip( "How it looks while the mouse is over it, while it's pressed, while it has the gamepad's or keyboard's focus, or while it can't be pressed. The canvas shows the one you pick" );
+	static const char* const words[] = { "Normal", "Hover", "Pressed", "Focused", "Can't press" };
+	static const char* const looks[] = { "", "hover", "pressed", "focused", "disabled" };
+	int current = 0;
+	for( int i = 1; i < 5; i++ )
+	{
+		if( shownWindow == window && shownState.Icmp( looks[i] ) == 0 )
+		{
+			current = i;
+		}
+	}
+	for( int i = 0; i < 5; i++ )
+	{
+		if( i > 0 )
+		{
+			ImGui::SameLine();
+		}
+		const bool has = i > 0 && GuiDoc::FindLook( doc, window, looks[i] ) >= 0;
+		if( ImGui::RadioButton( va( "%s%s##state%d", words[i], has ? "*" : "", i ), current == i ) )
+		{
+			ShowState( window, looks[i] );
+			current = i;
+		}
+	}
+	bool changed = false;
+	if( current > 0 )
+	{
+		const int look = GuiDoc::FindLook( doc, window, looks[current] );
+		for( int k = 0; lookKeys[k][0] != NULL && !changed; k++ )
+		{
+			ImGui::PushID( k );
+			const GuiDoc::setting_t* own = look >= 0 ? GuiDoc::FindSetting( doc.looks[look], lookKeys[k][0] ) : NULL;
+			const GuiDoc::setting_t* normal = GuiDoc::Effective( doc, window, lookKeys[k][0] );
+			const char* from = own != NULL ? own->value.c_str() : normal != NULL ? normal->value.c_str() : "";
+			idStr words = from;
+			words.StripQuotes();
+			if( idStr::Icmp( lookKeys[k][0], "textscale" ) == 0 )
+			{
+				float v = words.Length() ? ( float )atof( words ) : 0.25f;
+				ImGui::SetNextItemWidth( 10.0f * ImGui::GetFontSize() );
+				ImGui::SliderFloat( lookKeys[k][1], &v, 0.1f, 2.0f, own != NULL ? "%.2f" : "as normal" );
+				if( ImGui::IsItemDeactivatedAfterEdit() )
+				{
+					changed = SetState( window, looks[current], lookKeys[k][0], va( "%g", v ) );
+				}
+			}
+			else
+			{
+				float c[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+				if( words.Length() )
+				{
+					sscanf( words.c_str(), "%f , %f , %f , %f", &c[0], &c[1], &c[2], &c[3] );
+				}
+				if( own == NULL )
+				{
+					ImGui::PushStyleVar( ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f );
+				}
+				ImGui::ColorEdit4( lookKeys[k][1], c, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar );
+				if( own == NULL )
+				{
+					ImGui::PopStyleVar();
+				}
+				if( ImGui::IsItemDeactivatedAfterEdit() )
+				{
+					changed = SetState( window, looks[current], lookKeys[k][0], va( "%g, %g, %g, %g", c[0], c[1], c[2], c[3] ) );
+				}
+			}
+			if( own != NULL && !changed )
+			{
+				ImGui::SameLine();
+				if( ImGui::SmallButton( ICON_CLOSE ) )
+				{
+					changed = SetState( window, looks[current], lookKeys[k][0], "" );
+				}
+				UI::Tip( "As it normally is" );
+			}
+			ImGui::PopID();
+		}
+		if( !changed && current == 4 )
+		{
+			const GuiDoc::setting_t* ne = GuiDoc::Effective( doc, window, "noevents" );
+			bool off = ne != NULL && ne->value == "1";
+			if( ImGui::Checkbox( "Can't be pressed now", &off ) )
+			{
+				changed = SetArrange( window, "noevents", off ? "1" : "" );
+			}
+			UI::Tip( "Turns it off (noevents 1). At Understand, its noevents can follow a game value, so it turns off by itself: no ammo, nothing to buy" );
+		}
+	}
+	if( !changed && GuiDoc::FindLook( doc, window, "hover" ) + GuiDoc::FindLook( doc, window, "pressed" ) + GuiDoc::FindLook( doc, window, "focused" ) + GuiDoc::FindLook( doc, window, "disabled" ) > -4 )
+	{
+		const GuiDoc::setting_t* st = GuiDoc::Effective( doc, window, "statetime" );
+		int ms = st != NULL ? atoi( st->value ) : 0;
+		ImGui::SetNextItemWidth( 10.0f * ImGui::GetFontSize() );
+		ImGui::SliderInt( "Fade##statetime", &ms, 0, 500, ms > 0 ? "%d ms" : "At once" );
+		if( ImGui::IsItemDeactivatedAfterEdit() )
+		{
+			changed = SetArrange( window, "statetime", ms > 0 ? va( "%d", ms ) : "" );
+		}
+		UI::Tip( "How long its colours and text size take to change between states" );
+	}
+	return changed;
+}
+
 // a window a container places: its share of spare room, and its place in the order
 static bool DrawArranged( int window )
 {
@@ -2685,6 +2860,11 @@ static void DrawSettings( float width )
 		return;
 	}
 	if( DrawLook( selected ) )
+	{
+		ImGui::EndChild();
+		return;
+	}
+	if( DrawStates( selected ) )
 	{
 		ImGui::EndChild();
 		return;
@@ -3306,6 +3486,36 @@ static void EditorGuiLayout_f( const idCmdArgs& args )
 	uiManager->DeAlloc( gui );
 }
 
+// editorGuiState <window> <hover|pressed|focused|disabled> <key> <value|none>
+static void EditorGuiState_f( const idCmdArgs& args )
+{
+	const int window = args.Argc() > 4 ? WindowArg( args.Argv( 1 ) ) : -1;
+	if( window < 0 )
+	{
+		common->Printf( "usage: editorGuiState <window> <hover|pressed|focused|disabled> <key> <value|none>\n" );
+		return;
+	}
+	const idStr value = idStr::Icmp( args.Argv( 4 ), "none" ) == 0 ? idStr( "" ) : CommandText( args, 4 );
+	if( !SetState( window, args.Argv( 2 ), args.Argv( 3 ), value ) )
+	{
+		common->Printf( "gui: %s can't have that state\n", args.Argv( 1 ) );
+		return;
+	}
+	const int look = GuiDoc::FindLook( doc, window, args.Argv( 2 ) );
+	common->Printf( "gui: %s when %s: %d settings\n", args.Argv( 1 ), args.Argv( 2 ), look >= 0 ? doc.looks[look].settings.Num() : 0 );
+}
+
+// editorGuiShowState <window> <hover|pressed|focused|disabled|normal>: what the canvas shows
+static void EditorGuiShowState_f( const idCmdArgs& args )
+{
+	const int window = args.Argc() > 2 ? WindowArg( args.Argv( 1 ) ) : -1;
+	if( window >= 0 )
+	{
+		ShowState( window, args.Argv( 2 ) );
+		common->Printf( "gui: showing %s %s\n", args.Argv( 1 ), shownState.Length() ? shownState.c_str() : "normal" );
+	}
+}
+
 // editorGuiPretend <name> <value|none>
 static void EditorGuiPretend_f( const idCmdArgs& args )
 {
@@ -3663,6 +3873,8 @@ void RegisterCommands()
 	cmdSystem->AddCommand( "editorGuiUseAsHud", EditorGuiUseAsHud_f, CMD_FL_SYSTEM, "makes the open GUI the level's HUD" );
 	cmdSystem->AddCommand( "editorGuiLayout", EditorGuiLayout_f, CMD_FL_SYSTEM, "editorGuiLayout [width/height]: prints the saved GUI's windows laid out at that shape" );
 	cmdSystem->AddCommand( "editorGuiClassic", EditorGuiClassic_f, CMD_FL_SYSTEM, "editorGuiClassic [0|1]: a Daedalus GUI or classic" );
+	cmdSystem->AddCommand( "editorGuiState", EditorGuiState_f, CMD_FL_SYSTEM, "editorGuiState <window> <hover|pressed|focused|disabled> <key> <value|none>: its look in a state" );
+	cmdSystem->AddCommand( "editorGuiShowState", EditorGuiShowState_f, CMD_FL_SYSTEM, "editorGuiShowState <window> <state|normal>: the canvas shows it in that state" );
 	cmdSystem->AddCommand( "editorGuiPretend", EditorGuiPretend_f, CMD_FL_SYSTEM, "editorGuiPretend <name> <value|none>: a game value the preview pretends" );
 	cmdSystem->AddCommand( "editorGuiValues", EditorGuiValues_f, CMD_FL_SYSTEM, "lists the game values the open GUI reads, and what's pretended" );
 	cmdSystem->AddCommand( "editorGuiStyleNew", EditorGuiStyleNew_f, CMD_FL_SYSTEM, "editorGuiStyleNew <name> [window]: a style, with the window's looks (which then uses it)" );

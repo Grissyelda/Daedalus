@@ -95,6 +95,7 @@ struct doc_t
 	idList<window_t>	windows;	// in file order; the first is the top one (usually Desktop)
 	idList<window_t>	styles;		// 3.9c5: styleDef Name { key value ... }, before the windows (kind "styleDef", settings only)
 	idList<window_t>	pretend;	// 3.9d1: none or one pretendDef { name "value" ... }: game values for previews, never played
+	idList<window_t>	looks;		// 3.9d2: state <hover|pressed|focused|disabled> { key value } in a window (parent: its window)
 	idStr				error;		// what couldn't be read, with its line
 	int					errorLine = 0;
 };
@@ -163,6 +164,11 @@ void				ReadValues( const doc_t& doc, idStrList& names );
 idStr				PretendValue( const doc_t& doc, const char* name );
 // "" or NULL takes the pretend value away (and the block with the last one)
 bool				SetPretend( doc_t& doc, const char* name, const char* value );
+
+// 3.9d2 states: a window's look while hovered, pressed, focused or disabled (a state block in it)
+int					FindLook( const doc_t& doc, int window, const char* look );
+// a key's value in a state ("" or NULL takes it away, and the block with the last one)
+bool				SetLookValue( doc_t& doc, int window, const char* look, const char* key, const char* value );
 
 }
 }

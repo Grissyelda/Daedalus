@@ -14,7 +14,7 @@ styleDef Panel
 style	"Panel"
 Editor: saved guis/styles.gui
 Wrote screenshots/
-it can't be classic while it uses Press: corners; CardA: style; CardB: style; CardC: style; the style Panel
+it can't be classic while it uses Press: corners; Press: statetime; CardA: style; CardB: style; CardC: style; the style Panel; Press: state hover; Press: state pressed
 # CardC's own colour gives way; the style taken away
 gui: CardC gave up 1 looks for its style's
 gui: the style Panel is gone

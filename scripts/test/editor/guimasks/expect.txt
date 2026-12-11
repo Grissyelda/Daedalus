@@ -4,7 +4,7 @@ gui: Inner mask = 1
 gui: Ring mask = "guis/assets/test/ring"
 Editor: saved guis/masks.gui
 Wrote screenshots/
-it can't be classic while it uses Press: corners; Round: corners; Round: mask
+it can't be classic while it uses Press: corners; Press: statetime; Round: corners; Round: mask
 !Couldn't load image: guis/assets/test/frame
 !Couldn't load image: guis/assets/test/ring
 !signal caught
