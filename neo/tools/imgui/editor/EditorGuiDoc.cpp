@@ -385,24 +385,36 @@ static bool ReadWindow( reader_t& r, int parent, int depth )
 	return ReadBody( r, index );
 }
 
-// 3.9c5: styleDef Name { settings }
-static bool ReadStyle( reader_t& r )
+// 3.9c5: styleDef Name { settings }; 3.9d1: pretendDef { settings } (no name)
+static bool ReadStyle( reader_t& r, idList<window_t>& list, bool named )
 {
 	const token_t& kind = r.tokens[r.at];
-	if( r.at + 2 >= r.tokens.Num() || !r.Is( r.at + 2, "{" ) )
+	const int brace = r.at + ( named ? 2 : 1 );
+	if( brace >= r.tokens.Num() || !r.Is( brace, "{" ) )
 	{
-		return r.Fail( "a styleDef needs a name and a {", kind.line );
+		return r.Fail( named ? "a styleDef needs a name and a {" : "a pretendDef needs a {", kind.line );
 	}
-	const int index = r.doc->styles.Num();
-	window_t& w = r.doc->styles.Alloc();
+	if( !named && list.Num() > 0 )
+	{
+		return r.Fail( "only one pretendDef", kind.line );
+	}
+	const int index = list.Num();
+	window_t& w = list.Alloc();
 	w.kind = r.Text( kind );
-	w.name = r.Text( r.tokens[r.at + 1] );
-	w.name.StripQuotes();
+	if( named )
+	{
+		w.name = r.Text( r.tokens[r.at + 1] );
+		w.name.StripQuotes();
+	}
+	else
+	{
+		w.name = "pretend";
+	}
 	w.start = kind.start;
 	w.line = kind.line;
-	w.open = r.tokens[r.at + 2].start;
-	r.at += 3;
-	r.list = &r.doc->styles;
+	w.open = r.tokens[brace].start;
+	r.at = brace + 1;
+	r.list = &list;
 	r.style = true;
 	const bool ok = ReadBody( r, index );
 	r.list = &r.doc->windows;
@@ -577,6 +589,7 @@ bool Parse( doc_t& doc, const char* text )
 	doc.text = text;
 	doc.windows.Clear();
 	doc.styles.Clear();
+	doc.pretend.Clear();
 	doc.error.Clear();
 	doc.errorLine = 0;
 	reader_t r;
@@ -595,9 +608,10 @@ bool Parse( doc_t& doc, const char* text )
 			}
 			continue;
 		}
-		if( t.kind == TOKEN_WORD && r.Text( t ) == "styleDef" )
+		if( t.kind == TOKEN_WORD && ( r.Text( t ) == "styleDef" || r.Text( t ) == "pretendDef" ) )
 		{
-			if( !ReadStyle( r ) )
+			const bool named = r.Text( t ) == "styleDef";
+			if( !ReadStyle( r, named ? doc.styles : doc.pretend, named ) )
 			{
 				break;
 			}
@@ -1035,6 +1049,103 @@ bool RenameStyle( doc_t& doc, int style, const char* name )
 		}
 	}
 	return true;
+}
+
+/*
+===============================================================================
+
+	Pretend game values (3.9d1)
+
+===============================================================================
+*/
+
+void ReadValues( const doc_t& doc, idStrList& names )
+{
+	names.Clear();
+	const char* text = doc.text.c_str();
+	for( const char* at = strstr( text, "gui::" ); at != NULL; at = strstr( at + 5, "gui::" ) )
+	{
+		idStr name;
+		for( const char* c = at + 5; *c != '\0' && ( idStr::CharIsAlpha( *c ) || idStr::CharIsNumeric( *c ) || *c == '_' ); c++ )
+		{
+			name += *c;
+		}
+		if( name.Length() > 0 )
+		{
+			name.ToLower();
+			names.AddUnique( name );
+		}
+	}
+	for( int i = 0; doc.pretend.Num() > 0 && i < doc.pretend[0].settings.Num(); i++ )
+	{
+		idStr name = doc.pretend[0].settings[i].key;
+		name.ToLower();
+		names.AddUnique( name );
+	}
+}
+
+idStr PretendValue( const doc_t& doc, const char* name )
+{
+	const setting_t* s = doc.pretend.Num() > 0 ? FindSetting( doc.pretend[0], name ) : NULL;
+	if( s == NULL )
+	{
+		return "";
+	}
+	idStr v = s->value;
+	v.StripQuotes();
+	return v;
+}
+
+bool SetPretend( doc_t& doc, const char* name, const char* value )
+{
+	if( !IsName( name ) )
+	{
+		return false;
+	}
+	const bool none = value == NULL || value[0] == '\0';
+	if( none )
+	{
+		if( doc.pretend.Num() == 0 || !RemoveSettingIn( doc, doc.pretend[0], name ) )
+		{
+			return true;
+		}
+		if( doc.pretend[0].settings.Num() == 0 )
+		{
+			// the empty block goes too, with the blank line after it
+			const window_t& p = doc.pretend[0];
+			int end = p.close + 1;
+			for( int lines = 0; end < doc.text.Length() && lines < 2; end++ )
+			{
+				const char c = doc.text[end];
+				if( c == '\n' )
+				{
+					lines++;
+				}
+				else if( c != ' ' && c != '\t' && c != '\r' )
+				{
+					break;
+				}
+			}
+			return Replace( doc, p.start, end, "" );
+		}
+		return true;
+	}
+	idStr quoted = value;
+	quoted.Replace( "\"", "'" );
+	quoted = va( "\"%s\"", quoted.c_str() );
+	if( doc.pretend.Num() == 0 )
+	{
+		// before the windows, after any styles
+		const char* eol = LineEnd( doc );
+		const int at = doc.styles.Num() > 0 ? doc.styles[doc.styles.Num() - 1].close + 1 : ( doc.windows.Num() > 0 ? doc.windows[0].start : doc.text.Length() );
+		const idStr block = doc.styles.Num() > 0 ? va( "%s%s// pretend game values, for previews in the editor: the game never reads them%spretendDef%s{%s}", eol, eol, eol, eol, eol ) :
+							va( "// pretend game values, for previews in the editor: the game never reads them%spretendDef%s{%s}%s%s", eol, eol, eol, eol, eol );
+		if( !Replace( doc, at, at, block ) || doc.pretend.Num() == 0 )
+		{
+			return false;
+		}
+	}
+	return SetValueIn( doc, doc.pretend[0], name, quoted );
 }
 
 idStr FreeName( const doc_t& doc, const char* base )

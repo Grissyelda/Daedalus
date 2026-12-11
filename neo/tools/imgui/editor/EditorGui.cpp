@@ -931,6 +931,18 @@ void RenderOffscreen()
 	{
 		return;
 	}
+	// 3.9d1: the pretend game values, every frame (over what the GUI's own scripts set)
+	if( doc.pretend.Num() > 0 )
+	{
+		const GuiDoc::window_t& p = doc.pretend[0];
+		for( int i = 0; i < p.settings.Num(); i++ )
+		{
+			idStr value = p.settings[i].value;
+			value.StripQuotes();
+			preview->SetStateString( p.settings[i].key, value );
+		}
+		preview->StateChanged( now );
+	}
 	// drawn into an image of its own, the whole GUI screen (640 x 480) filling it
 	previewWidth = EDITOR_CAPTURE_WIDTH;
 	previewHeight = EDITOR_CAPTURE_HEIGHT;
@@ -1249,9 +1261,158 @@ static void DrawStyleList()
 	ImGui::Separator();
 }
 
+/*
+===============================================================================
+
+	Pretend game values (3.9d1)
+
+===============================================================================
+*/
+
+// what the game sets, in plain words, and a number's usual range
+struct gameValue_t
+{
+	const char*	name;
+	const char*	words;
+	float		low, high;	// both 0: words, not a number
+};
+static const gameValue_t gameValues[] =
+{
+	{ "player_health", "Health", 0, 100 },
+	{ "player_maxhealth", "Most health", 0, 200 },
+	{ "player_armor", "Armor", 0, 100 },
+	{ "player_maxarmor", "Most armor", 0, 200 },
+	{ "player_stamina", "Stamina (0 to 100)", 0, 100 },
+	{ "player_ammo", "Ammo in the weapon", 0, 60 },
+	{ "player_clips", "Ammo's clips", 0, 10 },
+	{ "player_totalammo", "All the weapon's ammo", 0, 300 },
+	{ "player_allammo", "Ammo, as the game writes it (\"12/48\")", 0, 0 },
+	{ "player_clip_low", "Clip low (1 or 0)", 0, 1 },
+	{ "player_clip_empty", "Clip empty (1 or 0)", 0, 1 },
+	{ "player_ammo_empty", "Out of ammo (1 or 0)", 0, 1 },
+	{ "player_hr", "Heart rate", 40, 180 },
+	{ "player_powerup", "A power-up's on (1 or 0)", 0, 1 },
+	{ "player_poweruptime", "Power-up's time left", 0, 30 },
+	{ "message", "A message", 0, 0 },
+	{ NULL, NULL, 0, 0 }
+};
+
+static const gameValue_t* GameValue( const char* name )
+{
+	for( int i = 0; gameValues[i].name != NULL; i++ )
+	{
+		if( idStr::Icmp( name, gameValues[i].name ) == 0 )
+		{
+			return &gameValues[i];
+		}
+	}
+	return NULL;
+}
+
+bool SetPretend( const char* name, const char* value )
+{
+	if( !open )
+	{
+		return false;
+	}
+	Remember();
+	const bool done = GuiDoc::SetPretend( doc, name, value );
+	Changed();
+	return done;
+}
+
+static char pretendNewName[64];
+
+static void DrawPretend()
+{
+	idStrList names;
+	GuiDoc::ReadValues( doc, names );
+	ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ( doc.pretend.Num() > 0 ? ImGuiTreeNodeFlags_DefaultOpen : 0 );
+	const bool show = ImGui::TreeNodeEx( va( "Pretend values (%d)##pretend", names.Num() ), flags );
+	UI::Tip( "Game values the GUI reads, pretended so you can see it as it would look: health at 10 for the low-health HUD. Saved with the GUI for previews only: the game never reads them" );
+	if( !show )
+	{
+		return;
+	}
+	for( int i = 0; i < names.Num(); i++ )
+	{
+		ImGui::PushID( i );
+		const gameValue_t* known = GameValue( names[i] );
+		const idStr value = GuiDoc::PretendValue( doc, names[i] );
+		const bool pretending = GuiDoc::PretendValue( doc, names[i] ).Length() > 0 || ( doc.pretend.Num() > 0 && GuiDoc::FindSetting( doc.pretend[0], names[i] ) != NULL );
+		ImGui::TextUnformatted( known != NULL ? known->words : names[i].c_str() );
+		if( ImGui::IsItemHovered() )
+		{
+			ImGui::SetTooltip( "gui::%s", names[i].c_str() );
+		}
+		ImGui::SetNextItemWidth( -ImGui::GetFrameHeight() - 4.0f );
+		bool changed = false;
+		if( known != NULL && known->high > known->low )
+		{
+			float v = pretending ? ( float )atof( value ) : known->low;
+			const bool whole = known->high - known->low >= 1.0f;
+			ImGui::SliderFloat( "##v", &v, known->low, known->high, pretending ? ( whole ? "%.0f" : "%.2f" ) : "as the game sets it" );
+			if( ImGui::IsItemDeactivatedAfterEdit() )
+			{
+				changed = SetPretend( names[i], whole ? va( "%d", ( int )idMath::Floor( v + 0.5f ) ) : va( "%g", v ) );
+			}
+		}
+		else
+		{
+			char text[256];
+			idStr::Copynz( text, value, sizeof( text ) );
+			if( ImGui::InputTextWithHint( "##v", "as the game sets it", text, sizeof( text ), ImGuiInputTextFlags_EnterReturnsTrue ) )
+			{
+				changed = SetPretend( names[i], text );
+			}
+		}
+		if( !changed && pretending )
+		{
+			ImGui::SameLine();
+			if( ImGui::SmallButton( ICON_CLOSE ) )
+			{
+				changed = SetPretend( names[i], "" );
+			}
+			UI::Tip( "Stop pretending: as the game sets it" );
+		}
+		ImGui::PopID();
+		if( changed )
+		{
+			break;	// read again next frame
+		}
+	}
+	// one the file doesn't read yet (a script may build its name)
+	ImGui::SetNextItemWidth( -1 );
+	if( ImGui::BeginCombo( "##pretendnew", "Pretend another" ) )
+	{
+		for( int i = 0; gameValues[i].name != NULL; i++ )
+		{
+			if( names.FindIndex( gameValues[i].name ) < 0 && ImGui::Selectable( gameValues[i].words ) )
+			{
+				SetPretend( gameValues[i].name, gameValues[i].high > gameValues[i].low ? va( "%g", gameValues[i].high * 0.5f ) : "text" );
+			}
+		}
+		ImGui::Separator();
+		ImGui::SetNextItemWidth( -1 );
+		if( ImGui::InputTextWithHint( "##pretendname", "or a name: gui::...", pretendNewName, sizeof( pretendNewName ), ImGuiInputTextFlags_EnterReturnsTrue ) )
+		{
+			idStr name = pretendNewName;
+			name.StripLeading( "gui::" );
+			if( SetPretend( name, "1" ) )
+			{
+				pretendNewName[0] = '\0';
+			}
+		}
+		ImGui::EndCombo();
+	}
+	ImGui::TreePop();
+	ImGui::Separator();
+}
+
 static void DrawTree( float width )
 {
 	ImGui::BeginChild( "##guitree", ImVec2( width, 0 ), true );
+	DrawPretend();
 	DrawStyleList();
 	if( doc.windows.Num() > 0 )
 	{
@@ -3145,6 +3306,38 @@ static void EditorGuiLayout_f( const idCmdArgs& args )
 	uiManager->DeAlloc( gui );
 }
 
+// editorGuiPretend <name> <value|none>
+static void EditorGuiPretend_f( const idCmdArgs& args )
+{
+	if( args.Argc() < 3 )
+	{
+		common->Printf( "usage: editorGuiPretend <name> <value|none>\n" );
+		return;
+	}
+	idStr name = args.Argv( 1 );
+	name.StripLeading( "gui::" );
+	const idStr value = idStr::Icmp( args.Argv( 2 ), "none" ) == 0 ? idStr( "" ) : CommandText( args, 2 );
+	if( !SetPretend( name, value ) )
+	{
+		common->Printf( "gui: can't pretend %s\n", name.c_str() );
+		return;
+	}
+	common->Printf( value.Length() ? "gui: pretending %s is %s\n" : "gui: %s is as the game sets it%s\n", name.c_str(), value.c_str() );
+}
+
+static void EditorGuiValues_f( const idCmdArgs& args )
+{
+	idStrList names;
+	GuiDoc::ReadValues( doc, names );
+	for( int i = 0; i < names.Num(); i++ )
+	{
+		const gameValue_t* known = GameValue( names[i] );
+		const idStr value = GuiDoc::PretendValue( doc, names[i] );
+		common->Printf( "gui value %s (%s): %s\n", names[i].c_str(), known != NULL ? known->words : "the GUI's own", value.Length() ? va( "pretending %s", value.c_str() ) : "as the game sets it" );
+	}
+	common->Printf( "%d values\n", names.Num() );
+}
+
 static int StyleArg( const char* name )
 {
 	const int s = GuiDoc::FindStyle( doc, name );
@@ -3470,6 +3663,8 @@ void RegisterCommands()
 	cmdSystem->AddCommand( "editorGuiUseAsHud", EditorGuiUseAsHud_f, CMD_FL_SYSTEM, "makes the open GUI the level's HUD" );
 	cmdSystem->AddCommand( "editorGuiLayout", EditorGuiLayout_f, CMD_FL_SYSTEM, "editorGuiLayout [width/height]: prints the saved GUI's windows laid out at that shape" );
 	cmdSystem->AddCommand( "editorGuiClassic", EditorGuiClassic_f, CMD_FL_SYSTEM, "editorGuiClassic [0|1]: a Daedalus GUI or classic" );
+	cmdSystem->AddCommand( "editorGuiPretend", EditorGuiPretend_f, CMD_FL_SYSTEM, "editorGuiPretend <name> <value|none>: a game value the preview pretends" );
+	cmdSystem->AddCommand( "editorGuiValues", EditorGuiValues_f, CMD_FL_SYSTEM, "lists the game values the open GUI reads, and what's pretended" );
 	cmdSystem->AddCommand( "editorGuiStyleNew", EditorGuiStyleNew_f, CMD_FL_SYSTEM, "editorGuiStyleNew <name> [window]: a style, with the window's looks (which then uses it)" );
 	cmdSystem->AddCommand( "editorGuiStyle", EditorGuiStyle_f, CMD_FL_SYSTEM, "editorGuiStyle <window> <style|none>: the style a window uses" );
 	cmdSystem->AddCommand( "editorGuiStyleSet", EditorGuiStyleSet_f, CMD_FL_SYSTEM, "editorGuiStyleSet <style> <key> <value>" );

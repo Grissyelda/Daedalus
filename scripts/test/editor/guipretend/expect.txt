@@ -1,0 +1,18 @@
+# the HUD template reads health and ammo: listed in plain words, as the game sets them
+gui value player_health (Health): as the game sets it
+# pretended, a value of the GUI's own too
+gui: pretending player_health is 10
+gui: pretending player_ammo is 3
+gui value player_health (Health): pretending 10
+gui value my_own_value (the GUI's own): pretending Hello
+# saved before the windows, marked as never read by the game
+pretendDef
+player_health	"10"
+Editor: saved guis/pretend.gui
+Wrote screenshots/
+# let go: the block goes with the last one
+gui: player_health is as the game sets it
+gui value player_health (Health): as the game sets it
+!no style
+!signal caught
+!Sys_Error

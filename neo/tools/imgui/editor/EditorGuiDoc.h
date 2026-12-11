@@ -94,6 +94,7 @@ struct doc_t
 	idStr				text;
 	idList<window_t>	windows;	// in file order; the first is the top one (usually Desktop)
 	idList<window_t>	styles;		// 3.9c5: styleDef Name { key value ... }, before the windows (kind "styleDef", settings only)
+	idList<window_t>	pretend;	// 3.9d1: none or one pretendDef { name "value" ... }: game values for previews, never played
 	idStr				error;		// what couldn't be read, with its line
 	int					errorLine = 0;
 };
@@ -155,6 +156,13 @@ bool				RemoveStyle( doc_t& doc, int style );
 bool				RenameStyle( doc_t& doc, int style, const char* name );
 // a name no style has yet
 idStr				FreeStyleName( const doc_t& doc, const char* base );
+
+// 3.9d1 pretend game values: the gui:: values the file reads (in the order first read), and what the
+// preview pretends each is ("" for nothing: as the game leaves it)
+void				ReadValues( const doc_t& doc, idStrList& names );
+idStr				PretendValue( const doc_t& doc, const char* name );
+// "" or NULL takes the pretend value away (and the block with the last one)
+bool				SetPretend( doc_t& doc, const char* name, const char* value );
 
 }
 }

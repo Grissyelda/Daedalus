@@ -92,6 +92,8 @@ bool		UpdateStyleFrom( int window );
 // the window's own settings its style also has are taken away (it looks like its style)
 int			ClearOverrides( int window );
 void		SelectStyle( int style );
+// 3.9d1: a game value the preview pretends ("" or NULL: as the game sets it); saved with the GUI
+bool		SetPretend( const char* name, const char* value );
 bool		PutOnWall( const idVec3* point = NULL, const idVec3* normal = NULL );
 
 }

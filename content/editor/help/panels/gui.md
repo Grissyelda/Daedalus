@@ -84,6 +84,12 @@ On the screen, a picked row, column or grid shows its places, numbered in order.
 
 A row, column or grid follows a wider screen like any window, and places its windows again in the room it then has.
 
+## Pretend game values
+
+A HUD shows what the game tells it: health, armor, ammo. In the editor there's no game running, so **Pretend values** at the top of the window list lets you pretend. Every value the GUI reads is listed in plain words; drag **Health** to 10 to see the low-health HUD, or type a message to see how it fits. **Pretend another** adds one the GUI doesn't read yet, or one of your own.
+
+Pretend values are saved with the GUI, for previews only: the game never reads them, and the HUD shows the real values when you play. Press the cross beside one to stop pretending it.
+
 ## Cutting to a shape
 
 Tick **Cut what's inside to its shape** under **Look**, and a window's text and the windows inside it show only inside it, rounded corners and all. Give a window big round corners and put a picture inside it for a round portrait; or let a long list run inside a panel without spilling over its edges. A window cut inside another is cut to both.
