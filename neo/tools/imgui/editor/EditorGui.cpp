@@ -322,6 +322,23 @@ static idStr DaedalusKeysUsed()
 				used += va( "%s: %s", doc.windows[w].name.c_str(), daedalusKeys[k] );
 			}
 		}
+		// a TrueType font (Inter, or one brought in): stock DOOM 3 can't read it
+		const GuiDoc::setting_t* font = GuiDoc::FindSetting( doc.windows[w], "font" );
+		if( font != NULL )
+		{
+			idStr name = font->value;
+			name.StripQuotes();
+			name.StripLeading( "fonts/" );
+			idStr path;
+			if( idFont::TrueTypeSource( name, path ) )
+			{
+				if( used.Length() )
+				{
+					used += "; ";
+				}
+				used += va( "%s: the font %s", doc.windows[w].name.c_str(), name.c_str() );
+			}
+		}
 	}
 	for( int s = 0; s < doc.styles.Num(); s++ )
 	{

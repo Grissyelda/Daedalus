@@ -10,6 +10,8 @@ gui: Title's font is my_font
 gui: Words's font is inter_semibold
 gui: Words's font is inter
 "fonts/my_font"
+# a font brought in is Daedalus's own: a classic file can't have it
+it can't be classic while it uses Title: the font my_font; Press: corners
 # the game makes both into distance-field fonts
 Made font inter from editor/fonts/Inter-Regular.ttf
 Made font my_font from fonts/my_font.ttf
