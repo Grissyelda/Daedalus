@@ -1,0 +1,5 @@
+# the level's HUD is the GUI: drawn in the game, a screenshot taken
+SpawnPlayer: 0
+Wrote screenshots/
+!signal caught
+!Sys_Error

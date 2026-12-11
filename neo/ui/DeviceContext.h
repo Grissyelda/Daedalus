@@ -73,6 +73,10 @@ public:
 	// slice: the picture's edges that keep their size (left, top, right, bottom, in its pixels), drawn
 	// sliceScale GUI units a pixel; the middle stretches
 	void				DrawNineSlice( float x, float y, float w, float h, const idMaterial* mat, const idVec4& color, const idVec4& slice, float sliceScale );
+	// Daedalus (3.9c6): until the matching PopMask, everything drawn is cut to a rounded rectangle
+	// (masks inside masks cut to both). Done on the polygons, so it works wherever the GUI is drawn
+	void				PushMask( float x, float y, float w, float h, float radius );
+	void				PopMask();
 
 	int					CharWidth( const char c, float scale );
 	int					TextWidth( const char* text, float scale, int limit );
@@ -190,6 +194,12 @@ protected:
 	// Daedalus: a convex polygon (x, y, s, t), clipped to the clip rects and drawn transformed
 	void				DrawPolygon( idFixedWinding& w, const idMaterial* mat );
 	int					RoundedPoints( float x, float y, float w, float h, float radius, idVec2* points ) const;
+	struct mask_t
+	{
+		idPlane			planes[4 * 13];	// each facing in
+		int				numPlanes;
+	};
+	idList<mask_t>		masks;			// Daedalus: see PushMask
 	idVec3				origin;
 	bool				initialized;
 };

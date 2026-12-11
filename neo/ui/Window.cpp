@@ -128,6 +128,7 @@ void idWindow::CommonInit()
 	grow = 0.0f;
 	childSlots.Clear();
 	corners = 0.0f;
+	maskInside = false;
 	slice.Zero();
 	sliceScale = 1.0f;
 	matScalex = 1;
@@ -1542,6 +1543,11 @@ void idWindow::Redraw( float x, float y, bool hud )
 	{
 		dc->PushClipRect( clientRect );
 	}
+	// Daedalus (3.9c6): its text and children inside its shape
+	if( maskInside )
+	{
+		dc->PushMask( drawRect.x, drawRect.y, drawRect.w, drawRect.h, corners );
+	}
 
 	if( r_skipGuiShaders.GetInteger() < 5 )
 	{
@@ -1566,6 +1572,10 @@ void idWindow::Redraw( float x, float y, bool hud )
 		}
 	}
 
+	if( maskInside )
+	{
+		dc->PopMask();
+	}
 	// Put transforms back to what they were before the children were processed
 	dc->SetTransformInfo( oldOrg, oldTrans );
 
@@ -2772,6 +2782,12 @@ bool idWindow::ParseInternalVar( const char* _name, idTokenParser* src )
 		if( idStr::Icmp( _name, "grow" ) == 0 )
 		{
 			grow = src->ParseFloat();
+			return true;
+		}
+		// 3.9c6: what's drawn inside it (its own text, its children) cut to its shape
+		if( idStr::Icmp( _name, "mask" ) == 0 )
+		{
+			maskInside = src->ParseBool();
 			return true;
 		}
 		// looks (3.9c3)
@@ -4772,7 +4788,7 @@ bool idWindow::IsSimple()
 	}
 	// Daedalus: a simple window has no layout of its own, and isn't placed by a container
 	if( anchor != 0 || safeArea || arrange.layout != LAYOUT_NONE || grow != 0.0f || ( parent != NULL && parent->arrange.layout != LAYOUT_NONE ) ||
-			corners > 0.0f || slice.x > 0.0f || slice.y > 0.0f || slice.z > 0.0f || slice.w > 0.0f )
+			corners > 0.0f || maskInside || slice.x > 0.0f || slice.y > 0.0f || slice.z > 0.0f || slice.w > 0.0f )
 	{
 		return false;
 	}

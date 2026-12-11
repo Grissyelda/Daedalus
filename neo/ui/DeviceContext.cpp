@@ -312,6 +312,14 @@ window's transform, then drawn as a fan
 */
 void idDeviceContext::DrawPolygon( idFixedWinding& w, const idMaterial* shader )
 {
+	// cut to the masks
+	for( int m = 0; m < masks.Num() && w.GetNumPoints() >= 3; m++ )
+	{
+		for( int i = 0; i < masks[m].numPlanes && w.GetNumPoints() >= 3; i++ )
+		{
+			w.ClipInPlace( masks[m].planes[i] );
+		}
+	}
 	if( enableClipping )
 	{
 		idPlane p;
@@ -398,6 +406,55 @@ int idDeviceContext::RoundedPoints( float x, float y, float w, float h, float ra
 		}
 	}
 	return n;
+}
+
+/*
+================
+idDeviceContext::PushMask / PopMask
+
+Daedalus (3.9c6): the rounded rectangle's outline as planes facing in; it's convex, so a polygon
+clipped by each is what's inside it
+================
+*/
+void idDeviceContext::PushMask( float x, float y, float w, float h, float radius )
+{
+	mask_t& m = masks.Alloc();
+	m.numPlanes = 0;
+	idVec2 points[4 * 13];
+	const int n = radius > 0.0f ? RoundedPoints( x, y, w, h, radius, points ) : 4;
+	if( radius <= 0.0f )
+	{
+		points[0].Set( x, y );
+		points[1].Set( x + w, y );
+		points[2].Set( x + w, y + h );
+		points[3].Set( x, y + h );
+	}
+	const idVec2 middle( x + w * 0.5f, y + h * 0.5f );
+	for( int i = 0; i < n; i++ )
+	{
+		const idVec2& a = points[i];
+		const idVec2& b = points[( i + 1 ) % n];
+		idVec2 normal( -( b.y - a.y ), b.x - a.x );
+		if( normal.Normalize() < 0.0001f )
+		{
+			continue;	// two points in one place
+		}
+		if( normal * ( middle - a ) < 0.0f )
+		{
+			normal = -normal;
+		}
+		idPlane& p = m.planes[m.numPlanes++];
+		p.Normal().Set( normal.x, normal.y, 0.0f );
+		p.SetDist( normal * a );
+	}
+}
+
+void idDeviceContext::PopMask()
+{
+	if( masks.Num() > 0 )
+	{
+		masks.RemoveIndex( masks.Num() - 1 );
+	}
 }
 
 void idDeviceContext::DrawRoundedRect( float x, float y, float w, float h, float radius, const idVec4& color, const idMaterial* shader, float s0, float t0, float s1, float t1 )
@@ -513,6 +570,20 @@ void idDeviceContext::DrawNineSlice( float x, float y, float w, float h, const i
 
 void idDeviceContext::DrawStretchPic( float x, float y, float w, float h, float s1, float t1, float s2, float t2, const idMaterial* shader )
 {
+	if( masks.Num() > 0 )
+	{
+		// Daedalus: a quad inside a mask is a polygon cut to it (DrawPolygon turns it after)
+		idFixedWinding winding;
+		winding.AddPoint( idVec5( x, y, 0.0f, s1, t1 ) );
+		winding.AddPoint( idVec5( x + w, y, 0.0f, s2, t1 ) );
+		winding.AddPoint( idVec5( x + w, y + h, 0.0f, s2, t2 ) );
+		winding.AddPoint( idVec5( x, y + h, 0.0f, s1, t2 ) );
+		const bool clipping = enableClipping;
+		enableClipping = false;	// already cut to the clip rects, where they apply
+		DrawPolygon( winding, shader );
+		enableClipping = clipping;
+		return;
+	}
 	if( matIsIdentity )
 	{
 		renderSystem->DrawStretchPic( xOffset + x * xScale, yOffset + y * yScale, w * xScale, h * yScale, s1, t1, s2, t2, shader );

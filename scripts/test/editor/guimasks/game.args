@@ -1,0 +1,1 @@
++dmap testmaps/masks_test +map testmaps/masks_test +wait 90 +screenshot +wait 10

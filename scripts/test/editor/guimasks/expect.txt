@@ -1,0 +1,9 @@
+# masks, read by the game (saved, drawn, a screenshot taken)
+gui: Round mask = 1
+gui: Inner mask = 1
+Editor: saved guis/masks.gui
+Wrote screenshots/
+it can't be classic while it uses Press: corners; Round: corners; Round: mask
+!Couldn't load image: guis/assets/test/frame
+!signal caught
+!Sys_Error

@@ -287,7 +287,7 @@ static bool SetRect( int window, const idVec4& rect )
 ===============================================================================
 */
 
-static const char* const daedalusKeys[] = { "anchor", "safe", "layout", "gap", "padding", "columns", "align", "justify", "grow", "corners", "slice", "slicescale", "style", NULL };
+static const char* const daedalusKeys[] = { "anchor", "safe", "layout", "gap", "padding", "columns", "align", "justify", "grow", "corners", "slice", "slicescale", "style", "mask", NULL };
 
 // where the first line starts, past a byte-order mark and blank lines
 static int FirstLineStart( const idStr& text )
@@ -1517,6 +1517,7 @@ static const char* const commonKeys[][2] =
 	{ "corners", "Rounds its corners: the radius. Daedalus GUIs only" },
 	{ "slice", "Its picture's edges that keep their size: left, top, right, bottom, in the picture's pixels. Daedalus GUIs only" },
 	{ "slicescale", "How big those edges are drawn: GUI units a pixel (1 as they are)" },
+	{ "mask", "1: its text and the windows inside it are cut to its shape (its rounded corners too). Daedalus GUIs only" },
 	{ "visible", "1 shows it, 0 hides it until something shows it" },
 	{ "backcolor", "The colour behind it: red, green, blue, see-through (0 to 1)" },
 	{ "forecolor", "The colour of its text" },
@@ -2364,6 +2365,16 @@ static bool DrawLook( int window )
 		changed = SetArrange( window, "corners", corners > 0.0f ? va( "%g", corners ) : styleRounds ? "0" : "" );
 	}
 	UI::Tip( "Rounds its colour, picture and border" );
+	if( !changed )
+	{
+		const GuiDoc::setting_t* m = GuiDoc::Effective( doc, window, "mask" );
+		bool masked = m != NULL && atoi( m->value ) != 0;
+		if( ImGui::Checkbox( "Cut what's inside to its shape##look", &masked ) )
+		{
+			changed = SetArrange( window, "mask", masked ? "1" : "" );
+		}
+		UI::Tip( "Its text and the windows inside it show only inside it, rounded corners and all: a round picture, a list that scrolls inside a panel" );
+	}
 	if( GuiDoc::Effective( doc, window, "background" ) != NULL && !changed && UI::Depth() >= 1 )
 	{
 		const GuiDoc::setting_t* sl = GuiDoc::Effective( doc, window, "slice" );
