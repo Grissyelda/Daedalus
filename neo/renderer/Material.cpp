@@ -3718,17 +3718,22 @@ bool idMaterial::SetDefaultText()
 			idStr imageName = GetName();
 			imageName.StripLeading( "lighteditor/" );
 			imageName.StripLeading( "editorpic/" );
+			// the GUI editor's canvas is a whole screen: drawn as it is, the alpha that text and
+			// see-through windows write into it isn't a hole (still sorted as translucent, so the
+			// depth-less 2D pass draws it)
+			const bool opaque = imageName.Icmp( EDITOR_CAPTURE_IMAGE ) == 0;
 
 			idStr::snPrintf( generated, sizeof( generated ),
 							 "material %s // IMPLICITLY GENERATED\n"
 							 "{\n"
+							 "%s"
 							 "{\n"
-							 "blend blend\n"
+							 "blend %s\n"
 							 "colored\n"
 							 "map \"%s\"\n"
 							 "clamp\n"
 							 "}\n"
-							 "}\n", matName.c_str(), imageName.c_str() );
+							 "}\n", matName.c_str(), opaque ? "translucent\n" : "", opaque ? "gl_one, gl_zero" : "blend", imageName.c_str() );
 		}
 		else
 		{
