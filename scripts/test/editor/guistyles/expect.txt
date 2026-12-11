@@ -1,0 +1,24 @@
+# a style from CardA's look (its own looks move into it), then CardB uses it
+gui style Card: 1 windows; backcolor 0.9, 0.2, 0.2, 1, corners 20, bordersize 3, bordercolor 1, 1, 1, 1
+gui: CardB's style is Card
+# changed once, for both; a style holds looks, not places
+gui style Card: 2 windows; backcolor 0.2, 0.7, 0.3, 1, corners 20
+gui: a style holds looks, not rect
+# renamed: the windows follow
+gui: the style Card is now Panel
+gui: CardC's style is Panel
+gui style Panel: 3 windows
+1 styles
+# the file: the style before the windows, each window's style first
+styleDef Panel
+style	"Panel"
+Editor: saved guis/styles.gui
+Wrote screenshots/
+it can't be classic while it uses Press: corners; CardA: style; CardB: style; CardC: style; the style Panel
+# CardC's own colour gives way; the style taken away
+gui: CardC gave up 1 looks for its style's
+gui: the style Panel is gone
+0 styles
+!no style
+!signal caught
+!Sys_Error

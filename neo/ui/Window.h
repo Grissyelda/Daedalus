@@ -462,6 +462,7 @@ protected:
 	void ParseBracedExpression( idTokenParser* src );
 	bool ParseScriptEntry( const char* name, idTokenParser* src );
 	bool ParseRegEntry( const char* name, idTokenParser* src );
+	void UseStyle( const char* styleName );	// Daedalus (3.9c5)
 	virtual bool ParseInternalVar( const char* name, idTokenParser* src );
 	void ParseString( idTokenParser* src, idStr& out );
 	void ParseVec4( idTokenParser* src, idVec4& out );

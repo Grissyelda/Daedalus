@@ -93,6 +93,7 @@ struct doc_t
 	idStr				path;
 	idStr				text;
 	idList<window_t>	windows;	// in file order; the first is the top one (usually Desktop)
+	idList<window_t>	styles;		// 3.9c5: styleDef Name { key value ... }, before the windows (kind "styleDef", settings only)
 	idStr				error;		// what couldn't be read, with its line
 	int					errorLine = 0;
 };
@@ -131,6 +132,29 @@ idStr				RectText( const idVec4& rect );
 int					LineOf( const doc_t& doc, int at );
 // a name no window has yet: "Panel", "Panel2"...
 idStr				FreeName( const doc_t& doc, const char* base );
+// a setting put first in the window (so its own settings after it win), or its value changed where it is
+bool				SetFirst( doc_t& doc, int window, const char* key, const char* value );
+
+// 3.9c5 styles: a named set of look settings windows share. A window's style "Name" reads the style's
+// settings where it's written (first), so the window's own settings win
+int					FindStyle( const doc_t& doc, const char* name );
+// the style a window uses (-1: none, or one that isn't there)
+int					StyleOf( const doc_t& doc, int window );
+idStr				StyleNameOf( const doc_t& doc, int window );
+// a setting as the window ends up with it: its own, else its style's (fromStyle says which)
+const setting_t*	Effective( const doc_t& doc, int window, const char* key, bool* fromStyle = NULL );
+// how many windows use a style
+int					StyleUsers( const doc_t& doc, int style );
+// a new, empty style after the others (before the first window); returns it, or -1
+int					AddStyle( doc_t& doc, const char* name );
+bool				SetStyleValue( doc_t& doc, int style, const char* key, const char* value );
+bool				RemoveStyleSetting( doc_t& doc, int style, const char* key );
+// the windows that used it stop using it
+bool				RemoveStyle( doc_t& doc, int style );
+// the windows that use it follow
+bool				RenameStyle( doc_t& doc, int style, const char* name );
+// a name no style has yet
+idStr				FreeStyleName( const doc_t& doc, const char* base );
 
 }
 }

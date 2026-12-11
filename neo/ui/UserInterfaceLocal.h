@@ -40,6 +40,12 @@ public:
 	{
 		return daedalusGui;
 	}
+	// Daedalus (3.9c5): a styleDef's keys, as text a window reads when it says style "Name"; NULL when there's none
+	const char*					StyleText( const char* name ) const
+	{
+		const int i = styleNames.FindIndex( name );
+		return i >= 0 ? styleTexts[i].c_str() : NULL;
+	}
 	virtual void				SetAspect( float widthOverHeight, float screenWidth = 0.0f, float screenHeight = 0.0f )
 	{
 		aspect = widthOverHeight > 0.1f ? widthOverHeight : 4.0f / 3.0f;
@@ -160,8 +166,12 @@ public:
 	};
 
 private:
+	void						ReadStyle( idTokenParser& src );	// Daedalus (3.9c5)
+
 	bool						active;
 	bool						daedalusGui;		// Daedalus: see IsDaedalusGui
+	idStrList					styleNames;			// Daedalus: see StyleText
+	idStrList					styleTexts;
 	float						aspect;				// Daedalus: see SetAspect
 	idVec2						screen;				// Daedalus: see SetAspect
 	bool						loading;

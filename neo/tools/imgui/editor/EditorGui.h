@@ -82,6 +82,16 @@ bool		IsFontFile( const char* path );
 bool		ImportFont( const char* osPath, idStr& message );
 void		Fonts( idList<font_t>& fonts );
 bool		SetFont( int window, const char* font );
+// 3.9c5: styles, named sets of look settings windows share (Daedalus GUIs). A new style takes the
+// window's look settings (when a window is given) and the window uses it; none or "" stops using one
+bool		IsStyleKey( const char* key );
+int			NewStyle( const char* name, int window = -1 );
+bool		UseStyle( int window, const char* style );
+// the window's own look settings go into its style (its look stays the same, others' follow)
+bool		UpdateStyleFrom( int window );
+// the window's own settings its style also has are taken away (it looks like its style)
+int			ClearOverrides( int window );
+void		SelectStyle( int style );
 bool		PutOnWall( const idVec3* point = NULL, const idVec3* normal = NULL );
 
 }

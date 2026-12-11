@@ -84,6 +84,18 @@ On the screen, a picked row, column or grid shows its places, numbered in order.
 
 A row, column or grid follows a wider screen like any window, and places its windows again in the room it then has.
 
+## Styles
+
+A style is a look that windows share: colours, border, font, text size, corners, a picture. Change the style and every window that uses it changes with it, so all your buttons stay alike.
+
+- **Make one from a window you like:** under **Look**, open **Style** and pick **New style from this window**. The window's look moves into the style, and the window uses it.
+- **Use it on another window:** pick the style under that window's **Look**.
+- **Change it:** pick the style under **Styles** at the top of the window list, or press **Edit style**. Add a look, change a value, rename it or delete it. A deleted style's windows keep their own settings.
+- **One window different:** give it a setting of its own (at Understand, the style's settings show greyed in its list; **Own** copies one so you can change it). A window's own settings win over its style's.
+- **Update style** puts a window's own looks into its style, for every window. **Use the style's** takes them away again.
+
+Styles are only in GUIs made in Daedalus: a classic file can't have them.
+
 ## Fonts
 
 A GUI made in Daedalus writes in **Inter**, a clear font that stays sharp at any size. Pick another under **Look**, **Font**:
@@ -107,4 +119,4 @@ Under **Look** in a window's settings:
 
 ## Coming next
 
-Styles shared between widgets, states like hover and pressed, animation, pretend game values, and previews at the Steam Deck's size.
+States like hover and pressed, animation, pretend game values, and previews at the Steam Deck's size.

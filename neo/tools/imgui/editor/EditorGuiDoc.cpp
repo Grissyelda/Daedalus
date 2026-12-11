@@ -183,6 +183,8 @@ static void Tokenize( const char* text, idList<token_t>& out )
 struct reader_t
 {
 	doc_t*					doc;
+	idList<window_t>*		list = NULL;	// where the body being read goes: doc->windows, or doc->styles
+	bool					style = false;
 	const char*				text;
 	idList<token_t>			tokens;
 	int						at = 0;
@@ -275,7 +277,7 @@ static bool ReadBody( reader_t& r, int index )
 		const token_t& t = r.tokens[r.at];
 		if( r.Is( r.at, "}" ) )
 		{
-			r.doc->windows[index].close = t.start;
+			( *r.list )[index].close = t.start;
 			r.at++;
 			return true;
 		}
@@ -284,9 +286,13 @@ static bool ReadBody( reader_t& r, int index )
 			return r.Fail( va( "unexpected '%s'", r.Text( t ).c_str() ), t.line );
 		}
 		const idStr word = r.Text( t );
+		if( r.style && ( IsWindowKind( word ) || ( word.Length() > 2 && idStr::Icmpn( word, "on", 2 ) == 0 ) ) )
+		{
+			return r.Fail( va( "style %s can only hold settings, not %s", ( *r.list )[index].name.c_str(), word.c_str() ), t.line );
+		}
 		if( IsWindowKind( word ) )
 		{
-			if( !ReadWindow( r, index, r.doc->windows[index].depth + 1 ) )
+			if( !ReadWindow( r, index, ( *r.list )[index].depth + 1 ) )
 			{
 				return false;
 			}
@@ -309,7 +315,7 @@ static bool ReadBody( reader_t& r, int index )
 			{
 				return r.Fail( va( "%s's block has no end", word.c_str() ), t.line );
 			}
-			event_t& e = r.doc->windows[index].events.Alloc();
+			event_t& e = ( *r.list )[index].events.Alloc();
 			e.name.Append( r.text + t.start, r.tokens[open].start - t.start );
 			e.name.StripTrailingWhitespace();
 			e.start = t.start;
@@ -345,9 +351,9 @@ static bool ReadBody( reader_t& r, int index )
 			s.value.Append( r.text + s.valueStart, s.valueEnd - s.valueStart );
 			r.at = last + 1;
 		}
-		r.doc->windows[index].settings.Append( s );
+		( *r.list )[index].settings.Append( s );
 	}
-	return r.Fail( va( "%s has no closing }", r.doc->windows[index].name.c_str() ), r.doc->windows[index].line );
+	return r.Fail( va( "%s has no closing }", ( *r.list )[index].name.c_str() ), ( *r.list )[index].line );
 }
 
 static bool ReadWindow( reader_t& r, int parent, int depth )
@@ -377,6 +383,31 @@ static bool ReadWindow( reader_t& r, int parent, int depth )
 	}
 	r.at += 3;
 	return ReadBody( r, index );
+}
+
+// 3.9c5: styleDef Name { settings }
+static bool ReadStyle( reader_t& r )
+{
+	const token_t& kind = r.tokens[r.at];
+	if( r.at + 2 >= r.tokens.Num() || !r.Is( r.at + 2, "{" ) )
+	{
+		return r.Fail( "a styleDef needs a name and a {", kind.line );
+	}
+	const int index = r.doc->styles.Num();
+	window_t& w = r.doc->styles.Alloc();
+	w.kind = r.Text( kind );
+	w.name = r.Text( r.tokens[r.at + 1] );
+	w.name.StripQuotes();
+	w.start = kind.start;
+	w.line = kind.line;
+	w.open = r.tokens[r.at + 2].start;
+	r.at += 3;
+	r.list = &r.doc->styles;
+	r.style = true;
+	const bool ok = ReadBody( r, index );
+	r.list = &r.doc->windows;
+	r.style = false;
+	return ok;
 }
 
 idWindow::arrange_t ArrangeOf( const window_t& window )
@@ -545,10 +576,12 @@ bool Parse( doc_t& doc, const char* text )
 {
 	doc.text = text;
 	doc.windows.Clear();
+	doc.styles.Clear();
 	doc.error.Clear();
 	doc.errorLine = 0;
 	reader_t r;
 	r.doc = &doc;
+	r.list = &doc.windows;
 	r.text = doc.text.c_str();
 	Tokenize( r.text, r.tokens );
 	while( r.at < r.tokens.Num() )
@@ -557,6 +590,14 @@ bool Parse( doc_t& doc, const char* text )
 		if( t.kind == TOKEN_WORD && IsWindowKind( r.Text( t ) ) )
 		{
 			if( !ReadWindow( r, -1, 0 ) )
+			{
+				break;
+			}
+			continue;
+		}
+		if( t.kind == TOKEN_WORD && r.Text( t ) == "styleDef" )
+		{
+			if( !ReadStyle( r ) )
 			{
 				break;
 			}
@@ -703,13 +744,8 @@ static const char* LineEnd( const doc_t& doc )
 	return doc.text.Find( "\r\n" ) >= 0 ? "\r\n" : "\n";
 }
 
-bool SetValue( doc_t& doc, int window, const char* key, const char* value )
+static bool SetValueIn( doc_t& doc, const window_t& w, const char* key, const char* value )
 {
-	if( window < 0 || window >= doc.windows.Num() )
-	{
-		return false;
-	}
-	const window_t& w = doc.windows[window];
 	const setting_t* s = FindSetting( w, key );
 	if( s != NULL )
 	{
@@ -731,13 +767,33 @@ bool SetValue( doc_t& doc, int window, const char* key, const char* value )
 	return Replace( doc, w.open + 1, w.open + 1, va( "%s%s%s\t%s", eol, indent.c_str(), key, value ) );
 }
 
-bool RemoveSetting( doc_t& doc, int window, const char* key )
+bool SetValue( doc_t& doc, int window, const char* key, const char* value )
 {
 	if( window < 0 || window >= doc.windows.Num() )
 	{
 		return false;
 	}
-	const setting_t* s = FindSetting( doc.windows[window], key );
+	return SetValueIn( doc, doc.windows[window], key, value );
+}
+
+bool SetFirst( doc_t& doc, int window, const char* key, const char* value )
+{
+	if( window < 0 || window >= doc.windows.Num() )
+	{
+		return false;
+	}
+	const window_t& w = doc.windows[window];
+	if( FindSetting( w, key ) != NULL || w.settings.Num() == 0 )
+	{
+		return SetValueIn( doc, w, key, value );
+	}
+	const idStr indent = IndentAt( doc, w.settings[0].start );
+	return Replace( doc, w.open + 1, w.open + 1, va( "%s%s%s\t%s", LineEnd( doc ), indent.c_str(), key, value ) );
+}
+
+static bool RemoveSettingIn( doc_t& doc, const window_t& w, const char* key )
+{
+	const setting_t* s = FindSetting( w, key );
 	if( s == NULL )
 	{
 		return false;
@@ -761,6 +817,224 @@ bool RemoveSetting( doc_t& doc, int window, const char* key )
 		end = Min( doc.text.Length(), lineEnd + 1 );
 	}
 	return Replace( doc, start, end, "" );
+}
+
+bool RemoveSetting( doc_t& doc, int window, const char* key )
+{
+	if( window < 0 || window >= doc.windows.Num() )
+	{
+		return false;
+	}
+	return RemoveSettingIn( doc, doc.windows[window], key );
+}
+
+/*
+===============================================================================
+
+	Styles (3.9c5)
+
+===============================================================================
+*/
+
+int FindStyle( const doc_t& doc, const char* name )
+{
+	for( int i = 0; i < doc.styles.Num(); i++ )
+	{
+		if( doc.styles[i].name.Icmp( name ) == 0 )
+		{
+			return i;
+		}
+	}
+	return -1;
+}
+
+idStr StyleNameOf( const doc_t& doc, int window )
+{
+	if( window < 0 || window >= doc.windows.Num() )
+	{
+		return "";
+	}
+	const setting_t* s = FindSetting( doc.windows[window], "style" );
+	if( s == NULL )
+	{
+		return "";
+	}
+	idStr name = s->value;
+	name.StripQuotes();
+	return name;
+}
+
+int StyleOf( const doc_t& doc, int window )
+{
+	const idStr name = StyleNameOf( doc, window );
+	return name.Length() > 0 ? FindStyle( doc, name ) : -1;
+}
+
+const setting_t* Effective( const doc_t& doc, int window, const char* key, bool* fromStyle )
+{
+	if( fromStyle != NULL )
+	{
+		*fromStyle = false;
+	}
+	if( window < 0 || window >= doc.windows.Num() )
+	{
+		return NULL;
+	}
+	const setting_t* own = FindSetting( doc.windows[window], key );
+	if( own != NULL )
+	{
+		return own;
+	}
+	const int style = StyleOf( doc, window );
+	const setting_t* s = style >= 0 ? FindSetting( doc.styles[style], key ) : NULL;
+	if( s != NULL && fromStyle != NULL )
+	{
+		*fromStyle = true;
+	}
+	return s;
+}
+
+int StyleUsers( const doc_t& doc, int style )
+{
+	int users = 0;
+	for( int i = 0; style >= 0 && style < doc.styles.Num() && i < doc.windows.Num(); i++ )
+	{
+		users += StyleNameOf( doc, i ).Icmp( doc.styles[style].name ) == 0 ? 1 : 0;
+	}
+	return users;
+}
+
+static bool IsName( const char* name )
+{
+	// a name starts with a letter or _, as DOOM 3's script names do
+	if( name == NULL || !( idStr::CharIsAlpha( name[0] ) || name[0] == '_' ) )
+	{
+		return false;
+	}
+	for( const char* c = name; *c != '\0'; c++ )
+	{
+		if( !( idStr::CharIsAlpha( *c ) || idStr::CharIsNumeric( *c ) || *c == '_' ) )
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+idStr FreeStyleName( const doc_t& doc, const char* base )
+{
+	if( FindStyle( doc, base ) < 0 )
+	{
+		return base;
+	}
+	for( int n = 2; ; n++ )
+	{
+		const idStr name = va( "%s%d", base, n );
+		if( FindStyle( doc, name ) < 0 )
+		{
+			return name;
+		}
+	}
+}
+
+int AddStyle( doc_t& doc, const char* name )
+{
+	if( !IsName( name ) || FindStyle( doc, name ) >= 0 )
+	{
+		return -1;
+	}
+	const char* eol = LineEnd( doc );
+	bool done;
+	if( doc.styles.Num() > 0 )
+	{
+		const int after = doc.styles[doc.styles.Num() - 1].close + 1;
+		done = Replace( doc, after, after, va( "%s%sstyleDef %s%s{%s}", eol, eol, name, eol, eol ) );
+	}
+	else
+	{
+		const int at = doc.windows.Num() > 0 ? doc.windows[0].start : doc.text.Length();
+		done = Replace( doc, at, at, va( "styleDef %s%s{%s}%s%s", name, eol, eol, eol, eol ) );
+	}
+	return done ? FindStyle( doc, name ) : -1;
+}
+
+bool SetStyleValue( doc_t& doc, int style, const char* key, const char* value )
+{
+	if( style < 0 || style >= doc.styles.Num() )
+	{
+		return false;
+	}
+	return SetValueIn( doc, doc.styles[style], key, value );
+}
+
+bool RemoveStyleSetting( doc_t& doc, int style, const char* key )
+{
+	if( style < 0 || style >= doc.styles.Num() )
+	{
+		return false;
+	}
+	return RemoveSettingIn( doc, doc.styles[style], key );
+}
+
+bool RemoveStyle( doc_t& doc, int style )
+{
+	if( style < 0 || style >= doc.styles.Num() )
+	{
+		return false;
+	}
+	const idStr name = doc.styles[style].name;
+	// its text, and the blank line after it
+	const window_t& s = doc.styles[style];
+	int end = s.close + 1;
+	for( int lines = 0; end < doc.text.Length() && lines < 2; )
+	{
+		const char c = doc.text[end];
+		if( c == '\n' )
+		{
+			lines++;
+		}
+		else if( c != ' ' && c != '\t' && c != '\r' )
+		{
+			break;
+		}
+		end++;
+	}
+	if( !Replace( doc, s.start, end, "" ) )
+	{
+		return false;
+	}
+	for( int i = 0; i < doc.windows.Num(); i++ )
+	{
+		if( StyleNameOf( doc, i ).Icmp( name ) == 0 )
+		{
+			RemoveSetting( doc, i, "style" );
+			i = -1;	// read again: start over
+		}
+	}
+	return true;
+}
+
+bool RenameStyle( doc_t& doc, int style, const char* name )
+{
+	if( style < 0 || style >= doc.styles.Num() || !IsName( name ) || FindStyle( doc, name ) >= 0 )
+	{
+		return false;
+	}
+	const idStr old = doc.styles[style].name;
+	const window_t& s = doc.styles[style];
+	const int at = doc.text.Find( old, true, s.start + s.kind.Length() );
+	if( at < 0 || at > s.open || !Replace( doc, at, at + old.Length(), name ) )
+	{
+		return false;
+	}
+	for( int i = 0; i < doc.windows.Num(); i++ )
+	{
+		if( StyleNameOf( doc, i ).Icmp( old ) == 0 )
+		{
+			SetValue( doc, i, "style", va( "\"%s\"", name ) );
+		}
+	}
+	return true;
 }
 
 idStr FreeName( const doc_t& doc, const char* base )

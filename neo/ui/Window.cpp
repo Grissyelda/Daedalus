@@ -3348,6 +3348,13 @@ bool idWindow::Parse( idTokenParser* src, bool rebuild )
 			// Parse the float
 			regList.AddReg( work, idRegister::FLOAT, src, this, varf );
 		}
+		// Daedalus (3.9c5): a style's keys, read here as though they were written here
+		else if( token == "style" && gui != NULL && gui->IsDaedalusGui() )
+		{
+			idToken styleName;
+			src->ReadToken( &styleName );
+			UseStyle( styleName );
+		}
 		else if( ParseScriptEntry( token, src ) )
 		{
 
@@ -3377,6 +3384,42 @@ bool idWindow::Parse( idTokenParser* src, bool rebuild )
 	PostParse();
 
 	return ret;
+}
+
+/*
+================
+idWindow::UseStyle
+
+Daedalus (3.9c5): its keys parsed into this window, where "style" is written
+(a window's own keys after it win)
+================
+*/
+void idWindow::UseStyle( const char* styleName )
+{
+	const char* text = gui->StyleText( styleName );
+	if( text == NULL )
+	{
+		common->Warning( "gui %s: %s uses style %s, which isn't there", gui->GetSourceFile(), name.c_str(), styleName );
+		return;
+	}
+	const idStr label = va( "%s style %s", gui->GetSourceFile(), styleName );
+	idParser parser( LEXFL_NOFATALERRORS | LEXFL_NOSTRINGCONCAT | LEXFL_ALLOWMULTICHARLITERALS | LEXFL_ALLOWBACKSLASHSTRINGCONCAT );
+	parser.LoadMemory( text, idStr::Length( text ), label );
+	idTokenParser tokens;
+	tokens.LoadFromParser( parser, label );
+	if( !tokens.StartParsing( label ) )
+	{
+		return;	// an empty style
+	}
+	idToken token;
+	while( tokens.ReadToken( &token ) )
+	{
+		if( !ParseInternalVar( token, &tokens ) )
+		{
+			ParseRegEntry( token, &tokens );
+		}
+	}
+	tokens.DoneParsing();
 }
 
 /*

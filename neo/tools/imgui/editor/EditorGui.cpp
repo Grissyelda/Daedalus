@@ -52,6 +52,7 @@ static GuiDoc::doc_t	doc;
 static bool				open = false;
 static idStr			savedText;			// as it was on disk
 static int				selected = -1;
+static int				selectedStyle = -1;	// 3.9c5: a style shown in the settings, in place of a window
 static bool				focused = false;
 static int				revision = 0;		// goes up with every change
 
@@ -132,6 +133,12 @@ int Selected()
 void Select( int window )
 {
 	selected = ( window >= 0 && window < doc.windows.Num() ) ? window : -1;
+	selectedStyle = -1;
+}
+
+void SelectStyle( int style )
+{
+	selectedStyle = ( style >= 0 && style < doc.styles.Num() ) ? style : -1;
 }
 
 bool IsDirty()
@@ -150,6 +157,10 @@ static void Changed()
 	if( selected >= doc.windows.Num() )
 	{
 		selected = doc.windows.Num() - 1;
+	}
+	if( selectedStyle >= doc.styles.Num() )
+	{
+		selectedStyle = -1;
 	}
 }
 
@@ -276,7 +287,7 @@ static bool SetRect( int window, const idVec4& rect )
 ===============================================================================
 */
 
-static const char* const daedalusKeys[] = { "anchor", "safe", "layout", "gap", "padding", "columns", "align", "justify", "grow", "corners", "slice", "slicescale", NULL };
+static const char* const daedalusKeys[] = { "anchor", "safe", "layout", "gap", "padding", "columns", "align", "justify", "grow", "corners", "slice", "slicescale", "style", NULL };
 
 // where the first line starts, past a byte-order mark and blank lines
 static int FirstLineStart( const idStr& text )
@@ -311,6 +322,14 @@ static idStr DaedalusKeysUsed()
 				used += va( "%s: %s", doc.windows[w].name.c_str(), daedalusKeys[k] );
 			}
 		}
+	}
+	for( int s = 0; s < doc.styles.Num(); s++ )
+	{
+		if( used.Length() )
+		{
+			used += "; ";
+		}
+		used += va( "the style %s", doc.styles[s].name.c_str() );
 	}
 	return used;
 }
@@ -1160,6 +1179,7 @@ static void DrawTreeNode( int index )
 	if( ImGui::IsItemClicked() )
 	{
 		selected = index;
+		selectedStyle = -1;
 	}
 	if( ImGui::IsItemHovered() )
 	{
@@ -1175,9 +1195,47 @@ static void DrawTreeNode( int index )
 	}
 }
 
+static void DrawStyleList()
+{
+	if( !IsDaedalusFile() )
+	{
+		return;
+	}
+	const bool show = ImGui::TreeNodeEx( "Styles##styles", ImGuiTreeNodeFlags_SpanAvailWidth | ( doc.styles.Num() > 0 ? ImGuiTreeNodeFlags_DefaultOpen : 0 ) );
+	UI::Tip( "Looks that windows share: change a style and every window that uses it follows" );
+	if( !show )
+	{
+		return;
+	}
+	for( int i = 0; i < doc.styles.Num(); i++ )
+	{
+		const int users = GuiDoc::StyleUsers( doc, i );
+		if( ImGui::Selectable( va( ICON_PAINT " %s##style%d", doc.styles[i].name.c_str(), i ), selectedStyle == i ) )
+		{
+			selectedStyle = i;
+		}
+		if( ImGui::IsItemHovered() )
+		{
+			ImGui::SetTooltip( "%d %s, line %d", users, users == 1 ? "window uses it" : "windows use it", doc.styles[i].line );
+		}
+	}
+	if( ImGui::SmallButton( ICON_PLUS " New style" ) )
+	{
+		const int style = NewStyle( GuiDoc::FreeStyleName( doc, "Style" ), selected > 0 ? selected : -1 );
+		if( style >= 0 )
+		{
+			selectedStyle = style;
+		}
+	}
+	UI::Tip( selected > 0 ? "A style with the selected window's look, which it then uses" : "An empty style" );
+	ImGui::TreePop();
+	ImGui::Separator();
+}
+
 static void DrawTree( float width )
 {
 	ImGui::BeginChild( "##guitree", ImVec2( width, 0 ), true );
+	DrawStyleList();
 	if( doc.windows.Num() > 0 )
 	{
 		DrawTreeNode( 0 );
@@ -1474,6 +1532,10 @@ static const char* const commonKeys[][2] =
 	{ "notime", "1: its timed events don't run" },
 	{ "rotate", "Turns it, in degrees" },
 	{ "comment", "A note for whoever reads the file" },
+	{ "style", "A style it shares with other windows: its looks, which its own settings win over. Daedalus GUIs only" },
+	{ "hovercolor", "The colour of its text while the mouse is over it" },
+	{ "textalignx", "Moves its text across" },
+	{ "textaligny", "Moves its text down" },
 	{ NULL, NULL }
 };
 
@@ -1760,6 +1822,340 @@ static bool DrawArrange( int window )
 /*
 ===============================================================================
 
+	Styles (3.9c5)
+
+===============================================================================
+*/
+
+// what a style can hold: how a window looks, not where it is or what it does
+static const char* const styleKeys[] = { "backcolor", "forecolor", "bordercolor", "bordersize", "hovercolor", "background", "matcolor",
+										 "font", "textscale", "textalign", "textalignx", "textaligny", "corners", "slice", "slicescale", NULL
+									   };
+
+bool IsStyleKey( const char* key )
+{
+	for( int i = 0; styleKeys[i] != NULL; i++ )
+	{
+		if( idStr::Icmp( key, styleKeys[i] ) == 0 )
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// the window's own look settings, as written
+static void OwnLook( int window, idStrList& keys, idStrList& values )
+{
+	keys.Clear();
+	values.Clear();
+	const GuiDoc::window_t& w = doc.windows[window];
+	for( int i = 0; i < w.settings.Num(); i++ )
+	{
+		if( IsStyleKey( w.settings[i].key ) )
+		{
+			keys.Append( w.settings[i].key );
+			values.Append( w.settings[i].value );
+		}
+	}
+}
+
+int NewStyle( const char* name, int window )
+{
+	if( !open || !IsDaedalusFile() || ( window >= doc.windows.Num() ) )
+	{
+		return -1;
+	}
+	const idStr windowName = window >= 0 ? doc.windows[window].name : "";
+	Remember();
+	int style = GuiDoc::AddStyle( doc, name );
+	if( style >= 0 && window >= 0 )
+	{
+		window = GuiDoc::FindWindow( doc, windowName );
+		idStrList keys, values;
+		OwnLook( window, keys, values );
+		for( int i = 0; i < keys.Num(); i++ )
+		{
+			GuiDoc::SetStyleValue( doc, GuiDoc::FindStyle( doc, name ), keys[i], values[i] );
+			GuiDoc::RemoveSetting( doc, GuiDoc::FindWindow( doc, windowName ), keys[i] );
+		}
+		GuiDoc::SetFirst( doc, GuiDoc::FindWindow( doc, windowName ), "style", va( "\"%s\"", name ) );
+		style = GuiDoc::FindStyle( doc, name );
+	}
+	Changed();
+	return style;
+}
+
+bool UseStyle( int window, const char* style )
+{
+	if( window < 0 || window >= doc.windows.Num() || !IsDaedalusFile() )
+	{
+		return false;
+	}
+	const bool none = style == NULL || style[0] == '\0' || idStr::Icmp( style, "none" ) == 0;
+	if( !none && GuiDoc::FindStyle( doc, style ) < 0 )
+	{
+		return false;
+	}
+	Remember();
+	const bool done = none ? ( GuiDoc::RemoveSetting( doc, window, "style" ) || true ) : GuiDoc::SetFirst( doc, window, "style", va( "\"%s\"", doc.styles[GuiDoc::FindStyle( doc, style )].name.c_str() ) );
+	Changed();
+	return done;
+}
+
+bool UpdateStyleFrom( int window )
+{
+	const int style = GuiDoc::StyleOf( doc, window );
+	if( style < 0 )
+	{
+		return false;
+	}
+	const idStr windowName = doc.windows[window].name;
+	const idStr styleName = doc.styles[style].name;
+	idStrList keys, values;
+	OwnLook( window, keys, values );
+	if( keys.Num() == 0 )
+	{
+		return false;
+	}
+	Remember();
+	for( int i = 0; i < keys.Num(); i++ )
+	{
+		GuiDoc::SetStyleValue( doc, GuiDoc::FindStyle( doc, styleName ), keys[i], values[i] );
+		GuiDoc::RemoveSetting( doc, GuiDoc::FindWindow( doc, windowName ), keys[i] );
+	}
+	Changed();
+	return true;
+}
+
+int ClearOverrides( int window )
+{
+	const int style = GuiDoc::StyleOf( doc, window );
+	if( style < 0 )
+	{
+		return 0;
+	}
+	const idStr windowName = doc.windows[window].name;
+	idStrList keys, values;
+	OwnLook( window, keys, values );
+	int cleared = 0;
+	for( int i = 0; i < keys.Num(); i++ )
+	{
+		if( GuiDoc::FindSetting( doc.styles[GuiDoc::StyleOf( doc, GuiDoc::FindWindow( doc, windowName ) )], keys[i] ) != NULL )
+		{
+			if( cleared == 0 )
+			{
+				Remember();
+			}
+			GuiDoc::RemoveSetting( doc, GuiDoc::FindWindow( doc, windowName ), keys[i] );
+			cleared++;
+		}
+	}
+	if( cleared > 0 )
+	{
+		Changed();
+	}
+	return cleared;
+}
+
+// the window's own settings its style also has: they win over the style's
+static int Overrides( int window )
+{
+	const int style = GuiDoc::StyleOf( doc, window );
+	int n = 0;
+	for( int i = 0; style >= 0 && i < doc.windows[window].settings.Num(); i++ )
+	{
+		const GuiDoc::setting_t& s = doc.windows[window].settings[i];
+		n += IsStyleKey( s.key ) && GuiDoc::FindSetting( doc.styles[style], s.key ) != NULL ? 1 : 0;
+	}
+	return n;
+}
+
+// Look's first line: the style it uses
+static bool DrawStylePicker( int window )
+{
+	const idStr current = GuiDoc::StyleNameOf( doc, window );
+	const int style = GuiDoc::StyleOf( doc, window );
+	bool changed = false;
+	ImGui::SetNextItemWidth( 14.0f * ImGui::GetFontSize() );
+	const idStr shown = current.Length() == 0 ? idStr( "None" ) : style < 0 ? idStr( va( "%s (missing)", current.c_str() ) ) : current;
+	if( ImGui::BeginCombo( "Style##look", shown ) )
+	{
+		if( ImGui::Selectable( "None", current.Length() == 0 ) && current.Length() > 0 )
+		{
+			changed = UseStyle( window, "" );
+		}
+		for( int i = 0; i < doc.styles.Num() && !changed; i++ )
+		{
+			if( ImGui::Selectable( va( "%s##s%d", doc.styles[i].name.c_str(), i ), i == style ) && i != style )
+			{
+				changed = UseStyle( window, doc.styles[i].name );
+			}
+		}
+		ImGui::Separator();
+		if( !changed && ImGui::Selectable( ICON_PLUS " New style from this window" ) )
+		{
+			changed = NewStyle( GuiDoc::FreeStyleName( doc, va( "%sStyle", doc.windows[window].name.c_str() ) ), window ) >= 0;
+		}
+		ImGui::EndCombo();
+	}
+	UI::Tip( "A look it shares with other windows: change the style and they all follow. Its own settings win over the style's" );
+	if( changed || style < 0 )
+	{
+		return changed;
+	}
+	const int overrides = Overrides( window );
+	idStrList keys, values;
+	OwnLook( window, keys, values );
+	if( keys.Num() > 0 )
+	{
+		ImGui::TextDisabled( overrides > 0 ? "%d of its own looks win over %s" : "It adds %d looks of its own", overrides > 0 ? overrides : keys.Num(), doc.styles[style].name.c_str() );
+		if( ImGui::SmallButton( "Update style" ) )
+		{
+			return UpdateStyleFrom( window );
+		}
+		UI::Tip( va( "Its own looks go into %s, so every window that uses it looks like this one", doc.styles[style].name.c_str() ) );
+		if( overrides > 0 )
+		{
+			ImGui::SameLine();
+			if( ImGui::SmallButton( "Use the style's" ) )
+			{
+				return ClearOverrides( window ) > 0;
+			}
+			UI::Tip( va( "Takes away its own looks that %s has, so it looks like the style", doc.styles[style].name.c_str() ) );
+		}
+	}
+	ImGui::SameLine();
+	if( ImGui::SmallButton( "Edit style" ) )
+	{
+		selectedStyle = style;
+	}
+	return false;
+}
+
+static char styleNewKey[64];
+static char styleNewValue[256];
+static char styleRename[64];
+static int styleRenameFor = -1;
+
+// a style in the settings: its name, its looks, who uses it
+static void DrawStyleSettings( float width )
+{
+	const int style = selectedStyle;
+	const GuiDoc::window_t& s = doc.styles[style];
+	ImGui::TextColored( UI::Accent(), ICON_PAINT "  Style" );
+	ImGui::SameLine();
+	ImGui::TextDisabled( "line %d", s.line );
+	if( styleRenameFor != style )
+	{
+		idStr::Copynz( styleRename, s.name, sizeof( styleRename ) );
+		styleRenameFor = style;
+	}
+	ImGui::SetNextItemWidth( -1 );
+	if( ImGui::InputText( "##stylename", styleRename, sizeof( styleRename ), ImGuiInputTextFlags_EnterReturnsTrue ) && s.name != styleRename )
+	{
+		Remember();
+		if( !GuiDoc::RenameStyle( doc, style, styleRename ) )
+		{
+			idStr::Copynz( styleRename, doc.styles[style].name, sizeof( styleRename ) );
+		}
+		Changed();
+		return;
+	}
+	UI::Tip( "Its name: a letter first, then letters, numbers or _. The windows that use it follow a new name" );
+	const int users = GuiDoc::StyleUsers( doc, style );
+	ImGui::TextDisabled( "%d %s", users, users == 1 ? "window uses it" : "windows use it" );
+	for( int i = 0; i < doc.windows.Num(); i++ )
+	{
+		if( GuiDoc::StyleOf( doc, i ) == style )
+		{
+			ImGui::SameLine();
+			if( ImGui::SmallButton( va( "%s##u%d", doc.windows[i].name.c_str(), i ) ) )
+			{
+				Select( i );
+				return;
+			}
+		}
+	}
+	ImGui::Separator();
+	for( int i = 0; i < s.settings.Num(); i++ )
+	{
+		const GuiDoc::setting_t& set = s.settings[i];
+		ImGui::PushID( i );
+		ImGui::TextUnformatted( set.key );
+		const char* help = KeyHelp( set.key );
+		if( help != NULL && ImGui::IsItemHovered() )
+		{
+			ImGui::SetTooltip( "%s", help );
+		}
+		ImGui::SameLine( width * 0.38f );
+		char value[512];
+		idStr::Copynz( value, set.value, sizeof( value ) );
+		ImGui::SetNextItemWidth( -ImGui::GetFrameHeight() - 4.0f );
+		if( ImGui::InputText( "##v", value, sizeof( value ), ImGuiInputTextFlags_EnterReturnsTrue ) && set.value != value )
+		{
+			const idStr key = set.key;
+			Remember();
+			GuiDoc::SetStyleValue( doc, style, key, value );
+			Changed();
+			ImGui::PopID();
+			return;
+		}
+		ImGui::SameLine();
+		if( ImGui::SmallButton( ICON_CLOSE ) )
+		{
+			const idStr key = set.key;
+			Remember();
+			GuiDoc::RemoveStyleSetting( doc, style, key );
+			Changed();
+			ImGui::PopID();
+			return;
+		}
+		ImGui::PopID();
+	}
+	ImGui::Spacing();
+	ImGui::SetNextItemWidth( width * 0.34f );
+	if( ImGui::BeginCombo( "##stylenewkey", styleNewKey[0] != '\0' ? styleNewKey : "Add a look" ) )
+	{
+		for( int i = 0; styleKeys[i] != NULL; i++ )
+		{
+			if( GuiDoc::FindSetting( s, styleKeys[i] ) == NULL && ImGui::Selectable( styleKeys[i] ) )
+			{
+				idStr::Copynz( styleNewKey, styleKeys[i], sizeof( styleNewKey ) );
+			}
+			const char* help = KeyHelp( styleKeys[i] );
+			if( help != NULL && ImGui::IsItemHovered() )
+			{
+				ImGui::SetTooltip( "%s", help );
+			}
+		}
+		ImGui::EndCombo();
+	}
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth( -1 );
+	if( ImGui::InputTextWithHint( "##stylenewvalue", "its value", styleNewValue, sizeof( styleNewValue ), ImGuiInputTextFlags_EnterReturnsTrue ) && styleNewKey[0] != '\0' && styleNewValue[0] != '\0' )
+	{
+		Remember();
+		GuiDoc::SetStyleValue( doc, style, styleNewKey, styleNewValue );
+		Changed();
+		styleNewKey[0] = styleNewValue[0] = '\0';
+		return;
+	}
+	ImGui::Spacing();
+	if( ImGui::Button( ICON_DELETE " Delete style" ) )
+	{
+		Remember();
+		GuiDoc::RemoveStyle( doc, style );
+		selectedStyle = -1;
+		Changed();
+		return;
+	}
+	UI::Tip( "The windows that use it keep their own settings and lose the style's" );
+}
+
+/*
+===============================================================================
+
 	Fonts (3.9c4)
 
 ===============================================================================
@@ -1883,7 +2279,7 @@ bool SetFont( int window, const char* font )
 // the window's font as written (no key: Inter in a Daedalus GUI)
 static idStr WindowFont( int window )
 {
-	const GuiDoc::setting_t* s = GuiDoc::FindSetting( doc.windows[window], "font" );
+	const GuiDoc::setting_t* s = GuiDoc::Effective( doc, window, "font" );
 	if( s == NULL )
 	{
 		return IsDaedalusFile() ? "inter" : "";
@@ -1942,6 +2338,10 @@ static bool DrawLook( int window )
 	const GuiDoc::window_t& w = doc.windows[window];
 	ImGui::Spacing();
 	ImGui::TextColored( UI::Accent(), ICON_PAINT "  Look" );
+	if( IsDaedalusFile() && DrawStylePicker( window ) )
+	{
+		return true;
+	}
 	if( DrawFont( window ) )
 	{
 		return true;
@@ -1951,19 +2351,22 @@ static bool DrawLook( int window )
 		return false;
 	}
 	bool changed = false;
-	const GuiDoc::setting_t* s = GuiDoc::FindSetting( w, "corners" );
+	const int style = GuiDoc::StyleOf( doc, window );
+	const GuiDoc::setting_t* s = GuiDoc::Effective( doc, window, "corners" );
 	float corners = s != NULL ? ( float )atof( s->value ) : 0.0f;
 	ImGui::SetNextItemWidth( 10.0f * ImGui::GetFontSize() );
 	ImGui::SliderFloat( "Corners##look", &corners, 0.0f, 64.0f, corners > 0.0f ? "%.0f" : "Square" );
 	if( ImGui::IsItemDeactivatedAfterEdit() )
 	{
 		corners = idMath::Floor( corners + 0.5f );
-		changed = SetArrange( window, "corners", corners > 0.0f ? va( "%g", corners ) : "" );
+		// square over a style's rounded corners is written down
+		const bool styleRounds = style >= 0 && GuiDoc::FindSetting( doc.styles[style], "corners" ) != NULL;
+		changed = SetArrange( window, "corners", corners > 0.0f ? va( "%g", corners ) : styleRounds ? "0" : "" );
 	}
 	UI::Tip( "Rounds its colour, picture and border" );
-	if( GuiDoc::FindSetting( w, "background" ) != NULL && !changed && UI::Depth() >= 1 )
+	if( GuiDoc::Effective( doc, window, "background" ) != NULL && !changed && UI::Depth() >= 1 )
 	{
-		const GuiDoc::setting_t* sl = GuiDoc::FindSetting( w, "slice" );
+		const GuiDoc::setting_t* sl = GuiDoc::Effective( doc, window, "slice" );
 		idStr words = sl != NULL ? sl->value : "";
 		words.StripLeading( '"' );
 		words.StripTrailing( '"' );
@@ -2032,6 +2435,12 @@ static bool DrawArranged( int window )
 static void DrawSettings( float width )
 {
 	ImGui::BeginChild( "##guisettings", ImVec2( width, 0 ), true );
+	if( selectedStyle >= 0 && selectedStyle < doc.styles.Num() )
+	{
+		DrawStyleSettings( width );
+		ImGui::EndChild();
+		return;
+	}
 	if( selected < 0 || selected >= doc.windows.Num() )
 	{
 		ImGui::TextDisabled( "Pick a window on the screen or in the list." );
@@ -2110,6 +2519,40 @@ static void DrawSettings( float width )
 			return;
 		}
 		ImGui::PopID();
+	}
+	// what its style gives it, greyed: its own win
+	const int styleIndex = GuiDoc::StyleOf( doc, windowIndex );
+	if( styleIndex >= 0 )
+	{
+		const GuiDoc::window_t& st = doc.styles[styleIndex];
+		for( int i = 0; i < st.settings.Num(); i++ )
+		{
+			const GuiDoc::setting_t& s = st.settings[i];
+			if( GuiDoc::FindSetting( w, s.key ) != NULL )
+			{
+				continue;
+			}
+			ImGui::PushID( 1000 + i );
+			ImGui::TextDisabled( "%s", s.key.c_str() );
+			ImGui::SameLine( width * 0.38f );
+			ImGui::TextDisabled( "%s", s.value.c_str() );
+			if( ImGui::IsItemHovered() )
+			{
+				ImGui::SetTooltip( "From the style %s", st.name.c_str() );
+			}
+			ImGui::SameLine();
+			if( ImGui::SmallButton( "Own" ) )
+			{
+				const idStr key = s.key;
+				const idStr value = s.value;
+				Edit( windowIndex, key, value );
+				ImGui::PopID();
+				ImGui::EndChild();
+				return;
+			}
+			UI::Tip( "Gives it a value of its own, which wins over the style's" );
+			ImGui::PopID();
+		}
 	}
 	ImGui::Spacing();
 	ImGui::SetNextItemWidth( width * 0.34f );
@@ -2650,6 +3093,155 @@ static void EditorGuiLayout_f( const idCmdArgs& args )
 	uiManager->DeAlloc( gui );
 }
 
+static int StyleArg( const char* name )
+{
+	const int s = GuiDoc::FindStyle( doc, name );
+	if( s < 0 )
+	{
+		common->Printf( "gui: no style %s\n", name );
+	}
+	return s;
+}
+
+static void PrintStyle( int style )
+{
+	if( style < 0 || style >= doc.styles.Num() )
+	{
+		return;
+	}
+	const GuiDoc::window_t& s = doc.styles[style];
+	idStr keys;
+	for( int i = 0; i < s.settings.Num(); i++ )
+	{
+		keys += va( "%s%s %s", i > 0 ? ", " : "", s.settings[i].key.c_str(), s.settings[i].value.c_str() );
+	}
+	common->Printf( "gui style %s: %d windows; %s\n", s.name.c_str(), GuiDoc::StyleUsers( doc, style ), keys.Length() ? keys.c_str() : "nothing yet" );
+}
+
+// editorGuiStyleNew <name> [window]
+static void EditorGuiStyleNew_f( const idCmdArgs& args )
+{
+	if( args.Argc() < 2 )
+	{
+		common->Printf( "usage: editorGuiStyleNew <name> [window]\n" );
+		return;
+	}
+	const int window = args.Argc() > 2 ? WindowArg( args.Argv( 2 ) ) : -1;
+	if( args.Argc() > 2 && window < 0 )
+	{
+		return;
+	}
+	const int style = NewStyle( args.Argv( 1 ), window );
+	if( style < 0 )
+	{
+		common->Printf( "gui: can't make the style %s\n", args.Argv( 1 ) );
+		return;
+	}
+	PrintStyle( style );
+}
+
+static void EditorGuiStyle_f( const idCmdArgs& args )
+{
+	const int window = args.Argc() > 2 ? WindowArg( args.Argv( 1 ) ) : -1;
+	if( window < 0 )
+	{
+		common->Printf( "usage: editorGuiStyle <window> <style|none>\n" );
+		return;
+	}
+	if( !UseStyle( window, args.Argv( 2 ) ) )
+	{
+		common->Printf( "gui: %s can't use the style %s\n", args.Argv( 1 ), args.Argv( 2 ) );
+		return;
+	}
+	const idStr name = GuiDoc::StyleNameOf( doc, window );
+	common->Printf( "gui: %s's style is %s\n", args.Argv( 1 ), name.Length() ? name.c_str() : "none" );
+}
+
+static void EditorGuiStyleSet_f( const idCmdArgs& args )
+{
+	const int style = args.Argc() > 3 ? StyleArg( args.Argv( 1 ) ) : -1;
+	if( style < 0 )
+	{
+		return;
+	}
+	if( !IsStyleKey( args.Argv( 2 ) ) )
+	{
+		common->Printf( "gui: a style holds looks, not %s\n", args.Argv( 2 ) );
+		return;
+	}
+	Remember();
+	GuiDoc::SetStyleValue( doc, style, args.Argv( 2 ), CommandText( args, 3 ) );
+	Changed();
+	PrintStyle( GuiDoc::FindStyle( doc, args.Argv( 1 ) ) );
+}
+
+static void EditorGuiStyleUnset_f( const idCmdArgs& args )
+{
+	const int style = args.Argc() > 2 ? StyleArg( args.Argv( 1 ) ) : -1;
+	if( style >= 0 )
+	{
+		Remember();
+		GuiDoc::RemoveStyleSetting( doc, style, args.Argv( 2 ) );
+		Changed();
+		PrintStyle( GuiDoc::FindStyle( doc, args.Argv( 1 ) ) );
+	}
+}
+
+static void EditorGuiStyleDelete_f( const idCmdArgs& args )
+{
+	const int style = args.Argc() > 1 ? StyleArg( args.Argv( 1 ) ) : -1;
+	if( style >= 0 )
+	{
+		Remember();
+		GuiDoc::RemoveStyle( doc, style );
+		Changed();
+		common->Printf( "gui: the style %s is gone\n", args.Argv( 1 ) );
+	}
+}
+
+static void EditorGuiStyleRename_f( const idCmdArgs& args )
+{
+	const int style = args.Argc() > 2 ? StyleArg( args.Argv( 1 ) ) : -1;
+	if( style >= 0 )
+	{
+		Remember();
+		const bool done = GuiDoc::RenameStyle( doc, style, args.Argv( 2 ) );
+		Changed();
+		common->Printf( done ? "gui: the style %s is now %s\n" : "gui: can't rename %s to %s\n", args.Argv( 1 ), args.Argv( 2 ) );
+	}
+}
+
+static void EditorGuiStyles_f( const idCmdArgs& args )
+{
+	for( int i = 0; i < doc.styles.Num(); i++ )
+	{
+		PrintStyle( i );
+	}
+	common->Printf( "%d styles\n", doc.styles.Num() );
+}
+
+// editorGuiStyleUpdate <window>, editorGuiStyleClear <window>
+static void EditorGuiStyleUpdate_f( const idCmdArgs& args )
+{
+	const int window = args.Argc() > 1 ? WindowArg( args.Argv( 1 ) ) : -1;
+	if( window >= 0 )
+	{
+		const int style = GuiDoc::StyleOf( doc, window );
+		const bool done = UpdateStyleFrom( window );
+		common->Printf( done ? "gui: %s's looks went into its style\n" : "gui: %s has no looks of its own for a style\n", args.Argv( 1 ) );
+		PrintStyle( style );
+	}
+}
+
+static void EditorGuiStyleClear_f( const idCmdArgs& args )
+{
+	const int window = args.Argc() > 1 ? WindowArg( args.Argv( 1 ) ) : -1;
+	if( window >= 0 )
+	{
+		common->Printf( "gui: %s gave up %d looks for its style's\n", args.Argv( 1 ), ClearOverrides( window ) );
+	}
+}
+
 static void EditorGuiFont_f( const idCmdArgs& args )
 {
 	if( args.Argc() < 3 )
@@ -2826,6 +3418,15 @@ void RegisterCommands()
 	cmdSystem->AddCommand( "editorGuiUseAsHud", EditorGuiUseAsHud_f, CMD_FL_SYSTEM, "makes the open GUI the level's HUD" );
 	cmdSystem->AddCommand( "editorGuiLayout", EditorGuiLayout_f, CMD_FL_SYSTEM, "editorGuiLayout [width/height]: prints the saved GUI's windows laid out at that shape" );
 	cmdSystem->AddCommand( "editorGuiClassic", EditorGuiClassic_f, CMD_FL_SYSTEM, "editorGuiClassic [0|1]: a Daedalus GUI or classic" );
+	cmdSystem->AddCommand( "editorGuiStyleNew", EditorGuiStyleNew_f, CMD_FL_SYSTEM, "editorGuiStyleNew <name> [window]: a style, with the window's looks (which then uses it)" );
+	cmdSystem->AddCommand( "editorGuiStyle", EditorGuiStyle_f, CMD_FL_SYSTEM, "editorGuiStyle <window> <style|none>: the style a window uses" );
+	cmdSystem->AddCommand( "editorGuiStyleSet", EditorGuiStyleSet_f, CMD_FL_SYSTEM, "editorGuiStyleSet <style> <key> <value>" );
+	cmdSystem->AddCommand( "editorGuiStyleUnset", EditorGuiStyleUnset_f, CMD_FL_SYSTEM, "editorGuiStyleUnset <style> <key>" );
+	cmdSystem->AddCommand( "editorGuiStyleDelete", EditorGuiStyleDelete_f, CMD_FL_SYSTEM, "editorGuiStyleDelete <style>" );
+	cmdSystem->AddCommand( "editorGuiStyleRename", EditorGuiStyleRename_f, CMD_FL_SYSTEM, "editorGuiStyleRename <style> <new name>" );
+	cmdSystem->AddCommand( "editorGuiStyles", EditorGuiStyles_f, CMD_FL_SYSTEM, "lists the open GUI's styles" );
+	cmdSystem->AddCommand( "editorGuiStyleUpdate", EditorGuiStyleUpdate_f, CMD_FL_SYSTEM, "editorGuiStyleUpdate <window>: its own looks go into its style" );
+	cmdSystem->AddCommand( "editorGuiStyleClear", EditorGuiStyleClear_f, CMD_FL_SYSTEM, "editorGuiStyleClear <window>: takes away its own looks its style has" );
 	cmdSystem->AddCommand( "editorGuiFont", EditorGuiFont_f, CMD_FL_SYSTEM, "editorGuiFont <window> <font>: its font (inter, one brought in, an, bank, micro)" );
 	cmdSystem->AddCommand( "editorGuiFonts", EditorGuiFonts_f, CMD_FL_SYSTEM, "lists the fonts a GUI window can use" );
 	cmdSystem->AddCommand( "editorImportFont", EditorImportFont_f, CMD_FL_SYSTEM, "editorImportFont <file.ttf|.otf>: brings a font into the project" );

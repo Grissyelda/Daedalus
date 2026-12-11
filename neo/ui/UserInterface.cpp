@@ -432,6 +432,74 @@ bool idUserInterfaceLocal::IsInteractive() const
 	return interactive;
 }
 
+/*
+==============================
+idUserInterfaceLocal::ReadStyle
+
+Daedalus (3.9c5): a styleDef's keys kept as text (strings quoted again), read
+by each window that uses it as though they were written in it
+==============================
+*/
+void idUserInterfaceLocal::ReadStyle( idTokenParser& src )
+{
+	idToken name, token;
+	if( !src.ReadToken( &name ) || !src.ReadToken( &token ) || token != "{" )
+	{
+		common->Warning( "gui %s: a styleDef needs a name and a {", source.c_str() );
+		return;
+	}
+	idStr text;
+	while( src.ReadToken( &token ) && token != "}" )
+	{
+		if( token == "{" )
+		{
+			common->Warning( "gui %s: style %s can only hold keys", source.c_str(), name.c_str() );
+			int depth = 1;
+			while( depth > 0 && src.ReadToken( &token ) )
+			{
+				depth += token == "{" ? 1 : token == "}" ? -1 : 0;
+			}
+			continue;
+		}
+		if( token.type == TT_STRING )
+		{
+			idStr quoted = "\"";
+			for( int i = 0; i < token.Length(); i++ )
+			{
+				const char c = token[i];
+				if( c == '"' || c == '\\' )
+				{
+					quoted += '\\';
+					quoted += c;
+				}
+				else if( c == '\n' )
+				{
+					quoted += "\\n";
+				}
+				else
+				{
+					quoted += c;
+				}
+			}
+			quoted += '"';
+			text += quoted;
+		}
+		else
+		{
+			text += token;
+		}
+		text += token.linesCrossed > 0 ? "\n" : " ";
+	}
+	const int at = styleNames.FindIndex( name );
+	if( at >= 0 )
+	{
+		styleTexts[at] = text;	// the last one written wins
+		return;
+	}
+	styleNames.Append( name );
+	styleTexts.Append( text );
+}
+
 bool idUserInterfaceLocal::InitFromFile( const char* qpath, bool rebuild, bool cache )
 {
 	if( !( qpath && *qpath ) )
@@ -477,6 +545,8 @@ bool idUserInterfaceLocal::InitFromFile( const char* qpath, bool rebuild, bool c
 
 	// Daedalus: the switch is the file's first line
 	daedalusGui = false;
+	styleNames.Clear();
+	styleTexts.Clear();
 	{
 		void* head = NULL;
 		const int length = fileSystem->ReadFile( source, &head );
@@ -516,6 +586,12 @@ bool idUserInterfaceLocal::InitFromFile( const char* qpath, bool rebuild, bool c
 					desktop->SetFlag( WIN_DESKTOP );
 					desktop->FixupParms();
 				}
+				continue;
+			}
+			// Daedalus (3.9c5): styleDef Name { key value ... }, before the windows that use it
+			if( daedalusGui && idStr::Icmp( token, "styleDef" ) == 0 )
+			{
+				ReadStyle( bsrc );
 				continue;
 			}
 		}
