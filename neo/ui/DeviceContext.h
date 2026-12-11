@@ -77,6 +77,13 @@ public:
 	// (masks inside masks cut to both). Done on the polygons, so it works wherever the GUI is drawn
 	void				PushMask( float x, float y, float w, float h, float radius );
 	void				PopMask();
+	// Daedalus (3.9c6): until the matching PopPictureMask, only where the picture is solid (its alpha
+	// half or more), stretched over x, y, w, h; through the stencil, so only for a GUI drawn on the
+	// screen (a world screen's stencil holds shadows: false there, and nothing is cut)
+	bool				PushPictureMask( float x, float y, float w, float h, const idMaterial* picture );
+	void				PopPictureMask( float x, float y, float w, float h, const idMaterial* picture );
+	// a picture as a mask: drawn alpha-tested at half
+	static const idMaterial* MaskMaterial( const char* picture );
 
 	int					CharWidth( const char c, float scale );
 	int					TextWidth( const char* text, float scale, int limit );
@@ -200,6 +207,8 @@ protected:
 		int				numPlanes;
 	};
 	idList<mask_t>		masks;			// Daedalus: see PushMask
+	int					pictureMasks;	// Daedalus: see PushPictureMask
+	uint64				MaskedState() const;
 	idVec3				origin;
 	bool				initialized;
 };

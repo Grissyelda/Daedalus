@@ -90,6 +90,8 @@ Tick **Cut what's inside to its shape** under **Look**, and a window's text and 
 
 It works on the HUD, in menus and on screens in the world. A classic file can't have it.
 
+At Understand, **And to a picture** cuts to a picture as well: only where the picture is solid (a star, a keyhole, a ring). That works on the HUD and in menus; on a screen in the world only the window's shape cuts.
+
 ## Styles
 
 A style is a look that windows share: colours, border, font, text size, corners, a picture. Change the style and every window that uses it changes with it, so all your buttons stay alike.

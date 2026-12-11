@@ -4474,8 +4474,21 @@ int idRenderBackend::DrawShaderPasses( const drawSurf_t* const* const drawSurfs,
 
 			PrepareStageTexturing( pStage, surf );
 
+			// Daedalus: an alpha-tested stage throws its see-through pixels away here too, as DOOM 3's
+			// shader passes did (texture_color clips on it; BFG only alpha-tested the depth pass)
+			if( pStage->hasAlphaTest )
+			{
+				const idVec4 alphaTestValue( regs[ pStage->alphaTestRegister ] );
+				SetFragmentParm( RENDERPARM_ALPHA_TEST, alphaTestValue.ToFloatPtr() );
+			}
+
 			// draw it
 			DrawElementsWithCounters( surf );
+
+			if( pStage->hasAlphaTest )
+			{
+				SetFragmentParm( RENDERPARM_ALPHA_TEST, vec4_zero.ToFloatPtr() );
+			}
 
 			FinishStageTexturing( pStage, surf );
 

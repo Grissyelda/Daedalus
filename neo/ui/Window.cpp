@@ -129,6 +129,7 @@ void idWindow::CommonInit()
 	childSlots.Clear();
 	corners = 0.0f;
 	maskInside = false;
+	maskPicture = NULL;
 	slice.Zero();
 	sliceScale = 1.0f;
 	matScalex = 1;
@@ -1544,9 +1545,11 @@ void idWindow::Redraw( float x, float y, bool hud )
 		dc->PushClipRect( clientRect );
 	}
 	// Daedalus (3.9c6): its text and children inside its shape
+	bool pictureMasked = false;
 	if( maskInside )
 	{
 		dc->PushMask( drawRect.x, drawRect.y, drawRect.w, drawRect.h, corners );
+		pictureMasked = maskPicture != NULL && dc->PushPictureMask( drawRect.x, drawRect.y, drawRect.w, drawRect.h, maskPicture );
 	}
 
 	if( r_skipGuiShaders.GetInteger() < 5 )
@@ -1572,6 +1575,10 @@ void idWindow::Redraw( float x, float y, bool hud )
 		}
 	}
 
+	if( pictureMasked )
+	{
+		dc->PopPictureMask( drawRect.x, drawRect.y, drawRect.w, drawRect.h, maskPicture );
+	}
 	if( maskInside )
 	{
 		dc->PopMask();
@@ -2787,7 +2794,22 @@ bool idWindow::ParseInternalVar( const char* _name, idTokenParser* src )
 		// 3.9c6: what's drawn inside it (its own text, its children) cut to its shape
 		if( idStr::Icmp( _name, "mask" ) == 0 )
 		{
-			maskInside = src->ParseBool();
+			// 1 or 0; or a picture, cut to where it's solid too (a GUI on the screen)
+			idToken token;
+			if( !src->ReadToken( &token ) )
+			{
+				return true;
+			}
+			if( token.type == TT_NUMBER )
+			{
+				maskInside = token.GetIntValue() != 0;
+				maskPicture = NULL;
+			}
+			else
+			{
+				maskInside = true;
+				maskPicture = idDeviceContext::MaskMaterial( token );
+			}
 			return true;
 		}
 		// looks (3.9c3)

@@ -17,3 +17,16 @@ def chunk(t, d):
 with open(os.path.join(out, 'frame.png'), 'wb') as f:
     f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 64, 64, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
 EOF
+# a 64 by 64 ring: solid between radius 16 and 30, see-through elsewhere, for a picture mask
+python3 - "$WORK/content/guis/assets/test" <<'PYEOF'
+import struct, zlib, os, sys, math
+out = sys.argv[1]
+def pixel(x, y):
+    d = math.hypot(x + 0.5 - 32, y + 0.5 - 32)
+    return (255, 255, 255, 255 if 16 <= d <= 30 else 0)
+raw = b''.join(b'\x00' + b''.join(bytes(pixel(x, y)) for x in range(64)) for y in range(64))
+def chunk(t, d):
+    return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+with open(os.path.join(out, 'ring.png'), 'wb') as f:
+    f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 64, 64, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
+PYEOF

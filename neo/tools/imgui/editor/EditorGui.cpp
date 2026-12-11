@@ -1534,7 +1534,7 @@ static const char* const commonKeys[][2] =
 	{ "corners", "Rounds its corners: the radius. Daedalus GUIs only" },
 	{ "slice", "Its picture's edges that keep their size: left, top, right, bottom, in the picture's pixels. Daedalus GUIs only" },
 	{ "slicescale", "How big those edges are drawn: GUI units a pixel (1 as they are)" },
-	{ "mask", "1: its text and the windows inside it are cut to its shape (its rounded corners too). Daedalus GUIs only" },
+	{ "mask", "1: its text and the windows inside it are cut to its shape (its rounded corners too); a picture: and to where the picture is solid (on the screen). Daedalus GUIs only" },
 	{ "visible", "1 shows it, 0 hides it until something shows it" },
 	{ "backcolor", "The colour behind it: red, green, blue, see-through (0 to 1)" },
 	{ "forecolor", "The colour of its text" },
@@ -2385,12 +2385,36 @@ static bool DrawLook( int window )
 	if( !changed )
 	{
 		const GuiDoc::setting_t* m = GuiDoc::Effective( doc, window, "mask" );
-		bool masked = m != NULL && atoi( m->value ) != 0;
+		idStr picture = m != NULL ? m->value : "";
+		picture.StripQuotes();
+		const bool isPicture = picture.Length() > 0 && !idStr::CharIsNumeric( picture[0] );
+		bool masked = isPicture || ( m != NULL && atoi( m->value ) != 0 );
 		if( ImGui::Checkbox( "Cut what's inside to its shape##look", &masked ) )
 		{
 			changed = SetArrange( window, "mask", masked ? "1" : "" );
 		}
 		UI::Tip( "Its text and the windows inside it show only inside it, rounded corners and all: a round picture, a list that scrolls inside a panel" );
+		if( masked && !changed && UI::Depth() >= 1 )
+		{
+			static char maskPicture[256];
+			static int maskPictureFor = -1;
+			static int maskPictureRevision = -1;
+			if( maskPictureFor != window || maskPictureRevision != revision )
+			{
+				idStr::Copynz( maskPicture, isPicture ? picture.c_str() : "", sizeof( maskPicture ) );
+				maskPictureFor = window;
+				maskPictureRevision = revision;
+			}
+			ImGui::SetNextItemWidth( 14.0f * ImGui::GetFontSize() );
+			if( ImGui::InputTextWithHint( "And to a picture##look", "guis/assets/...", maskPicture, sizeof( maskPicture ), ImGuiInputTextFlags_EnterReturnsTrue ) )
+			{
+				idStr typed = maskPicture;
+				typed.BackSlashesToSlashes();
+				typed.StripFileExtension();
+				changed = SetArrange( window, "mask", typed.Length() > 0 ? va( "\"%s\"", typed.c_str() ) : "1" );
+			}
+			UI::Tip( "Only where this picture is solid: a star, a keyhole, a soft-edged frame. Works on the HUD and in menus; on a screen in the world, only its shape cuts" );
+		}
 	}
 	if( GuiDoc::Effective( doc, window, "background" ) != NULL && !changed && UI::Depth() >= 1 )
 	{

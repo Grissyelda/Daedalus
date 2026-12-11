@@ -489,6 +489,7 @@ protected:
 	idList<idRectangle> childSlots;	// Daedalus: where arranged children go, from the last CalcClientRect
 	float corners;					// Daedalus (3.9c3): rounded corners' radius, for its colour, picture and border
 	bool maskInside;				// Daedalus (3.9c6): its text and children cut to its shape (rect and corners)
+	const idMaterial* maskPicture;	// Daedalus: and to where this picture is solid (GUIs on the screen)
 	idVec4 slice;					// Daedalus: its picture's edges that keep their size (left top right bottom, in pixels)
 	float sliceScale;				// Daedalus: GUI units a pixel of those edges
 	float matScalex;

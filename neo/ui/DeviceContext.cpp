@@ -95,6 +95,7 @@ void idDeviceContext::Init()
 	scrollBarImages[SCROLLBAR_DOWN]->SetSort( SS_GUI );
 	cursor = CURSOR_ARROW;
 	enableClipping = true;
+	pictureMasks = 0;
 	overStrikeMode = true;
 	mat.Identity();
 	matIsIdentity = true;
@@ -455,6 +456,65 @@ void idDeviceContext::PopMask()
 	{
 		masks.RemoveIndex( masks.Num() - 1 );
 	}
+}
+
+/*
+================
+idDeviceContext::PushPictureMask / PopPictureMask
+
+Daedalus (3.9c6): as BFG's own menus mask (SWF): every view clears the stencil to 128; a mask's
+solid pixels go up one where everything outer masks let through, and what's drawn inside is drawn
+only where the stencil is 128 plus the masks it's in. Popping draws the picture again going down one
+================
+*/
+uint64 idDeviceContext::MaskedState() const
+{
+	return pictureMasks > 0 ? ( GLS_STENCIL_FUNC_EQUAL | GLS_STENCIL_MAKE_REF( STENCIL_SHADOW_TEST_VALUE + pictureMasks ) | GLS_STENCIL_MAKE_MASK( 255 ) ) : 0;
+}
+
+const idMaterial* idDeviceContext::MaskMaterial( const char* picture )
+{
+	idStr name = picture;
+	name.StripFileExtension();
+	const idStr maskName = va( "_daedalusMask/%s", name.c_str() );
+	const idMaterial* mask = declManager->FindMaterial( maskName, false );
+	if( mask == NULL || mask->GetNumStages() == 0 || !mask->GetStage( 0 )->hasAlphaTest )
+	{
+		mask = declManager->FindMaterial( maskName );
+		// translucent last, after alphaTest made it perforated: the 2D pass draws it
+		const idStr text = va( "%s // Daedalus: a GUI mask\n{\n\t{\n\t\tblend blend\n\t\tmap \"%s\"\n\t\talphaTest 0.5\n\t\tclamp\n\t}\n\ttranslucent\n}\n", maskName.c_str(), name.c_str() );
+		const_cast<idMaterial*>( mask )->Parse( text.c_str(), text.Length(), false );
+		mask->SetSort( SS_GUI );
+	}
+	return mask;
+}
+
+bool idDeviceContext::PushPictureMask( float x, float y, float w, float h, const idMaterial* picture )
+{
+	if( picture == NULL || tr.guiRecursionLevel > 0 || pictureMasks >= 100 )
+	{
+		return false;
+	}
+	renderSystem->SetGLState( GLS_COLORMASK | GLS_ALPHAMASK | MaskedState() | GLS_STENCIL_OP_FAIL_KEEP | GLS_STENCIL_OP_ZFAIL_KEEP | GLS_STENCIL_OP_PASS_INCR |
+							  ( pictureMasks == 0 ? ( GLS_STENCIL_FUNC_EQUAL | GLS_STENCIL_MAKE_REF( STENCIL_SHADOW_TEST_VALUE ) | GLS_STENCIL_MAKE_MASK( 255 ) ) : 0 ) );
+	renderSystem->SetColor( colorWhite );
+	DrawStretchPic( x, y, w, h, 0.0f, 0.0f, 1.0f, 1.0f, picture );
+	pictureMasks++;
+	renderSystem->SetGLState( MaskedState() );
+	return true;
+}
+
+void idDeviceContext::PopPictureMask( float x, float y, float w, float h, const idMaterial* picture )
+{
+	if( pictureMasks <= 0 )
+	{
+		return;
+	}
+	renderSystem->SetGLState( GLS_COLORMASK | GLS_ALPHAMASK | MaskedState() | GLS_STENCIL_OP_FAIL_KEEP | GLS_STENCIL_OP_ZFAIL_KEEP | GLS_STENCIL_OP_PASS_DECR );
+	renderSystem->SetColor( colorWhite );
+	DrawStretchPic( x, y, w, h, 0.0f, 0.0f, 1.0f, 1.0f, picture );
+	pictureMasks--;
+	renderSystem->SetGLState( MaskedState() );
 }
 
 void idDeviceContext::DrawRoundedRect( float x, float y, float w, float h, float radius, const idVec4& color, const idMaterial* shader, float s0, float t0, float s1, float t1 )
