@@ -42,6 +42,8 @@ If you have questions concerning this license or the applicable additional terms
 
 
 idCVar imgui_showDemoWindow( "imgui_showDemoWindow", "0", CVAR_GUI | CVAR_BOOL, "show big ImGui demo window" );
+// Daedalus: tests put the mouse somewhere without moving the real one: "x y [buttons]" in the window, "" for the real mouse
+idCVar imgui_testMouse( "imgui_testMouse", "", CVAR_GUI, "for tests: x y [buttons] stands in for the mouse (\"\": the real mouse)" );
 
 // our custom ImGui functions from BFGimgui.h
 
@@ -915,6 +917,17 @@ void NewFrame()
 			{
 				io.MouseDown[i] = g_MousePressed[i] || usercmdGen->KeyState( K_MOUSE1 + i ) == 1;
 				//g_MousePressed[i] = false;
+			}
+			if( imgui_testMouse.GetString()[0] != '\0' )
+			{
+				float x = 0.0f, y = 0.0f;
+				int buttons = 0;
+				sscanf( imgui_testMouse.GetString(), "%f %f %d", &x, &y, &buttons );
+				io.MousePos = ImVec2( x, y );
+				for( int i = 0; i < 5; ++i )
+				{
+					io.MouseDown[i] = ( buttons & ( 1 << i ) ) != 0;
+				}
 			}
 		}
 

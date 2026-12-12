@@ -6406,6 +6406,23 @@ static void EndGizmoDrag()
 	}
 }
 
+// the view's matrices for the gizmos. The viewDef starts cleared: the projection reads its viewport,
+// and whatever was left on the stack there made ImGuizmo's matrices garbage on some frames, so the
+// arrows and handles flickered or vanished
+static void GizmoViewDef( viewDef_t& viewDef )
+{
+	memset( &viewDef, 0, sizeof( viewDef ) );
+	view.BuildRenderView( viewDef.renderView );
+	const ImVec2 size = ImGui::GetIO().DisplaySize;
+	viewDef.viewport.x1 = 0;
+	viewDef.viewport.y1 = 0;
+	viewDef.viewport.x2 = ( short )Max( 1.0f, size.x ) - 1;
+	viewDef.viewport.y2 = ( short )Max( 1.0f, size.y ) - 1;
+	viewDef.scissor = viewDef.viewport;
+	R_SetupViewMatrix( &viewDef );
+	R_SetupProjectionMatrix( &viewDef, false );
+}
+
 static void DrawGizmo()
 {
 	idBounds bounds;
@@ -6415,12 +6432,8 @@ static void DrawGizmo()
 		return;
 	}
 
-	renderView_t rv;
-	view.BuildRenderView( rv );
 	viewDef_t viewDef;
-	viewDef.renderView = rv;
-	R_SetupViewMatrix( &viewDef );
-	R_SetupProjectionMatrix( &viewDef, false );
+	GizmoViewDef( viewDef );
 
 	const ImVec2 size = ImGui::GetIO().DisplaySize;
 	ImGuizmo::SetOrthographic( false );
@@ -6884,12 +6897,8 @@ static void DrawCornerTool()
 	}
 	pivot /= ( float )cornerSelection.Num();
 
-	renderView_t rv;
-	view.BuildRenderView( rv );
 	viewDef_t viewDef;
-	viewDef.renderView = rv;
-	R_SetupViewMatrix( &viewDef );
-	R_SetupProjectionMatrix( &viewDef, false );
+	GizmoViewDef( viewDef );
 
 	const ImVec2 size = ImGui::GetIO().DisplaySize;
 	ImGuizmo::SetOrthographic( false );
