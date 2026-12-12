@@ -1,0 +1,31 @@
+# the HUD template's bars read back as bars, its words as text showing a value
+gui binding rect: Fills left to right with Health, out of 100 | 4, 4, 200 * ( ( "gui::player_health" / 100 ) * ( "gui::player_health" > 0 ) * ( "gui::player_health" < 100 ) + ( "gui::player_health" >= 100 ) ), 24
+gui binding text: Its text shows Ammo in the weapon | "gui::player_ammo"
+# each kind picked, in words
+gui: Ammo: Its text shows All the weapon's ammo
+gui: HealthFill: Fills bottom up with Health, out of Most health
+gui: HealthWords: Shown when Health is below 25
+gui: Armor: Its backcolor fades with Stamina (0 to 100), out of 100
+gui: ArmorFill: Fills right to left with Armor, out of 200
+# a test it doesn't know, and a bar out of nothing, are refused
+gui: shown when a value is on, above or below
+gui: can't bind ArmorFill's rect to player_armor
+# a bar moved keeps filling, at its new place
+gui: ArmorFill at 14, 4, 200, 24
+gui binding rect: Fills right to left with Armor, out of 200 | ( 14 + 200 ) - ( 200 * ( ( "gui::player_armor" / 200 )
+# out of a game value: never divided by 0
+4, ( 4 + 24 ) - ( 24 * ( ( "gui::player_health" / ( "gui::player_maxhealth" + ( "gui::player_maxhealth" <= 0 ) ) )
+gui binding visible: Shown when Health is below 25 | "gui::player_health" < 25
+gui binding backcolor: Its backcolor fades with Stamina (0 to 100), out of 100 | 0, 0, 0, 0.45 * (
+# the game reads it, with nothing to warn about
+gui: the game reads guis/binds.gui
+!binds.gui, line
+!Divide by zero
+# let go: full, always shown, the colour full, the words it showed
+gui: HealthFill's rect let go: 4, 4, 200, 24
+gui: HealthWords's visible let go: (none)
+gui: Armor's backcolor let go: 0, 0, 0, 0.45
+gui: Ammo's text let go: "48"
+gui: Ammo's rect follows nothing it can let go
+!signal caught
+!Sys_Error

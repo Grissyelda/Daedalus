@@ -277,6 +277,14 @@ static bool Edit( int window, const char* key, const char* value )
 
 static bool SetRect( int window, const idVec4& rect )
 {
+	// a bar that fills with a game value keeps doing so, at its new size
+	const GuiDoc::setting_t* old = GuiDoc::FindSetting( doc.windows[window], "rect" );
+	GuiDoc::binding_t b;
+	if( old != NULL && GuiDoc::ReadBinding( "rect", old->value, b ) && b.kind == GuiDoc::BIND_FILL )
+	{
+		b.full = rect;
+		return GuiDoc::SetValue( doc, window, "rect", GuiDoc::BindingText( b ) );
+	}
 	return GuiDoc::SetValue( doc, window, "rect", GuiDoc::RectText( rect ) );
 }
 
@@ -2820,6 +2828,360 @@ static bool DrawArranged( int window )
 	return changed;
 }
 
+/*
+===============================================================================
+
+	Bindings (3.9d3): text that shows a game value, a bar that fills with one, a window shown when
+	one is on, above or below a number, a colour that fades with one. Picked from a list, never
+	written; Understand shows the expression each writes
+
+===============================================================================
+*/
+
+static idStr BindNumber( float v )
+{
+	return idMath::Fabs( v - idMath::Rint( v ) ) < 0.001f ? idStr( va( "%d", ( int )idMath::Rint( v ) ) ) : idStr( va( "%g", v ) );
+}
+
+static const char* const fillWays[] = { "left to right", "right to left", "bottom up", "top down" };
+static const char* const fillWayArgs[] = { "right", "left", "up", "down" };
+static const char* const shownTests[] = { "is on", "is above", "is below" };
+static const char* const shownTestArgs[] = { "on", "above", "below" };
+
+static idStr ValueWords( const char* name )
+{
+	const gameValue_t* known = GameValue( name );
+	return known != NULL ? idStr( known->words ) : idStr( name );
+}
+
+// a number, or a game value's words
+static idStr OutOfWords( const idStr& outOf )
+{
+	return ( outOf.Length() > 0 && ( idStr::CharIsNumeric( outOf[0] ) || outOf[0] == '.' || outOf[0] == '-' ) ) ? outOf : ValueWords( outOf );
+}
+
+static idStr BindWords( const GuiDoc::binding_t& b )
+{
+	switch( b.kind )
+	{
+		case GuiDoc::BIND_TEXT:
+			return va( "Its text shows %s", ValueWords( b.value ).c_str() );
+		case GuiDoc::BIND_FILL:
+			return va( "Fills %s with %s, out of %s", fillWays[idMath::ClampInt( 0, 3, b.way )], ValueWords( b.value ).c_str(), OutOfWords( b.outOf ).c_str() );
+		case GuiDoc::BIND_SHOWN:
+			return b.test == GuiDoc::SHOWN_ON ? idStr( va( "Shown when %s is on", ValueWords( b.value ).c_str() ) ) :
+				   idStr( va( "Shown when %s %s %g", ValueWords( b.value ).c_str(), shownTests[idMath::ClampInt( 0, 2, b.test )], b.than ) );
+		case GuiDoc::BIND_FADE:
+			return va( "Its %s fades with %s, out of %s", b.key.c_str(), ValueWords( b.value ).c_str(), OutOfWords( b.outOf ).c_str() );
+		case GuiDoc::BIND_OWN:
+			return va( "Its %s reads game values its own way", b.key.c_str() );
+		default:
+			return "";
+	}
+}
+
+// the colour a fade uses: a picture's, else words', else the back's
+static const char* FadeKey( int window )
+{
+	const GuiDoc::window_t& w = doc.windows[window];
+	if( GuiDoc::Effective( doc, window, "background" ) != NULL )
+	{
+		return "matcolor";
+	}
+	if( GuiDoc::FindSetting( w, "text" ) != NULL )
+	{
+		return "forecolor";
+	}
+	return "backcolor";
+}
+
+static bool Bind( int window, const GuiDoc::binding_t& b )
+{
+	Remember();
+	if( !GuiDoc::SetBinding( doc, window, b ) )
+	{
+		undoText.RemoveIndex( undoText.Num() - 1 );
+		return false;
+	}
+	Changed();
+	return true;
+}
+
+static bool UnbindKey( int window, const char* key )
+{
+	idList<GuiDoc::binding_t> list;
+	GuiDoc::Bindings( doc, window, list );
+	idStr words;
+	for( int i = 0; i < list.Num(); i++ )
+	{
+		if( list[i].key.Icmp( key ) == 0 && list[i].kind == GuiDoc::BIND_TEXT )
+		{
+			// the words it showed: what's pretended, else what the value is
+			words = GuiDoc::PretendValue( doc, list[i].value );
+			if( words.Length() == 0 )
+			{
+				words = ValueWords( list[i].value );
+			}
+		}
+	}
+	Remember();
+	if( !GuiDoc::Unbind( doc, window, key, words ) )
+	{
+		undoText.RemoveIndex( undoText.Num() - 1 );
+		return false;
+	}
+	Changed();
+	return true;
+}
+
+// a new binding of a kind, with a value that suits it (one the GUI reads already, if one does)
+static GuiDoc::binding_t NewBinding( int window, GuiDoc::bindKind_t kind )
+{
+	GuiDoc::binding_t b;
+	b.kind = kind;
+	static const char* const keys[] = { "", "text", "rect", "visible", "", "" };
+	static const char* const values[] = { "", "player_ammo", "player_health", "player_clip_low", "player_stamina", "" };
+	b.key = kind == GuiDoc::BIND_FADE ? FadeKey( window ) : keys[kind];
+	b.value = values[kind];
+	const gameValue_t* known = GameValue( b.value );
+	b.outOf = known != NULL && known->high > known->low ? BindNumber( known->high ) : idStr( "100" );
+	if( kind == GuiDoc::BIND_FILL )
+	{
+		b.full = doc.windows[window].rect;
+	}
+	if( kind == GuiDoc::BIND_FADE )
+	{
+		b.full.Set( 1, 1, 1, 1 );
+		const GuiDoc::setting_t* c = GuiDoc::Effective( doc, window, b.key );
+		idVec4 colour;
+		if( c != NULL && GuiDoc::ParseRect( c->value, colour ) )
+		{
+			b.full = colour;
+		}
+	}
+	if( kind == GuiDoc::BIND_SHOWN )
+	{
+		b.test = GuiDoc::SHOWN_ON;
+	}
+	return b;
+}
+
+// picks a game value: one the GUI reads, one the game sets, or a name typed
+static char bindName[64];
+
+static bool PickValue( const char* id, idStr& value, bool numbersOnly )
+{
+	bool picked = false;
+	if( ImGui::BeginCombo( id, ValueWords( value ) ) )
+	{
+		idStrList names;
+		GuiDoc::ReadValues( doc, names );
+		for( int i = 0; gameValues[i].name != NULL; i++ )
+		{
+			names.AddUnique( gameValues[i].name );
+		}
+		for( int i = 0; i < names.Num(); i++ )
+		{
+			const gameValue_t* known = GameValue( names[i] );
+			if( numbersOnly && known != NULL && known->high <= known->low )
+			{
+				continue;	// words, not a number
+			}
+			if( ImGui::Selectable( va( "%s##%s", ValueWords( names[i] ).c_str(), names[i].c_str() ), names[i].Icmp( value ) == 0 ) )
+			{
+				value = names[i];
+				picked = true;
+			}
+			if( ImGui::IsItemHovered() )
+			{
+				ImGui::SetTooltip( "gui::%s%s", names[i].c_str(), known == NULL ? ", the GUI's own (a script sets it)" : "" );
+			}
+		}
+		ImGui::Separator();
+		ImGui::SetNextItemWidth( -1 );
+		if( ImGui::InputTextWithHint( "##bindname", "or a name: gui::...", bindName, sizeof( bindName ), ImGuiInputTextFlags_EnterReturnsTrue ) )
+		{
+			idStr name = bindName;
+			name.StripLeading( "gui::" );
+			if( name.Length() > 0 )
+			{
+				value = name;
+				picked = true;
+				bindName[0] = '\0';
+				ImGui::CloseCurrentPopup();
+			}
+		}
+		ImGui::EndCombo();
+	}
+	return picked;
+}
+
+// "out of": a number, or a game value's name
+static bool PickOutOf( idStr& outOf )
+{
+	char text[64];
+	idStr::Copynz( text, outOf, sizeof( text ) );
+	ImGui::SetNextItemWidth( ImGui::GetFontSize() * 7.0f );
+	bool picked = false;
+	if( ImGui::InputTextWithHint( "##outof", "100", text, sizeof( text ), ImGuiInputTextFlags_EnterReturnsTrue ) && text[0] != '\0' )
+	{
+		idStr v = text;
+		v.StripLeading( "gui::" );
+		outOf = v;
+		picked = true;
+	}
+	UI::Tip( "Full at this number, or at a game value: type its name (player_maxhealth)" );
+	return picked;
+}
+
+static bool DrawBindings( int window )
+{
+	ImGui::Spacing();
+	ImGui::TextColored( UI::Accent(), ICON_PLAY "  Follows the game" );
+	UI::Tip( "Words that show a game value, a bar that fills with one, a window shown only when one is on, a colour that fades with one. The game sets them as it plays; Pretend values shows them here" );
+	idList<GuiDoc::binding_t> list;
+	GuiDoc::Bindings( doc, window, list );
+	bool changed = false;
+	bool has[GuiDoc::BIND_OWN + 1] = {};
+	bool fadeBound = false;
+	const char* fadeKey = FadeKey( window );
+	for( int i = 0; i < list.Num() && !changed; i++ )
+	{
+		GuiDoc::binding_t b = list[i];
+		has[b.kind] = true;
+		if( b.key.Icmp( "rect" ) == 0 )
+		{
+			has[GuiDoc::BIND_FILL] = true;
+		}
+		if( b.key.Icmp( "text" ) == 0 )
+		{
+			has[GuiDoc::BIND_TEXT] = true;
+		}
+		if( b.key.Icmp( "visible" ) == 0 )
+		{
+			has[GuiDoc::BIND_SHOWN] = true;
+		}
+		if( b.key.Icmp( fadeKey ) == 0 )
+		{
+			fadeBound = true;
+		}
+		ImGui::PushID( i );
+		if( b.kind == GuiDoc::BIND_OWN )
+		{
+			ImGui::TextWrapped( "%s", BindWords( b ).c_str() );
+			UI::Tip( "Written by hand: change it in its settings (Understand) or the text (Control)" );
+			if( UI::Depth() >= 1 )
+			{
+				ImGui::TextDisabled( "%s %s", b.key.c_str(), b.expression.c_str() );
+			}
+			ImGui::PopID();
+			continue;
+		}
+		static const char* const lead[] = { "", "Its text shows", "Fills with", "Shown when", "Fades with", "" };
+		ImGui::TextUnformatted( lead[b.kind] );
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth( ImGui::GetFontSize() * 9.0f );
+		if( PickValue( "##value", b.value, b.kind != GuiDoc::BIND_TEXT ) )
+		{
+			changed = Bind( window, b );
+		}
+		if( b.kind == GuiDoc::BIND_FILL || b.kind == GuiDoc::BIND_FADE )
+		{
+			ImGui::SameLine();
+			ImGui::TextUnformatted( "out of" );
+			ImGui::SameLine();
+			if( PickOutOf( b.outOf ) && !changed )
+			{
+				changed = Bind( window, b );
+			}
+		}
+		if( !changed )
+		{
+			ImGui::SameLine();
+			if( ImGui::SmallButton( ICON_CLOSE ) )
+			{
+				changed = UnbindKey( window, b.key );
+			}
+			UI::Tip( b.kind == GuiDoc::BIND_FILL ? "Stop following: the bar stays full" : b.kind == GuiDoc::BIND_SHOWN ? "Stop following: always shown" : "Stop following the game" );
+		}
+		if( b.kind == GuiDoc::BIND_FILL && !changed )
+		{
+			ImGui::SetNextItemWidth( ImGui::GetFontSize() * 9.0f );
+			int way = idMath::ClampInt( 0, 3, b.way );
+			if( ImGui::Combo( "##way", &way, fillWays, 4 ) && way != b.way )
+			{
+				b.way = way;
+				changed = Bind( window, b );
+			}
+			UI::Tip( "Which way it fills. Its size on the screen is the bar when full" );
+		}
+		if( b.kind == GuiDoc::BIND_SHOWN && !changed )
+		{
+			ImGui::SetNextItemWidth( ImGui::GetFontSize() * 6.0f );
+			int test = idMath::ClampInt( 0, 2, b.test );
+			if( ImGui::Combo( "##test", &test, shownTests, 3 ) && test != b.test )
+			{
+				b.test = test;
+				changed = Bind( window, b );
+			}
+			UI::Tip( "Is on: anything but 0. Above or below a number: health below 25 for a warning" );
+			if( b.test != GuiDoc::SHOWN_ON && !changed )
+			{
+				ImGui::SameLine();
+				ImGui::SetNextItemWidth( ImGui::GetFontSize() * 5.0f );
+				float than = b.than;
+				ImGui::InputFloat( "##than", &than, 0.0f, 0.0f, "%g" );
+				if( ImGui::IsItemDeactivatedAfterEdit() && than != b.than )
+				{
+					b.than = than;
+					changed = Bind( window, b );
+				}
+			}
+		}
+		if( UI::Depth() >= 1 && !changed )
+		{
+			ImGui::PushStyleColor( ImGuiCol_Text, ImGui::GetStyleColorVec4( ImGuiCol_TextDisabled ) );
+			ImGui::TextWrapped( "%s %s", b.key.c_str(), b.expression.c_str() );
+			ImGui::PopStyleColor();
+			UI::Tip( "What it writes: the engine's own expression, which DOOM 3 reads too" );
+		}
+		ImGui::PopID();
+	}
+	if( changed )
+	{
+		return true;
+	}
+	// a new one, of a kind it doesn't have yet
+	const GuiDoc::window_t& w = doc.windows[window];
+	const bool canFill = window > 0 && w.rectKnown && !w.arranged;
+	if( ImGui::BeginCombo( "##bindnew", "Follow a game value" ) )
+	{
+		GuiDoc::bindKind_t pick = GuiDoc::BIND_NONE;
+		if( !has[GuiDoc::BIND_TEXT] && ImGui::Selectable( "Its text shows a value" ) )
+		{
+			pick = GuiDoc::BIND_TEXT;
+		}
+		if( canFill && !has[GuiDoc::BIND_FILL] && ImGui::Selectable( "It fills with a value (a bar)" ) )
+		{
+			pick = GuiDoc::BIND_FILL;
+		}
+		if( !has[GuiDoc::BIND_SHOWN] && ImGui::Selectable( "It's shown when a value is on" ) )
+		{
+			pick = GuiDoc::BIND_SHOWN;
+		}
+		if( !fadeBound && ImGui::Selectable( "It fades with a value" ) )
+		{
+			pick = GuiDoc::BIND_FADE;
+		}
+		ImGui::EndCombo();
+		if( pick != GuiDoc::BIND_NONE )
+		{
+			changed = Bind( window, NewBinding( window, pick ) );
+		}
+	}
+	return changed;
+}
+
 static void DrawSettings( float width )
 {
 	ImGui::BeginChild( "##guisettings", ImVec2( width, 0 ), true );
@@ -2865,6 +3227,11 @@ static void DrawSettings( float width )
 		return;
 	}
 	if( DrawStates( selected ) )
+	{
+		ImGui::EndChild();
+		return;
+	}
+	if( DrawBindings( selected ) )
 	{
 		ImGui::EndChild();
 		return;
@@ -3548,6 +3915,127 @@ static void EditorGuiValues_f( const idCmdArgs& args )
 	common->Printf( "%d values\n", names.Num() );
 }
 
+// editorGuiBind <window> text <value> | fill <value> [outOf] [right|left|up|down] | shown <value> [on|above|below] [number]
+// | fade <value> [outOf]
+static void EditorGuiBind_f( const idCmdArgs& args )
+{
+	const int window = args.Argc() >= 4 ? WindowArg( args.Argv( 1 ) ) : -1;
+	if( window < 0 )
+	{
+		common->Printf( "usage: editorGuiBind <window> text|fill|shown|fade <value> [...]\n" );
+		return;
+	}
+	static const char* const kinds[] = { "", "text", "fill", "shown", "fade" };
+	GuiDoc::bindKind_t kind = GuiDoc::BIND_NONE;
+	for( int i = 1; i < 5; i++ )
+	{
+		if( idStr::Icmp( args.Argv( 2 ), kinds[i] ) == 0 )
+		{
+			kind = ( GuiDoc::bindKind_t )i;
+		}
+	}
+	if( kind == GuiDoc::BIND_NONE )
+	{
+		common->Printf( "gui: bind as text, fill, shown or fade\n" );
+		return;
+	}
+	GuiDoc::binding_t b = NewBinding( window, kind );
+	idStr value = args.Argv( 3 );
+	value.StripLeading( "gui::" );
+	b.value = value;
+	// an existing binding of the key keeps what isn't given
+	idList<GuiDoc::binding_t> list;
+	GuiDoc::Bindings( doc, window, list );
+	for( int i = 0; i < list.Num(); i++ )
+	{
+		if( list[i].key.Icmp( b.key ) == 0 && list[i].kind == kind )
+		{
+			const idStr keep = b.value;
+			b = list[i];
+			b.value = keep;
+		}
+	}
+	if( kind == GuiDoc::BIND_FILL || kind == GuiDoc::BIND_FADE )
+	{
+		if( args.Argc() > 4 )
+		{
+			idStr outOf = args.Argv( 4 );
+			outOf.StripLeading( "gui::" );
+			b.outOf = outOf;
+		}
+		for( int i = 0; kind == GuiDoc::BIND_FILL && i < 4 && args.Argc() > 5; i++ )
+		{
+			if( idStr::Icmp( args.Argv( 5 ), fillWayArgs[i] ) == 0 )
+			{
+				b.way = i;
+			}
+		}
+	}
+	if( kind == GuiDoc::BIND_SHOWN && args.Argc() > 4 )
+	{
+		int test = -1;
+		for( int i = 0; i < 3; i++ )
+		{
+			if( idStr::Icmp( args.Argv( 4 ), shownTestArgs[i] ) == 0 )
+			{
+				test = i;
+			}
+		}
+		if( test < 0 )
+		{
+			common->Printf( "gui: shown when a value is on, above or below\n" );
+			return;
+		}
+		b.test = test;
+		b.than = args.Argc() > 5 ? ( float )atof( args.Argv( 5 ) ) : b.than;
+	}
+	if( !Bind( window, b ) )
+	{
+		common->Printf( "gui: can't bind %s's %s to %s\n", args.Argv( 1 ), b.key.c_str(), b.value.c_str() );
+		return;
+	}
+	GuiDoc::binding_t read;
+	const GuiDoc::setting_t* s = GuiDoc::FindSetting( doc.windows[window], b.key );
+	GuiDoc::ReadBinding( b.key, s != NULL ? s->value.c_str() : "", read );
+	common->Printf( "gui: %s: %s\n", args.Argv( 1 ), BindWords( read ).c_str() );
+}
+
+// editorGuiUnbind <window> <key>
+static void EditorGuiUnbind_f( const idCmdArgs& args )
+{
+	const int window = args.Argc() >= 3 ? WindowArg( args.Argv( 1 ) ) : -1;
+	if( window < 0 )
+	{
+		common->Printf( "usage: editorGuiUnbind <window> <key>\n" );
+		return;
+	}
+	if( !UnbindKey( window, args.Argv( 2 ) ) )
+	{
+		common->Printf( "gui: %s's %s follows nothing it can let go\n", args.Argv( 1 ), args.Argv( 2 ) );
+		return;
+	}
+	const GuiDoc::setting_t* s = GuiDoc::FindSetting( doc.windows[window], args.Argv( 2 ) );
+	common->Printf( "gui: %s's %s let go: %s\n", args.Argv( 1 ), args.Argv( 2 ), s != NULL ? s->value.c_str() : "(none)" );
+}
+
+// editorGuiBindings <window>: each key that follows the game, in words and as written
+static void EditorGuiBindings_f( const idCmdArgs& args )
+{
+	const int window = args.Argc() >= 2 ? WindowArg( args.Argv( 1 ) ) : -1;
+	if( window < 0 )
+	{
+		common->Printf( "usage: editorGuiBindings <window>\n" );
+		return;
+	}
+	idList<GuiDoc::binding_t> list;
+	GuiDoc::Bindings( doc, window, list );
+	for( int i = 0; i < list.Num(); i++ )
+	{
+		common->Printf( "gui binding %s: %s | %s\n", list[i].key.c_str(), BindWords( list[i] ).c_str(), list[i].expression.c_str() );
+	}
+	common->Printf( "%d bindings\n", list.Num() );
+}
+
 static int StyleArg( const char* name )
 {
 	const int s = GuiDoc::FindStyle( doc, name );
@@ -3877,6 +4365,9 @@ void RegisterCommands()
 	cmdSystem->AddCommand( "editorGuiShowState", EditorGuiShowState_f, CMD_FL_SYSTEM, "editorGuiShowState <window> <state|normal>: the canvas shows it in that state" );
 	cmdSystem->AddCommand( "editorGuiPretend", EditorGuiPretend_f, CMD_FL_SYSTEM, "editorGuiPretend <name> <value|none>: a game value the preview pretends" );
 	cmdSystem->AddCommand( "editorGuiValues", EditorGuiValues_f, CMD_FL_SYSTEM, "lists the game values the open GUI reads, and what's pretended" );
+	cmdSystem->AddCommand( "editorGuiBind", EditorGuiBind_f, CMD_FL_SYSTEM, "editorGuiBind <window> text|fill|shown|fade <value> [...]: a key follows a game value" );
+	cmdSystem->AddCommand( "editorGuiUnbind", EditorGuiUnbind_f, CMD_FL_SYSTEM, "editorGuiUnbind <window> <key>: the key stops following the game" );
+	cmdSystem->AddCommand( "editorGuiBindings", EditorGuiBindings_f, CMD_FL_SYSTEM, "editorGuiBindings <window>: the keys that follow game values" );
 	cmdSystem->AddCommand( "editorGuiStyleNew", EditorGuiStyleNew_f, CMD_FL_SYSTEM, "editorGuiStyleNew <name> [window]: a style, with the window's looks (which then uses it)" );
 	cmdSystem->AddCommand( "editorGuiStyle", EditorGuiStyle_f, CMD_FL_SYSTEM, "editorGuiStyle <window> <style|none>: the style a window uses" );
 	cmdSystem->AddCommand( "editorGuiStyleSet", EditorGuiStyleSet_f, CMD_FL_SYSTEM, "editorGuiStyleSet <style> <key> <value>" );

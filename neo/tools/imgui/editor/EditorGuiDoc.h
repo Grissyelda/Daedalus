@@ -170,6 +170,36 @@ int					FindLook( const doc_t& doc, int window, const char* look );
 // a key's value in a state ("" or NULL takes it away, and the block with the last one)
 bool				SetLookValue( doc_t& doc, int window, const char* look, const char* key, const char* value );
 
+// 3.9d3 bindings: a key that follows a game value, written as the engine's own expression (so classic
+// files have them too). Text shows a value; a bar fills with one (its rect); a window is shown when one
+// is on, above or below a number (visible); a colour fades with one (its alpha)
+enum bindKind_t { BIND_NONE, BIND_TEXT, BIND_FILL, BIND_SHOWN, BIND_FADE, BIND_OWN /* reads a game value, written by hand */ };
+enum fillWay_t { FILL_RIGHT, FILL_LEFT, FILL_UP, FILL_DOWN };	// left to right, right to left, bottom up, top down
+enum shownTest_t { SHOWN_ON, SHOWN_ABOVE, SHOWN_BELOW };
+struct binding_t
+{
+	bindKind_t	kind = BIND_NONE;
+	idStr		key;					// text, rect, visible, forecolor, backcolor, matcolor, bordercolor
+	idStr		value;					// the game value, without gui::
+	idStr		outOf = "100";			// FILL, FADE: full at this number, or at this game value's name
+	int			way = FILL_RIGHT;		// FILL
+	int			test = SHOWN_ON;		// SHOWN
+	float		than = 0.0f;			// SHOWN above or below
+	idVec4		full = idVec4( 0, 0, 0, 0 );	// FILL: the rect when full; FADE: the colour when full
+	idStr		expression;				// the value as written
+};
+// false when the value reads no game value; BIND_OWN when it does in a form of its own
+bool				ReadBinding( const char* key, const char* value, binding_t& binding );
+// the window's keys that read game values
+void				Bindings( const doc_t& doc, int window, idList<binding_t>& bindings );
+// the value a binding writes
+idStr				BindingText( const binding_t& binding );
+bool				SetBinding( doc_t& doc, int window, const binding_t& binding );
+// back to a plain value: the bar full, the colour full, shown always, the text given
+bool				Unbind( doc_t& doc, int window, const char* key, const char* text = NULL );
+// a bar's rect when full
+bool				FillRect( const char* value, idVec4& full );
+
 }
 }
 

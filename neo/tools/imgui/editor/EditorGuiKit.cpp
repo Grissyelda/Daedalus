@@ -29,6 +29,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #if defined( DAEDALUS_EDITOR )
 
 #include "EditorGuiKit.h"
+#include "EditorGuiDoc.h"	// bars fill with a game value (3.9d3)
 #include "EditorIcons.h"
 #include "../../../ui/UserInterface.h"	// DAEDALUS_GUI_LINE
 
@@ -134,6 +135,8 @@ static idStr ButtonLines( const char* name, const char* rect, const char* words,
 	return out;
 }
 
+static idStr FillText( const char* value, const idVec4& full );
+
 idStr KindText( kind_t kind )
 {
 	// every kind is a Daedalus GUI: it may use anchors and the rest (see IsDaedalusGui)
@@ -146,10 +149,10 @@ idStr KindText( kind_t kind )
 			out += "// gui::player_stamina, gui::player_ammo, gui::player_clips, gui::player_totalammo.\n";
 			out += "windowDef Desktop\n{\n\trect\t\t0, 0, 640, 480\n\tmenugui\t\t0\n\tnoevents\t1\n\n";
 			out += "\twindowDef Health\n\t{\n\t\trect\t\t24, 424, 208, 32\n\t\tanchor\t\t\"left bottom\"\n\t\tsafe\t\t1\n\t\tbackcolor\t0, 0, 0, 0.45\n\t\tbordersize\t1\n\t\tbordercolor\t1, 1, 1, 0.25\n\n";
-			out += "\t\twindowDef HealthFill\n\t\t{\n\t\t\trect\t\t4, 4, \"gui::player_health\" * 2, 24\n\t\t\tbackcolor\t0.85, 0.2, 0.2, 0.9\n\t\t}\n";
+			out += "\t\twindowDef HealthFill\n\t\t{\n\t\t\trect\t\t" + FillText( "player_health", idVec4( 4, 4, 200, 24 ) ) + "\n\t\t\tbackcolor\t0.85, 0.2, 0.2, 0.9\n\t\t}\n";
 			out += "\t\twindowDef HealthWords\n\t\t{\n\t\t\trect\t\t8, 2, 192, 28\n\t\t\ttext\t\t\"gui::player_health\"\n\t\t\tforecolor\t1, 1, 1, 1\n\t\t\ttextscale\t0.35\n\t\t}\n\t}\n";
 			out += "\twindowDef Armor\n\t{\n\t\trect\t\t24, 384, 208, 32\n\t\tanchor\t\t\"left bottom\"\n\t\tsafe\t\t1\n\t\tbackcolor\t0, 0, 0, 0.45\n\t\tbordersize\t1\n\t\tbordercolor\t1, 1, 1, 0.25\n\n";
-			out += "\t\twindowDef ArmorFill\n\t\t{\n\t\t\trect\t\t4, 4, \"gui::player_armor\" * 2, 24\n\t\t\tbackcolor\t0.25, 0.55, 0.95, 0.9\n\t\t}\n";
+			out += "\t\twindowDef ArmorFill\n\t\t{\n\t\t\trect\t\t" + FillText( "player_armor", idVec4( 4, 4, 200, 24 ) ) + "\n\t\t\tbackcolor\t0.25, 0.55, 0.95, 0.9\n\t\t}\n";
 			out += "\t\twindowDef ArmorWords\n\t\t{\n\t\t\trect\t\t8, 2, 192, 28\n\t\t\ttext\t\t\"gui::player_armor\"\n\t\t\tforecolor\t1, 1, 1, 1\n\t\t\ttextscale\t0.35\n\t\t}\n\t}\n";
 			out += "\twindowDef Ammo\n\t{\n\t\trect\t\t488, 416, 128, 40\n\t\tanchor\t\t\"right bottom\"\n\t\tsafe\t\t1\n\t\tbackcolor\t0, 0, 0, 0.45\n\t\tbordersize\t1\n\t\tbordercolor\t1, 1, 1, 0.25\n";
 			out += "\t\ttext\t\t\"gui::player_ammo\"\n\t\tforecolor\t1, 0.85, 0.3, 1\n\t\ttextscale\t0.5\n\t\ttextalign\t2\n\t}\n}\n";
@@ -270,6 +273,18 @@ static idStr Num( float f )
 	return idStr( ( int )idMath::Rint( f ) );
 }
 
+// a bar's rect, filling left to right with a game value out of 100
+static idStr FillText( const char* value, const idVec4& full )
+{
+	GuiDoc::binding_t b;
+	b.kind = GuiDoc::BIND_FILL;
+	b.key = "rect";
+	b.value = value;
+	b.outOf = "100";
+	b.full = full;
+	return GuiDoc::BindingText( b );
+}
+
 idStr StampText( stamp_t stamp, const char* name, const idVec4& r )
 {
 	const idStr rect = va( "%s, %s, %s, %s", Num( r.x ).c_str(), Num( r.y ).c_str(), Num( r.z ).c_str(), Num( r.w ).c_str() );
@@ -287,10 +302,10 @@ idStr StampText( stamp_t stamp, const char* name, const idVec4& r )
 			break;
 		case STAMP_BAR:
 		{
-			const idStr perPoint = va( "%g", r.z / 100.0f );	// va can't be inside another va
+			const idStr fill = FillText( "player_health", idVec4( 0, 0, r.z, r.w ) );	// va can't be inside another va
 			out += va( "windowDef %s\n{\n\trect\t\t%s\n\tbackcolor\t0, 0, 0, 0.5\n\tbordersize\t1\n\tbordercolor\t1, 1, 1, 0.3\n\tnoevents\t1\n\n", name, rect.c_str() );
-			out += va( "\t// fills with gui::player_health, from 0 to 100\n\twindowDef %sFill\n\t{\n\t\trect\t\t0, 0, \"gui::player_health\" * %s, %s\n\t\tbackcolor\t0.85, 0.2, 0.2, 0.9\n\t}\n}\n",
-					   name, perPoint.c_str(), Num( r.w ).c_str() );
+			out += va( "\t// fills with gui::player_health, from 0 to 100\n\twindowDef %sFill\n\t{\n\t\trect\t\t%s\n\t\tbackcolor\t0.85, 0.2, 0.2, 0.9\n\t}\n}\n",
+					   name, fill.c_str() );
 			break;
 		}
 		case STAMP_LIST:

@@ -639,7 +639,8 @@ bool Parse( doc_t& doc, const char* text )
 	{
 		window_t& w = doc.windows[i];
 		const setting_t* rect = FindSetting( w, "rect" );
-		w.rectKnown = rect != NULL ? ParseRect( rect->value, w.rect ) : ( w.parent < 0 );
+		// a bar that fills with a game value (3.9d3) is placed and sized as it is when full
+		w.rectKnown = rect != NULL ? ( ParseRect( rect->value, w.rect ) || FillRect( rect->value, w.rect ) ) : ( w.parent < 0 );
 		if( rect == NULL && w.parent < 0 )
 		{
 			w.rect.Set( 0, 0, 640, 480 );
@@ -1507,6 +1508,411 @@ bool RenameWindow( doc_t& doc, int window, const char* name )
 	return Replace( doc, at, at + w.name.Length(), name );
 }
 
+/*
+===============================================================================
+
+	Bindings (3.9d3): a key that follows a game value, written as the engine's own expression,
+	so a classic file can have them too. ReadBinding knows the forms BindingText writes; any
+	other value that reads a game value is shown as written (BIND_OWN)
+
+===============================================================================
+*/
+
+// the value as tokens: "quoted" strings, numbers (a minus after an operator joins the number), two-character
+// operators, single characters
+static void BindTokens( const char* value, idStrList& tokens )
+{
+	tokens.Clear();
+	const char* c = value;
+	while( *c != '\0' )
+	{
+		if( *c == ' ' || *c == '\t' || *c == '\r' || *c == '\n' )
+		{
+			c++;
+			continue;
+		}
+		idStr t;
+		if( *c == '"' )
+		{
+			t += *c++;
+			while( *c != '\0' && *c != '"' )
+			{
+				t += *c++;
+			}
+			if( *c == '"' )
+			{
+				t += *c++;
+			}
+		}
+		else if( idStr::CharIsNumeric( *c ) || ( *c == '.' && idStr::CharIsNumeric( c[1] ) ) ||
+				 ( *c == '-' && ( idStr::CharIsNumeric( c[1] ) || c[1] == '.' ) &&
+				   ( tokens.Num() == 0 || idStr::FindText( "(,?:*/+-<>%=&|", tokens[tokens.Num() - 1].Right( 1 ) ) >= 0 ) ) )
+		{
+			t += *c++;
+			while( idStr::CharIsNumeric( *c ) || *c == '.' )
+			{
+				t += *c++;
+			}
+		}
+		else if( idStr::CharIsAlpha( *c ) || *c == '_' )
+		{
+			while( idStr::CharIsAlpha( *c ) || idStr::CharIsNumeric( *c ) || *c == '_' || *c == ':' )
+			{
+				t += *c++;
+			}
+		}
+		else if( ( c[0] == '>' || c[0] == '<' || c[0] == '=' || c[0] == '!' ) && c[1] == '=' )
+		{
+			t += *c++;
+			t += *c++;
+		}
+		else if( ( c[0] == '&' && c[1] == '&' ) || ( c[0] == '|' && c[1] == '|' ) )
+		{
+			t += *c++;
+			t += *c++;
+		}
+		else
+		{
+			t += *c++;
+		}
+		tokens.Append( t );
+	}
+}
+
+static bool IsNumberToken( const idStr& t )
+{
+	return t.Length() > 0 && ( idStr::CharIsNumeric( t[0] ) || t[0] == '.' || ( t[0] == '-' && t.Length() > 1 ) );
+}
+
+// "gui::name" (quoted or not): the name, else ""
+static idStr GuiName( const idStr& t )
+{
+	idStr s = t;
+	s.StripQuotes();
+	if( idStr::Icmpn( s, "gui::", 5 ) != 0 || s.Length() == 5 )
+	{
+		return "";
+	}
+	return s.c_str() + 5;
+}
+
+/*
+	A pattern's words: $v a game value, $m a number or a game value, $n and $0..$9 numbers. A name
+	seen twice must be the same both times. Anything else is itself
+*/
+struct bindMatch_t
+{
+	idStr	v, m;
+	idStr	num[10];
+	bool	has[10] = {};
+	idStr	n;
+};
+
+static bool BindMatch( const idStrList& tokens, const char* pattern, bindMatch_t& out )
+{
+	idStrList words;
+	BindTokens( pattern, words );
+	// the pattern's "$" words come out as "$" and a name: join them
+	idStrList p;
+	for( int i = 0; i < words.Num(); i++ )
+	{
+		if( words[i] == "$" && i + 1 < words.Num() )
+		{
+			p.Append( idStr( "$" ) + words[++i] );
+		}
+		else
+		{
+			p.Append( words[i] );
+		}
+	}
+	if( p.Num() != tokens.Num() )
+	{
+		return false;
+	}
+	bindMatch_t m;
+	for( int i = 0; i < p.Num(); i++ )
+	{
+		const idStr& t = tokens[i];
+		if( p[i][0] != '$' || p[i].Length() < 2 )
+		{
+			if( p[i].Icmp( t ) != 0 )
+			{
+				return false;
+			}
+			continue;
+		}
+		const char what = p[i][1];
+		if( what == 'v' || what == 'm' )
+		{
+			const idStr name = GuiName( t );
+			idStr got = name.Length() > 0 ? name : ( what == 'm' && IsNumberToken( t ) ? t : idStr( "" ) );
+			if( got.Length() == 0 )
+			{
+				return false;
+			}
+			idStr& slot = what == 'v' ? m.v : m.m;
+			if( slot.Length() > 0 && slot.Icmp( got ) != 0 )
+			{
+				return false;
+			}
+			slot = got;
+			continue;
+		}
+		if( !IsNumberToken( t ) )
+		{
+			return false;
+		}
+		if( what == 'n' )
+		{
+			if( m.n.Length() > 0 && m.n != t )
+			{
+				return false;
+			}
+			m.n = t;
+			continue;
+		}
+		const int k = what - '0';
+		if( k < 0 || k > 9 )
+		{
+			return false;
+		}
+		if( m.has[k] && m.num[k] != t )
+		{
+			return false;
+		}
+		m.num[k] = t;
+		m.has[k] = true;
+	}
+	out = m;
+	return true;
+}
+
+static idStr BindNum( float v )
+{
+	return idMath::Fabs( v - idMath::Rint( v ) ) < 0.001f ? va( "%d", ( int )idMath::Rint( v ) ) : va( "%g", v );
+}
+
+static bool OutOfIsNumber( const char* outOf )
+{
+	return IsNumberToken( outOf );
+}
+
+// the share of the way from 0 to "out of", held between 0 and 1. Comparisons give 1 or 0, so it's
+// share * ( v > 0 ) * ( v < m ) + ( v >= m ): DOOM 3's "a ? b : c" works out c after it has chosen, so a
+// computed c reads as 0. An "out of" that's a game value at 0 or less divides by 1 more, never by 0
+static idStr Fraction( const binding_t& b, const char* v = "$v", const char* m = "$m" )
+{
+	const idStr divisor = ( b.outOf.Length() == 0 || OutOfIsNumber( b.outOf ) ) ? idStr( m ) : idStr( va( "( %s + ( %s <= 0 ) )", m, m ) );
+	return va( "( ( %s / %s ) * ( %s > 0 ) * ( %s < %s ) + ( %s >= %s ) )", v, divisor.c_str(), v, v, m, v, m );
+}
+
+static const char* const fillPatterns[] =
+{
+	"$0, $1, $2 * F, $3",							// left to right
+	"( $0 + $2 ) - ( $2 * F ), $1, $2 * F, $3",		// right to left
+	"$0, ( $1 + $3 ) - ( $3 * F ), $2, $3 * F",		// bottom up
+	"$0, $1, $2, $3 * F"								// top down
+};
+
+static idStr WithFraction( const char* pattern, const idStr& fraction )
+{
+	idStr out = pattern;
+	out.Replace( "F", fraction );
+	return out;
+}
+
+bool ReadBinding( const char* key, const char* value, binding_t& b )
+{
+	b = binding_t();
+	b.key = key;
+	b.expression = value;
+	if( idStr::FindText( value, "gui::", false ) < 0 )
+	{
+		return false;
+	}
+	b.kind = BIND_OWN;
+	idStrList tokens;
+	BindTokens( value, tokens );
+	bindMatch_t m;
+	if( idStr::Icmp( key, "text" ) == 0 )
+	{
+		if( BindMatch( tokens, "$v", m ) )
+		{
+			b.kind = BIND_TEXT;
+			b.value = m.v;
+		}
+		return true;
+	}
+	if( idStr::Icmp( key, "visible" ) == 0 )
+	{
+		static const char* const tests[] = { "$v", "$v > $n", "$v < $n" };
+		for( int i = 0; i < 3; i++ )
+		{
+			if( BindMatch( tokens, tests[i], m ) )
+			{
+				b.kind = BIND_SHOWN;
+				b.value = m.v;
+				b.test = i;
+				b.than = m.n.Length() > 0 ? atof( m.n ) : 0.0f;
+				return true;
+			}
+		}
+		return true;
+	}
+	// the share of the way, with "out of" a number or a game value
+	idStr fractions[2];
+	{
+		binding_t number, named;
+		number.outOf = "1";
+		named.outOf = "x";
+		fractions[0] = Fraction( number );
+		fractions[1] = Fraction( named );
+	}
+	if( idStr::Icmp( key, "rect" ) == 0 )
+	{
+		for( int way = 0; way < 4; way++ )
+		{
+			for( int f = 0; f < 2; f++ )
+			{
+				if( BindMatch( tokens, WithFraction( fillPatterns[way], fractions[f] ), m ) && ( f == 0 ? IsNumberToken( m.m ) : !IsNumberToken( m.m ) ) )
+				{
+					b.kind = BIND_FILL;
+					b.value = m.v;
+					b.outOf = m.m;
+					b.way = way;
+					b.full.Set( atof( m.num[0] ), atof( m.num[1] ), atof( m.num[2] ), atof( m.num[3] ) );
+					return true;
+				}
+			}
+		}
+		// the older templates' bars: "x, y, "gui::v" * perPoint, h", across, out of 100
+		if( BindMatch( tokens, "$0 , $1 , $v * $2 , $3", m ) )
+		{
+			b.kind = BIND_FILL;
+			b.value = m.v;
+			b.outOf = "100";
+			b.way = FILL_RIGHT;
+			b.full.Set( atof( m.num[0] ), atof( m.num[1] ), atof( m.num[2] ) * 100.0f, atof( m.num[3] ) );
+		}
+		return true;
+	}
+	if( idStr::Icmp( key, "forecolor" ) == 0 || idStr::Icmp( key, "backcolor" ) == 0 || idStr::Icmp( key, "matcolor" ) == 0 || idStr::Icmp( key, "bordercolor" ) == 0 )
+	{
+		for( int f = 0; f < 2; f++ )
+		{
+			if( BindMatch( tokens, idStr( "$0 , $1 , $2 , $3 * " ) + fractions[f], m ) && ( f == 0 ? IsNumberToken( m.m ) : !IsNumberToken( m.m ) ) )
+			{
+				b.kind = BIND_FADE;
+				b.value = m.v;
+				b.outOf = m.m;
+				b.full.Set( atof( m.num[0] ), atof( m.num[1] ), atof( m.num[2] ), atof( m.num[3] ) );
+				return true;
+			}
+		}
+	}
+	return true;
+}
+
+idStr BindingText( const binding_t& b )
+{
+	const idStr v = va( "\"gui::%s\"", b.value.c_str() );
+	const idStr m = OutOfIsNumber( b.outOf ) ? b.outOf : idStr( va( "\"gui::%s\"", b.outOf.c_str() ) );
+	idStr out;
+	switch( b.kind )
+	{
+		case BIND_TEXT:
+			return v;
+		case BIND_SHOWN:
+			return b.test == SHOWN_ABOVE ? idStr( va( "%s > %s", v.c_str(), BindNum( b.than ).c_str() ) ) :
+				   b.test == SHOWN_BELOW ? idStr( va( "%s < %s", v.c_str(), BindNum( b.than ).c_str() ) ) : v;
+		case BIND_FILL:
+			out = WithFraction( fillPatterns[idMath::ClampInt( 0, 3, b.way )], Fraction( b, v, m ) );
+			break;
+		case BIND_FADE:
+			out = idStr( "$0, $1, $2, $3 * " ) + Fraction( b, v, m );
+			break;
+		default:
+			return b.expression;
+	}
+	for( int i = 0; i < 4; i++ )
+	{
+		out.Replace( va( "$%d", i ), BindNum( b.full[i] ) );
+	}
+	return out;
+}
+
+static const char* const bindKeys[] = { "text", "rect", "visible", "forecolor", "backcolor", "matcolor", "bordercolor", NULL };
+
+void Bindings( const doc_t& doc, int window, idList<binding_t>& out )
+{
+	out.Clear();
+	if( window < 0 || window >= doc.windows.Num() )
+	{
+		return;
+	}
+	const window_t& w = doc.windows[window];
+	for( int i = 0; bindKeys[i] != NULL; i++ )
+	{
+		const setting_t* s = FindSetting( w, bindKeys[i] );
+		binding_t b;
+		if( s != NULL && ReadBinding( bindKeys[i], s->value, b ) )
+		{
+			out.Append( b );
+		}
+	}
+}
+
+bool SetBinding( doc_t& doc, int window, const binding_t& b )
+{
+	if( window < 0 || window >= doc.windows.Num() || b.kind == BIND_NONE || b.kind == BIND_OWN || !IsName( b.value ) ||
+			( ( b.kind == BIND_FILL || b.kind == BIND_FADE ) && !OutOfIsNumber( b.outOf ) && !IsName( b.outOf ) ) )
+	{
+		return false;
+	}
+	if( ( b.kind == BIND_FILL || b.kind == BIND_FADE ) && OutOfIsNumber( b.outOf ) && atof( b.outOf ) <= 0.0f )
+	{
+		return false;	// out of nothing
+	}
+	return SetValue( doc, window, b.key, BindingText( b ) );
+}
+
+bool Unbind( doc_t& doc, int window, const char* key, const char* text )
+{
+	if( window < 0 || window >= doc.windows.Num() )
+	{
+		return false;
+	}
+	const setting_t* s = FindSetting( doc.windows[window], key );
+	binding_t b;
+	if( s == NULL || !ReadBinding( key, s->value, b ) )
+	{
+		return false;
+	}
+	switch( b.kind )
+	{
+		case BIND_TEXT:
+			return SetValue( doc, window, key, va( "\"%s\"", text != NULL ? text : "" ) );
+		case BIND_SHOWN:
+			return RemoveSetting( doc, window, key );
+		case BIND_FILL:
+			return SetValue( doc, window, key, RectText( b.full ) );
+		case BIND_FADE:
+			return SetValue( doc, window, key, RectText( b.full ) );
+		default:
+			return false;	// written by hand: changed as text
+	}
+}
+
+bool FillRect( const char* value, idVec4& full )
+{
+	binding_t b;
+	if( ReadBinding( "rect", value, b ) && b.kind == BIND_FILL )
+	{
+		full = b.full;
+		return true;
+	}
+	return false;
+}
 }
 }
 

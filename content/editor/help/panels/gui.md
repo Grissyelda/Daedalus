@@ -98,6 +98,19 @@ A HUD shows what the game tells it: health, armor, ammo. In the editor there's n
 
 Pretend values are saved with the GUI, for previews only: the game never reads them, and the HUD shows the real values when you play. Press the cross beside one to stop pretending it.
 
+## Following the game
+
+Under **Follows the game** in a window's settings, **Follow a game value** makes it change as the game plays, picked from a list, with nothing to write:
+
+- **Its text shows a value:** the ammo count, health as a number, a message.
+- **It fills with a value:** a bar. Pick the value, what it's **out of** (100, or another value such as Most health), and which way it fills: left to right, right to left, bottom up or top down. Its size on the screen is the bar when full; move or resize it as you like and it keeps filling.
+- **It's shown when a value is on:** a warning shown only while the clip is low, or when health is below 25.
+- **It fades with a value:** its colour, or its picture's, goes see-through as the value drops.
+
+Pretend values shows each one as it would look. Press the cross to stop following: a bar stays full, a window is always shown.
+
+At Understand each shows what it writes: the engine's own expression, such as `"gui::player_health" < 25`, which DOOM 3 reads too, so classic files can follow the game as well. A value written by hand in another way is shown as it is, to change in its settings.
+
 ## Cutting to a shape
 
 Tick **Cut what's inside to its shape** under **Look**, and a window's text and the windows inside it show only inside it, rounded corners and all. Give a window big round corners and put a picture inside it for a round portrait; or let a long list run inside a panel without spilling over its edges. A window cut inside another is cut to both.
@@ -141,4 +154,4 @@ Under **Look** in a window's settings:
 
 ## Coming next
 
-Values that follow the game without scripts, animation on a timeline, gamepad focus order, and previews at the Steam Deck's size.
+Animation on a timeline, gamepad focus order, and previews at the Steam Deck's size.
