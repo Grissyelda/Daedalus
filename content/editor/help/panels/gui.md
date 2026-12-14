@@ -111,6 +111,19 @@ Pretend values shows each one as it would look. Press the cross to stop followin
 
 At Understand each shows what it writes: the engine's own expression, such as `"gui::player_health" < 25`, which DOOM 3 reads too, so classic files can follow the game as well. A value written by hand in another way is shown as it is, to change in its settings.
 
+## Animations
+
+**Timeline** under the stamps opens the timeline: animations that move, size, colour, show and hide windows over time, such as a menu sliding in, a warning that pulses or a title that fades up.
+
+1. Under **Animation**, type a name to make one. **Record** turns on.
+2. Click the ruler to pick a time, then move, size or colour a window on the canvas or in its settings. Each change is a **key** at that time, and the window itself stays as it was. **Animate (window)...** adds a key for the window picked, as it is now.
+3. Drag a key to move it in time. Pick one to choose how it gets there from the key before (**Even**, **Ease in**, **Ease out**, **Ease in and out**, or **Step**, at once), or press **Delete** to take it away. Double-click a row to add a key there.
+4. Click or drag on the ruler to see any moment; **Play** plays it on the canvas as the game does.
+
+An animation plays **When it's shown** (a HUD as the level starts, a menu as it opens) or **When told**: a button's **Play an animation**, or the game sending its name. **Loops** starts it again at its end.
+
+Each animation is written as DOOM 3's own GUI script, in a hidden window: classic files can have them, and DOOM 3 plays them.
+
 ## Cutting to a shape
 
 Tick **Cut what's inside to its shape** under **Look**, and a window's text and the windows inside it show only inside it, rounded corners and all. Give a window big round corners and put a picture inside it for a round portrait; or let a long list run inside a panel without spilling over its edges. A window cut inside another is cut to both.
@@ -154,4 +167,4 @@ Under **Look** in a window's settings:
 
 ## Coming next
 
-Animation on a timeline, gamepad focus order, and previews at the Steam Deck's size.
+Gamepad focus order, and previews at the Steam Deck's size.

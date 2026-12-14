@@ -1,0 +1,39 @@
+# keys: moved (eased in and out), coloured (evenly) and hidden for a while
+gui: Slide: MainTitle's rect is 32 132 576 64 at 500 ms
+gui: Slide: MainTitle's visible is 0 at 250 ms
+# the top window and a window that isn't there can't be animated
+gui: Desktop's rect can't be animated
+gui: no window Nobody
+# read back from the file
+  MainTitle rect: 0: 32 32 576 64 (start), 500: 32 132 576 64 (inout)
+  MainTitle forecolor: 0: 0.3 0.7 0.95 1 (start), 500: 1 0.5 0 1 (linear)
+  MainTitle visible: 0: 1 (start), 250: 0 (step), 400: 1 (step)
+# halfway, as DOOM 3's transitions work it out
+gui at 250 ms: MainTitle rect = 32 82 576 64
+gui at 250 ms: MainTitle forecolor = 0.65 0.6 0.475 1
+gui at 250 ms: MainTitle visible = 0
+# written as stock DOOM 3 script, in a hidden window
+windowDef Anim_Slide
+set "MainTitle::rect" "32 32 576 64" ;
+transition "MainTitle::rect" "32 32 576 64" "32 132 576 64" "500" "0.5" "0.5" ;
+transition "MainTitle::forecolor" "0.3 0.7 0.95 1" "1 0.5 0 1" "500" ;
+set "MainTitle::visible" "0" ;
+# the game's own GUI code played it to its end
+gui probe MainTitle rect = 32 132 576 64
+gui probe MainTitle visible = 1
+# told to play, looping, and a button that plays it
+gui animation Pulse: plays When told, loops
+  MainTitle backcolor: 0: 0 0 0 0 (start), 400: 1 0 0 0.5 (in), 800: 0 0 0 0 (out)
+gui do 1: Play the animation Pulse
+# Record: a key where the window is at the playhead, moved; the window stays
+gui: MainTitle at 32, 32, 576, 64
+1000: 32 112 576 64 (inout)
+gui: Slide: the key at 400 ms went
+gui: the game reads guis/anims.gui
+!valid destination var
+!Bad transition
+!anims.gui, line
+gui: animation Pulse deleted
+  MainTitle visible: 0: 1 (start), 250: 0 (step)
+!signal caught
+!Sys_Error

@@ -1913,6 +1913,411 @@ bool FillRect( const char* value, idVec4& full )
 	}
 	return false;
 }
+/*
+===============================================================================
+
+	Animations (3.9d4): a windowDef Anim_<Name> of onTime events, each setting and
+	transitioning other windows' keys ("Panel::rect"), which stock DOOM 3 plays. Hidden,
+	so it draws nothing and takes no room in a container. One that plays when told has
+	notime 1 and an onNamedEvent of its own name that starts it (resetTime 0); one that
+	loops starts again at its end
+
+===============================================================================
+*/
+
+static const char* const tweenKeys[] = { "rect", "forecolor", "backcolor", "matcolor", "bordercolor", "hovercolor", "textscale", "rotate", NULL };
+static const char* const stepKeys[] = { "visible", "text", NULL };
+
+bool AnimatableKey( const char* key, bool& words )
+{
+	for( int i = 0; tweenKeys[i] != NULL; i++ )
+	{
+		if( idStr::Icmp( key, tweenKeys[i] ) == 0 )
+		{
+			words = false;
+			return true;
+		}
+	}
+	for( int i = 0; stepKeys[i] != NULL; i++ )
+	{
+		if( idStr::Icmp( key, stepKeys[i] ) == 0 )
+		{
+			words = true;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool IsAnimWindow( const doc_t& doc, int window )
+{
+	return window > 0 && window < doc.windows.Num() && idStr::Icmpn( doc.windows[window].name, ANIM_PREFIX, idStr::Length( ANIM_PREFIX ) ) == 0 &&
+		   doc.windows[window].name.Length() > idStr::Length( ANIM_PREFIX );
+}
+
+// an event body's statements, each as words with the quotes taken off
+static void StatementWords( const char* body, idList<idStrList>& out )
+{
+	out.Clear();
+	idStrList words;
+	idStr word;
+	bool quoted = false, has = false;
+	for( const char* c = body;; c++ )
+	{
+		const bool end = *c == '\0';
+		if( !end && quoted )
+		{
+			if( *c == '"' )
+			{
+				quoted = false;
+				words.Append( word );
+				word.Clear();
+				has = false;
+			}
+			else
+			{
+				word += *c;
+			}
+			continue;
+		}
+		if( end || *c == ' ' || *c == '\t' || *c == '\r' || *c == '\n' || *c == ';' || *c == '"' )
+		{
+			if( has )
+			{
+				words.Append( word );
+				word.Clear();
+				has = false;
+			}
+			if( !end && *c == '"' )
+			{
+				quoted = true;
+				continue;
+			}
+			if( ( end || *c == ';' ) && words.Num() > 0 )
+			{
+				out.Append( words );
+				words.Clear();
+			}
+			if( end )
+			{
+				break;
+			}
+			continue;
+		}
+		word += *c;
+		has = true;
+	}
+}
+
+static animTrack_t* TrackFor( anim_t& a, const idStr& target )
+{
+	const int sep = target.Find( "::" );
+	if( sep <= 0 )
+	{
+		return NULL;
+	}
+	const idStr window = target.Left( sep );
+	const idStr key = target.Right( target.Length() - sep - 2 );
+	bool words = false;
+	if( !AnimatableKey( key, words ) )
+	{
+		return NULL;
+	}
+	for( int i = 0; i < a.tracks.Num(); i++ )
+	{
+		if( a.tracks[i].window.Icmp( window ) == 0 && a.tracks[i].key.Icmp( key ) == 0 )
+		{
+			return &a.tracks[i];
+		}
+	}
+	animTrack_t& t = a.tracks.Alloc();
+	t.window = window;
+	t.key = key;
+	t.track.words = words;
+	t.track.label = va( "%s  %s", window.c_str(), key.c_str() );
+	return &t;
+}
+
+static void PutKey( animTrack_t& t, int time, const idStr& value, Timeline::ease_t ease )
+{
+	for( int i = 0; i < t.track.keys.Num(); i++ )
+	{
+		if( t.track.keys[i].time == time )
+		{
+			t.track.keys[i].value = value;
+			t.track.keys[i].ease = ease;
+			return;
+		}
+	}
+	Timeline::key_t k;
+	k.time = time;
+	k.value = value;
+	k.ease = ease;
+	t.track.keys.Append( k );
+}
+
+static bool ReadAnimation( const doc_t& doc, int window, anim_t& a )
+{
+	const window_t& w = doc.windows[window];
+	a = anim_t();
+	a.name = w.name.c_str() + idStr::Length( ANIM_PREFIX );
+	a.window = window;
+	const setting_t* notime = FindSetting( w, "notime" );
+	a.plays = notime != NULL && atoi( notime->value ) != 0 ? PLAYS_TOLD : PLAYS_SHOWN;
+	for( int e = 0; e < w.events.Num(); e++ )
+	{
+		const idStr& name = w.events[e].name;
+		idList<idStrList> statements;
+		StatementWords( EventBody( doc, window, e ), statements );
+		if( idStr::Icmpn( name, "onNamedEvent", 12 ) == 0 )
+		{
+			continue;	// what starts it: written again from plays
+		}
+		if( idStr::Icmpn( name, "onTime", 6 ) != 0 )
+		{
+			a.own = true;
+			continue;
+		}
+		const int time = atoi( name.c_str() + 6 );
+		for( int s = 0; s < statements.Num(); s++ )
+		{
+			const idStrList& words = statements[s];
+			if( words[0].Icmp( "resetTime" ) == 0 && words.Num() == 2 && atoi( words[1] ) == 0 )
+			{
+				a.loops = true;
+				a.length = time;
+				continue;
+			}
+			if( words[0].Icmp( "set" ) == 0 && words.Num() == 3 )
+			{
+				animTrack_t* t = TrackFor( a, words[1] );
+				if( t == NULL )
+				{
+					a.own = true;
+					continue;
+				}
+				PutKey( *t, time, words[2], Timeline::EASE_STEP );
+				continue;
+			}
+			if( words[0].Icmp( "transition" ) == 0 && ( words.Num() == 5 || words.Num() == 7 ) )
+			{
+				animTrack_t* t = TrackFor( a, words[1] );
+				if( t == NULL || t->track.words )
+				{
+					a.own = true;
+					continue;
+				}
+				const Timeline::ease_t ease = words.Num() == 7 ? Timeline::EaseFromShares( ( float )atof( words[5] ), ( float )atof( words[6] ) ) : Timeline::EASE_LINEAR;
+				bool hasStart = false;
+				for( int k = 0; k < t->track.keys.Num(); k++ )
+				{
+					hasStart |= t->track.keys[k].time == time;
+				}
+				if( !hasStart )
+				{
+					PutKey( *t, time, words[2], Timeline::EASE_LINEAR );
+				}
+				PutKey( *t, time + atoi( words[4] ), words[3], ease );
+				continue;
+			}
+			a.own = true;
+		}
+	}
+	for( int i = 0; i < a.tracks.Num(); i++ )
+	{
+		Timeline::SortKeys( a.tracks[i].track );
+		if( a.tracks[i].track.keys.Num() > 0 )
+		{
+			a.tracks[i].track.keys[0].ease = Timeline::EASE_STEP;
+		}
+	}
+	return true;
+}
+
+void Animations( const doc_t& doc, idList<anim_t>& out )
+{
+	out.Clear();
+	for( int i = 1; i < doc.windows.Num(); i++ )
+	{
+		if( IsAnimWindow( doc, i ) )
+		{
+			ReadAnimation( doc, i, out.Alloc() );
+		}
+	}
+}
+
+int FindAnimation( const idList<anim_t>& anims, const char* name )
+{
+	for( int i = 0; i < anims.Num(); i++ )
+	{
+		if( anims[i].name.Icmp( name ) == 0 )
+		{
+			return i;
+		}
+	}
+	return -1;
+}
+
+// the windowDef, lines from no indent
+static idStr AnimText( const anim_t& a )
+{
+	// statements by time
+	idList<int> times;
+	idList<idStrList> at;
+	auto Add = [&]( int time, const idStr & statement )
+	{
+		int i = times.FindIndex( time );
+		if( i < 0 )
+		{
+			int where = 0;
+			while( where < times.Num() && times[where] < time )
+			{
+				where++;
+			}
+			times.Insert( time, where );
+			at.Insert( idStrList(), where );
+			i = where;
+		}
+		at[i].Append( statement );
+	};
+	for( int t = 0; t < a.tracks.Num(); t++ )
+	{
+		const animTrack_t& track = a.tracks[t];
+		const idList<Timeline::key_t>& keys = track.track.keys;
+		const idStr target = va( "%s::%s", track.window.c_str(), track.key.c_str() );
+		for( int k = 0; k < keys.Num(); k++ )
+		{
+			const bool step = k == 0 || track.track.words || keys[k].ease == Timeline::EASE_STEP;
+			if( step )
+			{
+				Add( keys[k].time, va( "set \"%s\" \"%s\" ;", target.c_str(), keys[k].value.c_str() ) );
+				continue;
+			}
+			float accel, decel;
+			Timeline::EaseShares( keys[k].ease, accel, decel );
+			const int from = keys[k - 1].time;
+			const idStr shares = accel > 0.0f || decel > 0.0f ? idStr( va( " \"%g\" \"%g\"", accel, decel ) ) : idStr( "" );
+			Add( from, va( "transition \"%s\" \"%s\" \"%s\" \"%d\"%s ;", target.c_str(), keys[k - 1].value.c_str(), keys[k].value.c_str(), keys[k].time - from, shares.c_str() ) );
+		}
+	}
+	if( a.loops )
+	{
+		Add( Max( a.length, Max( 1, Timeline::LastTime( TracksOf( a ) ) ) ), "resetTime 0 ;" );
+	}
+	idStr out = va( "windowDef %s%s\n{\n\trect\t\t0, 0, 0, 0\n\tvisible\t\t0\n\tnoevents\t1\n", ANIM_PREFIX, a.name.c_str() );
+	if( a.plays == PLAYS_TOLD )
+	{
+		out += va( "\tnotime\t\t1\n\n\tonNamedEvent %s%s\n\t{\n\t\tresetTime 0 ;\n\t}\n", ANIM_PREFIX, a.name.c_str() );
+	}
+	for( int i = 0; i < times.Num(); i++ )
+	{
+		out += va( "\n\tonTime %d\n\t{\n", times[i] );
+		for( int s = 0; s < at[i].Num(); s++ )
+		{
+			out += "\t\t" + at[i][s] + "\n";
+		}
+		out += "\t}\n";
+	}
+	out += "}\n";
+	return out;
+}
+
+idList<Timeline::track_t> TracksOf( const anim_t& a )
+{
+	idList<Timeline::track_t> out;
+	for( int i = 0; i < a.tracks.Num(); i++ )
+	{
+		out.Append( a.tracks[i].track );
+	}
+	return out;
+}
+
+bool SetAnimation( doc_t& doc, const anim_t& a )
+{
+	if( !IsName( a.name ) || doc.windows.Num() == 0 )
+	{
+		return false;
+	}
+	for( int i = 0; i < a.tracks.Num(); i++ )
+	{
+		if( FindWindow( doc, a.tracks[i].window ) < 0 )
+		{
+			return false;
+		}
+	}
+	const idStr name = va( "%s%s", ANIM_PREFIX, a.name.c_str() );
+	const int old = FindWindow( doc, name );
+	if( old >= 0 && !RemoveWindow( doc, old ) )
+	{
+		return false;
+	}
+	return InsertWindows( doc, 0, AnimText( a ), name ) >= 0;
+}
+
+bool RemoveAnimation( doc_t& doc, const char* name )
+{
+	const int w = FindWindow( doc, va( "%s%s", ANIM_PREFIX, name ) );
+	return w >= 0 && IsAnimWindow( doc, w ) && RemoveWindow( doc, w );
+}
+
+idStr BakeAt( const doc_t& doc, const anim_t& a, int time )
+{
+	doc_t copy = doc;
+	// nothing plays: every animation still
+	idList<anim_t> all;
+	Animations( copy, all );
+	for( int i = 0; i < all.Num(); i++ )
+	{
+		const int w = FindWindow( copy, va( "%s%s", ANIM_PREFIX, all[i].name.c_str() ) );
+		if( w >= 0 )
+		{
+			SetValue( copy, w, "notime", "1" );
+		}
+	}
+	// and its keys' values at the time, written where the windows are
+	for( int i = 0; i < a.tracks.Num(); i++ )
+	{
+		const int w = FindWindow( copy, a.tracks[i].window );
+		const idStr v = Timeline::ValueAt( a.tracks[i].track, time );
+		if( w < 0 || v.Length() == 0 )
+		{
+			continue;
+		}
+		idVec4 n;
+		const int count = Timeline::ValueNumbers( v, n );
+		if( a.tracks[i].key.Icmp( "text" ) == 0 || count == 0 )
+		{
+			SetValue( copy, w, a.tracks[i].key, va( "\"%s\"", v.c_str() ) );
+		}
+		else
+		{
+			idStr list;
+			for( int c = 0; c < count; c++ )
+			{
+				list += c > 0 ? ", " : "";
+				list += Timeline::NumbersText( idVec4( n[c], 0, 0, 0 ), 1 );
+			}
+			SetValue( copy, w, a.tracks[i].key, list );
+		}
+	}
+	return copy.text;
+}
+
+idStr PlayText( const doc_t& doc, const anim_t& a )
+{
+	doc_t copy = doc;
+	idList<anim_t> all;
+	Animations( copy, all );
+	for( int i = 0; i < all.Num(); i++ )
+	{
+		const int w = FindWindow( copy, va( "%s%s", ANIM_PREFIX, all[i].name.c_str() ) );
+		if( w >= 0 )
+		{
+			SetValue( copy, w, "notime", all[i].name.Icmp( a.name ) == 0 ? "0" : "1" );
+		}
+	}
+	return copy.text;
+}
 }
 }
 

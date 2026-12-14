@@ -99,6 +99,7 @@ enum doKind_t
 	GDO_SHOW,			// set "<window>::visible" "1"
 	GDO_HIDE,			// set "<window>::visible" "0"
 	GDO_SOUND,			// set "cmd" "play <sound>"
+	GDO_ANIMATE,		// resetTime "Anim_<name>" "0": plays an animation (3.9d4)
 	GDO_FUNCTION,		// set "cmd" "runScript <function>" (Control)
 	GDO_SCRIPT,			// anything else, kept as written (Control)
 	GDO_NUM

@@ -338,13 +338,14 @@ idStr StampText( stamp_t stamp, const char* name, const idVec4& r )
 ===============================================================================
 */
 
-static const char* const doWords[GDO_NUM] = { "Set off in the level", "Show", "Hide", "Play a sound", "Run a script function", "Script" };
+static const char* const doWords[GDO_NUM] = { "Set off in the level", "Show", "Hide", "Play a sound", "Play an animation", "Run a script function", "Script" };
 static const char* const doHelps[GDO_NUM] =
 {
 	"Sets off this button's things in the level: open a door, start a lift, anything a When/Do card does",
 	"Shows a window of this GUI (a page, a message)",
 	"Hides a window of this GUI",
 	"Plays a sound from the screen",
+	"Plays one of this GUI's animations from its start (the timeline makes them)",
 	"Runs a function of the level's script",
 	"A line of gui script, kept as it's written",
 };
@@ -399,6 +400,12 @@ static void Recognize( do_t& d )
 	d.kind = GDO_SCRIPT;
 	idStrList words;
 	Words( d.text, words );
+	if( words.Num() == 3 && words[0].Icmp( "resetTime" ) == 0 && idStr::Icmpn( words[1], ANIM_PREFIX, idStr::Length( ANIM_PREFIX ) ) == 0 && words[2] == "0" && d.text.Find( '{' ) < 0 )
+	{
+		d.kind = GDO_ANIMATE;
+		d.arg = words[1].c_str() + idStr::Length( ANIM_PREFIX );
+		return;
+	}
 	if( words.Num() < 3 || words[0].Icmp( "set" ) != 0 || d.text.Find( '{' ) >= 0 || d.text.Find( "//" ) >= 0 )
 	{
 		return;
@@ -524,6 +531,8 @@ idStr Statement( const do_t& d )
 			return va( "set \"%s::visible\" \"0\" ;", d.arg.c_str() );
 		case GDO_SOUND:
 			return va( "set \"cmd\" \"play %s\" ;", d.arg.c_str() );
+		case GDO_ANIMATE:
+			return va( "resetTime \"%s%s\" \"0\" ;", ANIM_PREFIX, d.arg.c_str() );
 		case GDO_FUNCTION:
 			return va( "set \"cmd\" \"runScript %s\" ;", d.arg.c_str() );
 		default:
@@ -543,6 +552,8 @@ idStr Sentence( const do_t& d )
 			return va( "Hide %s", d.arg.c_str() );
 		case GDO_SOUND:
 			return va( "Play %s", d.arg.c_str() );
+		case GDO_ANIMATE:
+			return va( "Play the animation %s", d.arg.c_str() );
 		case GDO_FUNCTION:
 			return va( "Run %s", d.arg.c_str() );
 		default:

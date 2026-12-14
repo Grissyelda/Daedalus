@@ -38,6 +38,9 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorSounds.h"	// NameFromFile
 #include "../../../ui/UserInterface.h"
 #include "../../../ui/Window.h"	// anchors
+#include "../../../ui/UserInterfaceLocal.h"	// the canvas's windows, for editorGuiProbe
+#include "../../../ui/SimpleWindow.h"
+#include "EditorTimeline.h"
 #include "renderer/RenderCommon.h"	// EDITOR_CAPTURE_WIDTH
 
 namespace DaedalusEditor
@@ -88,6 +91,9 @@ static idVec4			dragFrom;
 static ImVec2			dragMouse;
 static bool				snap = true;
 static float			Snapped( float v );
+// 3.9d4: the timeline (below)
+static bool				RecordKey( int window, const char* key, const char* value, bool remember );
+static idStr			PreviewText( idStr& key );
 
 // the open dialog
 static idStrList		guiFiles;
@@ -265,6 +271,10 @@ bool Save( const char* path )
 
 static bool Edit( int window, const char* key, const char* value )
 {
+	if( RecordKey( window, key, value, true ) )
+	{
+		return true;	// a key at the playhead: the window stays
+	}
 	Remember();
 	if( !GuiDoc::SetValue( doc, window, key, value ) )
 	{
@@ -277,6 +287,10 @@ static bool Edit( int window, const char* key, const char* value )
 
 static bool SetRect( int window, const idVec4& rect )
 {
+	if( RecordKey( window, "rect", GuiDoc::RectText( rect ), false ) )
+	{
+		return true;	// a key at the playhead: the window stays
+	}
 	// a bar that fills with a game value keeps doing so, at its new size
 	const GuiDoc::setting_t* old = GuiDoc::FindSetting( doc.windows[window], "rect" );
 	GuiDoc::binding_t b;
@@ -928,12 +942,16 @@ void RenderOffscreen()
 	}
 	// the text as it stands, read by the game's own GUI code (at most ten times a second)
 	const int now = Sys_Milliseconds();
-	if( previewRevision != revision && now - previewWritten > 100 )
+	static idStr previewKey;
+	idStr key;
+	const idStr text = PreviewText( key );
+	if( ( previewRevision != revision || previewKey != key ) && now - previewWritten > 100 )
 	{
+		previewKey = key;
 		idFile* f = fileSystem->OpenFileWrite( PREVIEW_FILE, "fs_savepath" );
 		if( f != NULL )
 		{
-			f->Write( doc.text.c_str(), doc.text.Length() );
+			f->Write( text.c_str(), text.Length() );
 			fileSystem->CloseFile( f );
 			if( preview == NULL )
 			{
@@ -1251,7 +1269,10 @@ static void DrawTreeNode( int index )
 	{
 		for( int c = 0; c < w.children.Num(); c++ )
 		{
-			DrawTreeNode( w.children[c] );
+			if( !GuiDoc::IsAnimWindow( doc, w.children[c] ) )	// on the timeline
+			{
+				DrawTreeNode( w.children[c] );
+			}
 		}
 		ImGui::TreePop();
 	}
@@ -1852,9 +1873,24 @@ static bool DrawWhenPressed( int windowIndex )
 			{
 				for( int w = 1; w < doc.windows.Num(); w++ )
 				{
-					if( w != windowIndex && ImGui::MenuItem( doc.windows[w].name ) )
+					if( w != windowIndex && !GuiDoc::IsAnimWindow( doc, w ) && ImGui::MenuItem( doc.windows[w].name ) )
 					{
 						changed = AddDo( windowIndex, show == 0 ? GuiKit::GDO_SHOW : GuiKit::GDO_HIDE, doc.windows[w].name );
+					}
+				}
+				ImGui::EndMenu();
+			}
+		}
+		{
+			idList<GuiDoc::anim_t> anims;
+			GuiDoc::Animations( doc, anims );
+			if( anims.Num() > 0 && ImGui::BeginMenu( ICON_PLAY "  Play an animation" ) )
+			{
+				for( int i = 0; i < anims.Num(); i++ )
+				{
+					if( ImGui::MenuItem( anims[i].name ) )
+					{
+						changed = AddDo( windowIndex, GuiKit::GDO_ANIMATE, anims[i].name );
 					}
 				}
 				ImGui::EndMenu();
@@ -3182,6 +3218,419 @@ static bool DrawBindings( int window )
 	return changed;
 }
 
+/*
+===============================================================================
+
+	Animations on the timeline (3.9d4, A29): pick an animation, Record, pick a time and move,
+	size or colour windows: each change is a key at that time. The canvas shows the GUI at the
+	playhead; Play plays it as the game does
+
+===============================================================================
+*/
+
+static bool					timelineShown = false;
+static idStr				animName;				// the animation open on the timeline
+static bool					recording = false;
+static Timeline::view_t		timelineView;
+static char					animNewName[64];
+static bool					shownRects = false;		// the windows' rects are the playhead's, in memory only
+
+static bool OpenAnim( GuiDoc::anim_t& out )
+{
+	if( !open || animName.Length() == 0 )
+	{
+		return false;
+	}
+	idList<GuiDoc::anim_t> anims;
+	GuiDoc::Animations( doc, anims );
+	const int i = GuiDoc::FindAnimation( anims, animName );
+	if( i < 0 )
+	{
+		return false;
+	}
+	out = anims[i];
+	return true;
+}
+
+static bool WriteAnim( const GuiDoc::anim_t& a, bool remember )
+{
+	if( remember )
+	{
+		Remember();
+	}
+	if( !GuiDoc::SetAnimation( doc, a ) )
+	{
+		if( remember )
+		{
+			undoText.RemoveIndex( undoText.Num() - 1 );
+		}
+		return false;
+	}
+	Changed();
+	return true;
+}
+
+// a window's value of a key, as a key holds it ("1 0.5 0 1", "Ready")
+static idStr KeyValueOf( int window, const char* key )
+{
+	const GuiDoc::setting_t* s = GuiDoc::Effective( doc, window, key );
+	if( idStr::Icmp( key, "rect" ) == 0 )
+	{
+		return Timeline::NumbersText( doc.windows[window].rect, 4 );
+	}
+	if( s == NULL )
+	{
+		if( idStr::Icmp( key, "visible" ) == 0 )
+		{
+			return "1";
+		}
+		if( idStr::Icmp( key, "textscale" ) == 0 )
+		{
+			return "0.35";
+		}
+		if( idStr::Icmp( key, "text" ) == 0 )
+		{
+			return "";
+		}
+		return idStr::Icmp( key, "rotate" ) == 0 ? "0" : "1 1 1 1";
+	}
+	idStr v = s->value;
+	v.StripQuotes();
+	idVec4 n;
+	idStr commas = v;
+	commas.Replace( ",", " " );
+	const int count = Timeline::ValueNumbers( commas, n );
+	return count > 0 ? Timeline::NumbersText( n, count ) : v;
+}
+
+// a key at time, made or changed: false when the key can't be animated
+static bool PutAnimKey( GuiDoc::anim_t& a, int window, const char* key, int time, const char* value )
+{
+	bool words = false;
+	if( window <= 0 || window >= doc.windows.Num() || GuiDoc::IsAnimWindow( doc, window ) || !GuiDoc::AnimatableKey( key, words ) )
+	{
+		return false;
+	}
+	GuiDoc::animTrack_t* track = NULL;
+	for( int i = 0; i < a.tracks.Num(); i++ )
+	{
+		if( a.tracks[i].window.Icmp( doc.windows[window].name ) == 0 && a.tracks[i].key.Icmp( key ) == 0 )
+		{
+			track = &a.tracks[i];
+		}
+	}
+	if( track == NULL )
+	{
+		track = &a.tracks.Alloc();
+		track->window = doc.windows[window].name;
+		track->key = key;
+		track->track.words = words;
+		track->track.label = va( "%s  %s", track->window.c_str(), key );
+		// a track starts where the window is now, at 0
+		if( time > 0 )
+		{
+			Timeline::key_t first;
+			first.time = 0;
+			first.value = KeyValueOf( window, key );
+			first.ease = Timeline::EASE_STEP;
+			track->track.keys.Append( first );
+		}
+	}
+	for( int i = 0; i < track->track.keys.Num(); i++ )
+	{
+		if( track->track.keys[i].time == time )
+		{
+			track->track.keys[i].value = value;
+			return true;
+		}
+	}
+	Timeline::key_t k;
+	k.time = time;
+	k.value = value;
+	k.ease = words ? Timeline::EASE_STEP : Timeline::EASE_INOUT;
+	track->track.keys.Append( k );
+	Timeline::SortKeys( track->track );
+	track->track.keys[0].ease = Timeline::EASE_STEP;
+	return true;
+}
+
+// Record: a change to an animatable key becomes a key at the playhead, and the window itself stays
+static bool RecordKey( int window, const char* key, const char* value, bool remember )
+{
+	if( !recording || !timelineShown || timelineView.playing )
+	{
+		return false;
+	}
+	GuiDoc::anim_t a;
+	bool words = false;
+	if( !OpenAnim( a ) || !GuiDoc::AnimatableKey( key, words ) || GuiDoc::IsAnimWindow( doc, window ) )
+	{
+		return false;
+	}
+	idStr v = value;
+	v.StripQuotes();
+	if( !words )
+	{
+		v.Replace( ",", " " );
+		idVec4 n;
+		const int count = Timeline::ValueNumbers( v, n );
+		if( count == 0 )
+		{
+			return false;	// an expression: not a key
+		}
+		v = Timeline::NumbersText( n, count );
+	}
+	if( !PutAnimKey( a, window, key, timelineView.playhead, v ) )
+	{
+		return false;
+	}
+	return WriteAnim( a, remember );
+}
+
+// the windows where the playhead has them, so the canvas drags what it shows (the text is unchanged)
+static void ShowRectsAtPlayhead()
+{
+	GuiDoc::anim_t a;
+	const bool want = timelineShown && !timelineView.playing && OpenAnim( a );
+	if( !want )
+	{
+		if( shownRects )
+		{
+			const idStr path = doc.path;
+			GuiDoc::Parse( doc, doc.text );
+			doc.path = path;
+			shownRects = false;
+		}
+		return;
+	}
+	for( int i = 0; i < a.tracks.Num(); i++ )
+	{
+		const int w = GuiDoc::FindWindow( doc, a.tracks[i].window );
+		if( w < 0 || a.tracks[i].key.Icmp( "rect" ) != 0 || doc.windows[w].arranged || !doc.windows[w].rectKnown )
+		{
+			continue;
+		}
+		idVec4 n;
+		if( Timeline::ValueNumbers( Timeline::ValueAt( a.tracks[i].track, timelineView.playhead ), n ) == 4 )
+		{
+			doc.windows[w].rect = n;
+		}
+	}
+	for( int i = 0; i < doc.windows.Num(); i++ )
+	{
+		GuiDoc::window_t& w = doc.windows[i];
+		w.absolute = w.rect;
+		if( w.parent >= 0 )
+		{
+			w.absolute.x += doc.windows[w.parent].absolute.x;
+			w.absolute.y += doc.windows[w.parent].absolute.y;
+		}
+	}
+	shownRects = true;
+}
+
+// what the preview reads, and a word for it: the text; the playhead's values; or the animation playing
+static idStr PreviewText( idStr& key )
+{
+	GuiDoc::anim_t a;
+	if( timelineShown && OpenAnim( a ) )
+	{
+		if( timelineView.playing )
+		{
+			key = va( "%d play %s %d", revision, a.name.c_str(), timelineView.playFrom );
+			return GuiDoc::PlayText( doc, a );
+		}
+		key = va( "%d at %s %d", revision, a.name.c_str(), timelineView.playhead );
+		return GuiDoc::BakeAt( doc, a, timelineView.playhead );
+	}
+	key = va( "%d", revision );
+	return doc.text;
+}
+
+static const char* const playsWords[] = { "When it's shown", "When told" };
+static const char* const playsArgs[] = { "shown", "told" };
+
+static void DrawTimeline( float height )
+{
+	ImGui::BeginChild( "##guitimeline", ImVec2( 0, height ), true );
+	idList<GuiDoc::anim_t> anims;
+	GuiDoc::Animations( doc, anims );
+	if( animName.Length() > 0 && GuiDoc::FindAnimation( anims, animName ) < 0 )
+	{
+		animName.Clear();
+	}
+	if( animName.Length() == 0 && anims.Num() > 0 )
+	{
+		animName = anims[0].name;
+	}
+	ImGui::TextColored( UI::Accent(), ICON_PLAY "  Animation" );
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth( ImGui::GetFontSize() * 9.0f );
+	if( ImGui::BeginCombo( "##anim", animName.Length() > 0 ? animName.c_str() : "None yet" ) )
+	{
+		for( int i = 0; i < anims.Num(); i++ )
+		{
+			if( ImGui::Selectable( anims[i].name, anims[i].name.Icmp( animName ) == 0 ) )
+			{
+				animName = anims[i].name;
+				timelineView = Timeline::view_t();
+			}
+		}
+		ImGui::Separator();
+		ImGui::SetNextItemWidth( -1 );
+		if( ImGui::InputTextWithHint( "##animnew", "New animation: its name", animNewName, sizeof( animNewName ), ImGuiInputTextFlags_EnterReturnsTrue ) && animNewName[0] != '\0' )
+		{
+			GuiDoc::anim_t a;
+			a.name = animNewName;
+			a.name.Replace( " ", "_" );
+			if( GuiDoc::FindAnimation( anims, a.name ) < 0 && WriteAnim( a, true ) )
+			{
+				animName = a.name;
+				timelineView = Timeline::view_t();
+				recording = true;
+				animNewName[0] = '\0';
+				ImGui::CloseCurrentPopup();
+			}
+		}
+		ImGui::EndCombo();
+	}
+	const int index = GuiDoc::FindAnimation( anims, animName );
+	if( index < 0 )
+	{
+		ImGui::SameLine();
+		ImGui::TextDisabled( "Make one to move, size, colour, show and hide windows over time: a menu sliding in, a warning that pulses." );
+		ImGui::EndChild();
+		return;
+	}
+	GuiDoc::anim_t a = anims[index];
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth( ImGui::GetFontSize() * 9.5f );
+	int plays = a.plays;
+	if( ImGui::Combo( "##plays", &plays, playsWords, 2 ) && plays != a.plays )
+	{
+		a.plays = plays;
+		WriteAnim( a, true );
+		ImGui::EndChild();
+		return;
+	}
+	UI::Tip( a.plays == GuiDoc::PLAYS_TOLD ? "Plays when a button's Play an animation tells it, or the game sends its name (Anim_<name>)" : "Plays when the GUI is shown: a HUD as the level starts, a menu as it opens" );
+	ImGui::SameLine();
+	bool loops = a.loops;
+	if( ImGui::Checkbox( "Loops", &loops ) )
+	{
+		a.loops = loops;
+		a.length = 0;
+		WriteAnim( a, true );
+		ImGui::EndChild();
+		return;
+	}
+	ImGui::SameLine();
+	if( recording )
+	{
+		ImGui::PushStyleColor( ImGuiCol_Button, UI::Bad() );
+	}
+	if( ImGui::SmallButton( recording ? "  Recording  " : "  Record  " ) )
+	{
+		recording = !recording;
+	}
+	if( recording )
+	{
+		ImGui::PopStyleColor();
+	}
+	UI::Tip( "While recording, moving, sizing, colouring, showing or hiding a window makes a key at the playhead, and the window itself stays as it was" );
+	ImGui::SameLine();
+	if( ImGui::SmallButton( ICON_DELETE "##animdelete" ) )
+	{
+		Remember();
+		GuiDoc::RemoveAnimation( doc, a.name );
+		Changed();
+		animName.Clear();
+		ImGui::EndChild();
+		return;
+	}
+	UI::Tip( "Delete this animation" );
+	if( a.own )
+	{
+		ImGui::SameLine();
+		ImGui::TextColored( UI::Warn(), ICON_WARNING " Has script of its own: a change writes only what the timeline shows" );
+	}
+	// a track for the window picked
+	if( selected > 0 && !GuiDoc::IsAnimWindow( doc, selected ) )
+	{
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth( ImGui::GetFontSize() * 9.0f );
+		if( ImGui::BeginCombo( "##animtrack", va( "Animate %s...", doc.windows[selected].name.c_str() ) ) )
+		{
+			static const char* const keys[][2] = { { "rect", "Where and how big" }, { "backcolor", "Its colour" }, { "forecolor", "Its words' colour" }, { "matcolor", "Its picture's colour" },
+				{ "bordercolor", "Its border's colour" }, { "textscale", "Its words' size" }, { "rotate", "Its turn" }, { "visible", "Shown or hidden" }, { "text", "Its words" }
+			};
+			for( int i = 0; i < ( int )( sizeof( keys ) / sizeof( keys[0] ) ); i++ )
+			{
+				if( ImGui::Selectable( keys[i][1] ) && PutAnimKey( a, selected, keys[i][0], timelineView.playhead, KeyValueOf( selected, keys[i][0] ) ) )
+				{
+					WriteAnim( a, true );
+				}
+			}
+			ImGui::EndCombo();
+		}
+		UI::Tip( "A key of the window picked, at the playhead, as it is now" );
+	}
+
+	// the strip
+	const idList<Timeline::track_t> tracks = GuiDoc::TracksOf( a );
+	Timeline::Advance( timelineView, tracks, a.loops );
+	const Timeline::edit_t edit = Timeline::Draw( timelineView, tracks, ImGui::GetContentRegionAvail().y );
+	if( edit.kind == Timeline::EDIT_PLAY && timelineView.playing )
+	{
+		previewStart = Sys_Milliseconds();	// the preview's clock starts with it
+		timelineView.playFrom = previewStart;
+		timelineView.playhead = 0;
+	}
+	if( edit.track >= 0 && edit.track < a.tracks.Num() )
+	{
+		Timeline::track_t& t = a.tracks[edit.track].track;
+		bool write = false;
+		if( edit.kind == Timeline::EDIT_MOVE && edit.key >= 0 && edit.key < t.keys.Num() )
+		{
+			t.keys[edit.key].time = edit.time;
+			Timeline::SortKeys( t );
+			t.keys[0].ease = Timeline::EASE_STEP;
+			timelineView.key = -1;
+			write = true;
+		}
+		else if( edit.kind == Timeline::EDIT_ADD )
+		{
+			const int w = GuiDoc::FindWindow( doc, a.tracks[edit.track].window );
+			write = w > 0 && PutAnimKey( a, w, a.tracks[edit.track].key, edit.time, Timeline::ValueAt( t, edit.time ) );
+		}
+		else if( edit.kind == Timeline::EDIT_REMOVE && edit.key >= 0 && edit.key < t.keys.Num() )
+		{
+			t.keys.RemoveIndex( edit.key );
+			if( t.keys.Num() == 0 )
+			{
+				a.tracks.RemoveIndex( edit.track );
+			}
+			else
+			{
+				t.keys[0].ease = Timeline::EASE_STEP;
+			}
+			timelineView.key = -1;
+			write = true;
+		}
+		else if( edit.kind == Timeline::EDIT_EASE && edit.key > 0 && edit.key < t.keys.Num() )
+		{
+			t.keys[edit.key].ease = edit.ease;
+			write = true;
+		}
+		if( write )
+		{
+			WriteAnim( a, true );
+		}
+	}
+	ImGui::EndChild();
+}
+
+
 static void DrawSettings( float width )
 {
 	ImGui::BeginChild( "##guisettings", ImVec2( width, 0 ), true );
@@ -3374,15 +3823,32 @@ void Draw( const char* title, bool* isOpen )
 		return;
 	}
 	DrawPalette();
+	ImGui::SameLine();
+	if( ImGui::Button( timelineShown ? ICON_PLAY "  Hide the timeline" : ICON_PLAY "  Timeline" ) )
+	{
+		timelineShown = !timelineShown;
+		timelineView.playing = false;
+	}
+	UI::Tip( "Animations: move, size, colour, show and hide windows over time" );
 	ImGui::Separator();
+	ShowRectsAtPlayhead();
 	const float width = ImGui::GetContentRegionAvail().x;
 	const float treeWidth = Max( 150.0f, width * 0.18f );
 	const float settingsWidth = Max( 240.0f, width * 0.26f );
+	// the timeline takes up to half, and leaves the canvas room
+	const float timelineHeight = timelineShown ? Min( idMath::ClampFloat( ImGui::GetFrameHeight() * 5.5f, ImGui::GetFrameHeight() * 14.0f, ImGui::GetContentRegionAvail().y * 0.5f ),
+								 Max( ImGui::GetFrameHeight() * 4.0f, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeight() * 6.0f ) ) : 0.0f;
+	ImGui::BeginChild( "##guirow", ImVec2( 0, timelineShown ? ImGui::GetContentRegionAvail().y - timelineHeight - ImGui::GetStyle().ItemSpacing.y : 0.0f ), false );
 	DrawTree( treeWidth );
 	ImGui::SameLine();
 	DrawCanvas( ImVec2( Max( 100.0f, width - treeWidth - settingsWidth - ImGui::GetStyle().ItemSpacing.x * 2.0f ), 0 ) );
 	ImGui::SameLine();
 	DrawSettings( settingsWidth );
+	ImGui::EndChild();
+	if( timelineShown )
+	{
+		DrawTimeline( timelineHeight );
+	}
 
 	// keys while the panel has the keyboard
 	if( focused && !ImGui::GetIO().WantTextInput )
@@ -3753,12 +4219,12 @@ static void EditorGuiDo_f( const idCmdArgs& args )
 	const int w = args.Argc() >= 3 ? WindowArg( args.Argv( 1 ) ) : -1;
 	if( w < 0 )
 	{
-		common->Printf( "usage: editorGuiDo <window> <level|show|hide|sound|function|script> [what]\n" );
+		common->Printf( "usage: editorGuiDo <window> <level|show|hide|sound|animate|function|script> [what]\n" );
 		return;
 	}
-	static const char* const kinds[] = { "level", "show", "hide", "sound", "function", "script" };
+	static const char* const kinds[GuiKit::GDO_NUM] = { "level", "show", "hide", "sound", "animate", "function", "script" };
 	int kind = -1;
-	for( int i = 0; i < 6; i++ )
+	for( int i = 0; i < GuiKit::GDO_NUM; i++ )
 	{
 		if( idStr::Icmp( args.Argv( 2 ), kinds[i] ) == 0 )
 		{
@@ -4034,6 +4500,245 @@ static void EditorGuiBindings_f( const idCmdArgs& args )
 		common->Printf( "gui binding %s: %s | %s\n", list[i].key.c_str(), BindWords( list[i] ).c_str(), list[i].expression.c_str() );
 	}
 	common->Printf( "%d bindings\n", list.Num() );
+}
+
+// editorGuiAnim <name> [shown|told] [loop|once]: makes or changes an animation and opens it on the timeline
+static void EditorGuiAnim_f( const idCmdArgs& args )
+{
+	if( !open || args.Argc() < 2 )
+	{
+		common->Printf( "usage: editorGuiAnim <name> [shown|told] [loop|once]\n" );
+		return;
+	}
+	idList<GuiDoc::anim_t> anims;
+	GuiDoc::Animations( doc, anims );
+	const int i = GuiDoc::FindAnimation( anims, args.Argv( 1 ) );
+	GuiDoc::anim_t a;
+	if( i >= 0 )
+	{
+		a = anims[i];
+	}
+	a.name = args.Argv( 1 );
+	for( int k = 2; k < args.Argc(); k++ )
+	{
+		for( int p = 0; p < 2; p++ )
+		{
+			if( idStr::Icmp( args.Argv( k ), playsArgs[p] ) == 0 )
+			{
+				a.plays = p;
+			}
+		}
+		if( idStr::Icmp( args.Argv( k ), "loop" ) == 0 )
+		{
+			a.loops = true;
+		}
+		if( idStr::Icmp( args.Argv( k ), "once" ) == 0 )
+		{
+			a.loops = false;
+		}
+	}
+	if( !WriteAnim( a, true ) )
+	{
+		common->Printf( "gui: can't make the animation %s\n", args.Argv( 1 ) );
+		return;
+	}
+	animName = a.name;
+	timelineShown = true;
+	timelineView = Timeline::view_t();
+	common->Printf( "gui: animation %s, plays %s%s\n", a.name.c_str(), playsWords[a.plays], a.loops ? ", loops" : "" );
+}
+
+// editorGuiKey <anim> <window> <key> <ms> <value...> [step|linear|in|out|inout]: a key (` for ")
+static void EditorGuiKey_f( const idCmdArgs& args )
+{
+	GuiDoc::anim_t a;
+	idList<GuiDoc::anim_t> anims;
+	GuiDoc::Animations( doc, anims );
+	const int i = args.Argc() >= 6 ? GuiDoc::FindAnimation( anims, args.Argv( 1 ) ) : -1;
+	const int w = i >= 0 ? WindowArg( args.Argv( 2 ) ) : -1;
+	if( w < 0 )
+	{
+		common->Printf( "usage: editorGuiKey <anim> <window> <key> <ms> <value...> [ease]\n" );
+		return;
+	}
+	a = anims[i];
+	int last = args.Argc();
+	Timeline::ease_t ease = Timeline::EaseFromArg( args.Argv( last - 1 ) );
+	if( ease != Timeline::EASE_NUM && last > 6 )
+	{
+		last--;
+	}
+	else
+	{
+		ease = Timeline::EASE_NUM;
+	}
+	idStr value;
+	for( int k = 5; k < last; k++ )
+	{
+		value += k > 5 ? " " : "";
+		value += args.Argv( k );
+	}
+	value.Replace( "`", "" );
+	const int time = atoi( args.Argv( 4 ) );
+	if( !PutAnimKey( a, w, args.Argv( 3 ), time, value ) )
+	{
+		common->Printf( "gui: %s's %s can't be animated\n", args.Argv( 2 ), args.Argv( 3 ) );
+		return;
+	}
+	if( ease != Timeline::EASE_NUM )
+	{
+		for( int t = 0; t < a.tracks.Num(); t++ )
+		{
+			for( int k = 0; k < a.tracks[t].track.keys.Num(); k++ )
+			{
+				if( a.tracks[t].window.Icmp( args.Argv( 2 ) ) == 0 && a.tracks[t].key.Icmp( args.Argv( 3 ) ) == 0 && a.tracks[t].track.keys[k].time == time && k > 0 )
+				{
+					a.tracks[t].track.keys[k].ease = ease;
+				}
+			}
+		}
+	}
+	if( !WriteAnim( a, true ) )
+	{
+		common->Printf( "gui: can't write the animation %s\n", args.Argv( 1 ) );
+		return;
+	}
+	common->Printf( "gui: %s: %s's %s is %s at %d ms\n", args.Argv( 1 ), args.Argv( 2 ), args.Argv( 3 ), value.c_str(), time );
+}
+
+// editorGuiKeyRemove <anim> <window> <key> <ms>
+static void EditorGuiKeyRemove_f( const idCmdArgs& args )
+{
+	idList<GuiDoc::anim_t> anims;
+	GuiDoc::Animations( doc, anims );
+	const int i = args.Argc() == 5 ? GuiDoc::FindAnimation( anims, args.Argv( 1 ) ) : -1;
+	if( i < 0 )
+	{
+		common->Printf( "usage: editorGuiKeyRemove <anim> <window> <key> <ms>\n" );
+		return;
+	}
+	GuiDoc::anim_t a = anims[i];
+	for( int t = 0; t < a.tracks.Num(); t++ )
+	{
+		Timeline::track_t& track = a.tracks[t].track;
+		for( int k = 0; k < track.keys.Num(); k++ )
+		{
+			if( a.tracks[t].window.Icmp( args.Argv( 2 ) ) == 0 && a.tracks[t].key.Icmp( args.Argv( 3 ) ) == 0 && track.keys[k].time == atoi( args.Argv( 4 ) ) )
+			{
+				track.keys.RemoveIndex( k );
+				if( track.keys.Num() == 0 )
+				{
+					a.tracks.RemoveIndex( t );
+				}
+				else
+				{
+					track.keys[0].ease = Timeline::EASE_STEP;
+				}
+				WriteAnim( a, true );
+				common->Printf( "gui: %s: the key at %s ms went\n", args.Argv( 1 ), args.Argv( 4 ) );
+				return;
+			}
+		}
+	}
+	common->Printf( "gui: %s has no such key\n", args.Argv( 1 ) );
+}
+
+// editorGuiAnims: each animation, its tracks and keys
+static void EditorGuiAnims_f( const idCmdArgs& args )
+{
+	idList<GuiDoc::anim_t> anims;
+	GuiDoc::Animations( doc, anims );
+	for( int i = 0; i < anims.Num(); i++ )
+	{
+		const GuiDoc::anim_t& a = anims[i];
+		common->Printf( "gui animation %s: plays %s%s%s\n", a.name.c_str(), playsWords[a.plays], a.loops ? ", loops" : "", a.own ? ", has script of its own" : "" );
+		for( int t = 0; t < a.tracks.Num(); t++ )
+		{
+			idStr keys;
+			for( int k = 0; k < a.tracks[t].track.keys.Num(); k++ )
+			{
+				const Timeline::key_t& key = a.tracks[t].track.keys[k];
+				keys += va( "%s%d: %s (%s)", k > 0 ? ", " : "", key.time, key.value.c_str(), k == 0 ? "start" : Timeline::EaseArg( key.ease ) );
+			}
+			common->Printf( "  %s %s: %s\n", a.tracks[t].window.c_str(), a.tracks[t].key.c_str(), keys.c_str() );
+		}
+	}
+	common->Printf( "%d animations\n", anims.Num() );
+}
+
+// editorGuiAnimAt <anim> <ms>: the values at a time, as the canvas shows them
+static void EditorGuiAnimAt_f( const idCmdArgs& args )
+{
+	idList<GuiDoc::anim_t> anims;
+	GuiDoc::Animations( doc, anims );
+	const int i = args.Argc() == 3 ? GuiDoc::FindAnimation( anims, args.Argv( 1 ) ) : -1;
+	if( i < 0 )
+	{
+		common->Printf( "usage: editorGuiAnimAt <anim> <ms>\n" );
+		return;
+	}
+	animName = anims[i].name;
+	timelineShown = true;
+	timelineView.playing = false;
+	timelineView.playhead = atoi( args.Argv( 2 ) );
+	for( int t = 0; t < anims[i].tracks.Num(); t++ )
+	{
+		common->Printf( "gui at %s ms: %s %s = %s\n", args.Argv( 2 ), anims[i].tracks[t].window.c_str(), anims[i].tracks[t].key.c_str(), Timeline::ValueAt( anims[i].tracks[t].track, timelineView.playhead ).c_str() );
+	}
+}
+
+// editorGuiAnimPlay <anim>: plays it in the canvas from the start, as the game does
+static void EditorGuiAnimPlay_f( const idCmdArgs& args )
+{
+	idList<GuiDoc::anim_t> anims;
+	GuiDoc::Animations( doc, anims );
+	const int i = args.Argc() == 2 ? GuiDoc::FindAnimation( anims, args.Argv( 1 ) ) : -1;
+	if( i < 0 )
+	{
+		common->Printf( "usage: editorGuiAnimPlay <anim>\n" );
+		return;
+	}
+	animName = anims[i].name;
+	timelineShown = true;
+	timelineView.playing = true;
+	previewStart = Sys_Milliseconds();
+	timelineView.playFrom = previewStart;
+	timelineView.playhead = 0;
+	common->Printf( "gui: playing %s\n", animName.c_str() );
+}
+
+// editorGuiAnimRemove <anim>
+static void EditorGuiAnimRemove_f( const idCmdArgs& args )
+{
+	Remember();
+	if( args.Argc() != 2 || !GuiDoc::RemoveAnimation( doc, args.Argv( 1 ) ) )
+	{
+		undoText.RemoveIndex( undoText.Num() - 1 );
+		common->Printf( "gui: no animation %s\n", args.Argc() > 1 ? args.Argv( 1 ) : "" );
+		return;
+	}
+	Changed();
+	common->Printf( "gui: animation %s deleted\n", args.Argv( 1 ) );
+}
+
+// editorGuiRecord <0|1>: record changes as keys at the playhead
+static void EditorGuiRecord_f( const idCmdArgs& args )
+{
+	recording = args.Argc() > 1 && atoi( args.Argv( 1 ) ) != 0;
+	common->Printf( "gui: recording %s\n", recording ? "on" : "off" );
+}
+
+// editorGuiProbe <window> <key>: the value the game's own GUI code has for it now, in the canvas
+static void EditorGuiProbe_f( const idCmdArgs& args )
+{
+	if( args.Argc() != 3 || preview == NULL || static_cast<idUserInterfaceLocal*>( preview )->GetDesktop() == NULL )
+	{
+		common->Printf( "usage: editorGuiProbe <window> <key> (with the GUI panel shown)\n" );
+		return;
+	}
+	drawWin_t* dw = static_cast<idUserInterfaceLocal*>( preview )->GetDesktop()->FindChildByName( args.Argv( 1 ) );
+	idWinVar* var = dw == NULL ? NULL : dw->win != NULL ? dw->win->GetWinVarByName( args.Argv( 2 ) ) : dw->simp != NULL ? dw->simp->GetWinVarByName( args.Argv( 2 ) ) : NULL;
+	common->Printf( "gui probe %s %s = %s\n", args.Argv( 1 ), args.Argv( 2 ), var != NULL ? var->c_str() : "(none)" );
 }
 
 static int StyleArg( const char* name )
@@ -4365,6 +5070,15 @@ void RegisterCommands()
 	cmdSystem->AddCommand( "editorGuiShowState", EditorGuiShowState_f, CMD_FL_SYSTEM, "editorGuiShowState <window> <state|normal>: the canvas shows it in that state" );
 	cmdSystem->AddCommand( "editorGuiPretend", EditorGuiPretend_f, CMD_FL_SYSTEM, "editorGuiPretend <name> <value|none>: a game value the preview pretends" );
 	cmdSystem->AddCommand( "editorGuiValues", EditorGuiValues_f, CMD_FL_SYSTEM, "lists the game values the open GUI reads, and what's pretended" );
+	cmdSystem->AddCommand( "editorGuiAnim", EditorGuiAnim_f, CMD_FL_SYSTEM, "editorGuiAnim <name> [shown|told] [loop|once]: makes or changes an animation" );
+	cmdSystem->AddCommand( "editorGuiKey", EditorGuiKey_f, CMD_FL_SYSTEM, "editorGuiKey <anim> <window> <key> <ms> <value...> [step|linear|in|out|inout]: a key" );
+	cmdSystem->AddCommand( "editorGuiKeyRemove", EditorGuiKeyRemove_f, CMD_FL_SYSTEM, "editorGuiKeyRemove <anim> <window> <key> <ms>" );
+	cmdSystem->AddCommand( "editorGuiAnims", EditorGuiAnims_f, CMD_FL_SYSTEM, "lists the open GUI's animations and their keys" );
+	cmdSystem->AddCommand( "editorGuiAnimAt", EditorGuiAnimAt_f, CMD_FL_SYSTEM, "editorGuiAnimAt <anim> <ms>: the canvas shows the animation at that time" );
+	cmdSystem->AddCommand( "editorGuiAnimPlay", EditorGuiAnimPlay_f, CMD_FL_SYSTEM, "editorGuiAnimPlay <anim>: plays it in the canvas" );
+	cmdSystem->AddCommand( "editorGuiAnimRemove", EditorGuiAnimRemove_f, CMD_FL_SYSTEM, "editorGuiAnimRemove <anim>" );
+	cmdSystem->AddCommand( "editorGuiRecord", EditorGuiRecord_f, CMD_FL_SYSTEM, "editorGuiRecord <0|1>: changes become keys at the playhead" );
+	cmdSystem->AddCommand( "editorGuiProbe", EditorGuiProbe_f, CMD_FL_SYSTEM, "editorGuiProbe <window> <key>: the canvas GUI's value now" );
 	cmdSystem->AddCommand( "editorGuiBind", EditorGuiBind_f, CMD_FL_SYSTEM, "editorGuiBind <window> text|fill|shown|fade <value> [...]: a key follows a game value" );
 	cmdSystem->AddCommand( "editorGuiUnbind", EditorGuiUnbind_f, CMD_FL_SYSTEM, "editorGuiUnbind <window> <key>: the key stops following the game" );
 	cmdSystem->AddCommand( "editorGuiBindings", EditorGuiBindings_f, CMD_FL_SYSTEM, "editorGuiBindings <window>: the keys that follow game values" );

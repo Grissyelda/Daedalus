@@ -28,6 +28,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "../../../ui/UserInterface.h"
 #include "../../../ui/Window.h"	// containers: idWindow::Arrange
+#include "EditorTimeline.h"		// 3.9d4 animations
 
 /*
 ===============================================================================
@@ -199,6 +200,41 @@ bool				SetBinding( doc_t& doc, int window, const binding_t& binding );
 bool				Unbind( doc_t& doc, int window, const char* key, const char* text = NULL );
 // a bar's rect when full
 bool				FillRect( const char* value, idVec4& full );
+
+// 3.9d4 animations: a hidden windowDef Anim_<Name> of onTime events that set and transition other windows'
+// keys ("Panel::rect"), as stock DOOM 3 plays them. It plays when the GUI is shown, or when told (notime 1,
+// started by its own named event, or a button's resetTime "Anim_<Name>" 0); one that loops starts again
+#define ANIM_PREFIX "Anim_"
+enum animPlays_t { PLAYS_SHOWN, PLAYS_TOLD };
+struct animTrack_t
+{
+	idStr				window;
+	idStr				key;		// rect, forecolor... (eased); visible, text (at once)
+	Timeline::track_t	track;
+};
+struct anim_t
+{
+	idStr				name;		// without Anim_
+	int					window = -1;
+	int					plays = PLAYS_SHOWN;
+	bool				loops = false;
+	int					length = 0;	// where a loop starts again (0: its last key)
+	idList<animTrack_t>	tracks;
+	bool				own = false;	// has what the timeline can't show: kept only if it's left alone
+};
+// keys an animation can change; words: they change at once
+bool				AnimatableKey( const char* key, bool& words );
+bool				IsAnimWindow( const doc_t& doc, int window );
+void				Animations( const doc_t& doc, idList<anim_t>& anims );
+int					FindAnimation( const idList<anim_t>& anims, const char* name );
+idList<Timeline::track_t>	TracksOf( const anim_t& anim );
+// written again (or added) at the end of the top window
+bool				SetAnimation( doc_t& doc, const anim_t& anim );
+bool				RemoveAnimation( doc_t& doc, const char* name );
+// the text with every animation still and anim's values at time written in: the canvas while scrubbing
+idStr				BakeAt( const doc_t& doc, const anim_t& anim, int time );
+// the text with only anim playing, from when the GUI starts: the canvas while playing
+idStr				PlayText( const doc_t& doc, const anim_t& anim );
 
 }
 }
