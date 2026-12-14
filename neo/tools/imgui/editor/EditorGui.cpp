@@ -41,6 +41,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "../../../ui/UserInterfaceLocal.h"	// the canvas's windows, for editorGuiProbe
 #include "../../../ui/SimpleWindow.h"
 #include "EditorTimeline.h"
+#include "EditorGuiWidgets.h"
 #include "renderer/RenderCommon.h"	// EDITOR_CAPTURE_WIDTH
 
 namespace DaedalusEditor
@@ -160,8 +161,12 @@ bool HasFocus()
 	return focused;
 }
 
+static void NoteWidgetOverrides();
+static bool widgetsSynced = true;	// false while a GUI is opened, until its copies follow their widgets
+
 static void Changed()
 {
+	NoteWidgetOverrides();
 	revision++;
 	if( selected >= doc.windows.Num() )
 	{
@@ -214,6 +219,8 @@ static bool Redo()
 	return true;
 }
 
+static int SyncWidgets( bool remember );
+
 bool Open( const char* path )
 {
 	void* buffer = NULL;
@@ -236,10 +243,18 @@ bool Open( const char* path )
 	undoText.Clear();
 	redoText.Clear();
 	previewStart = Sys_Milliseconds();
+	widgetsSynced = false;
 	Changed();
+	// copies of widgets follow what changed in them (3.9e1): until then, what differs is the widget's change
+	const int synced = SyncWidgets( false );
+	widgetsSynced = true;
 	if( ok )
 	{
 		common->Printf( "gui: opened %s (%d windows)\n", doc.path.c_str(), doc.windows.Num() );
+		if( synced > 0 )
+		{
+			common->Printf( "gui: %d copies of widgets brought up to date (not saved yet)\n", synced );
+		}
 	}
 	else
 	{
@@ -267,6 +282,10 @@ bool Save( const char* path )
 	doc.path = to;
 	savedText = doc.text;
 	common->Printf( "Editor: saved %s\n", to.c_str() );
+	if( GuiWidgets::IsWidgetPath( to ) )
+	{
+		GuiWidgets::Forget();	// its copies follow it when their GUIs are opened
+	}
 	return true;
 }
 
@@ -312,7 +331,7 @@ static bool SetRect( int window, const idVec4& rect )
 ===============================================================================
 */
 
-static const char* const daedalusKeys[] = { "anchor", "safe", "layout", "gap", "padding", "columns", "align", "justify", "grow", "corners", "slice", "slicescale", "style", "mask", "statetime", "focusup", "focusdown", "focusleft", "focusright", "focusfirst", NULL };
+static const char* const daedalusKeys[] = { "anchor", "safe", "layout", "gap", "padding", "columns", "align", "justify", "grow", "corners", "slice", "slicescale", "style", "mask", "statetime", "focusup", "focusdown", "focusleft", "focusright", "focusfirst", "widget", "overrides", NULL };
 
 // where the first line starts, past a byte-order mark and blank lines
 static int FirstLineStart( const idStr& text )
@@ -1215,6 +1234,363 @@ static void DrawToolbar()
 	}
 }
 
+/*
+===============================================================================
+
+	Widgets of your own (3.9e1): see EditorGuiWidgets.h
+
+===============================================================================
+*/
+
+static idStrList		widgetNames;		// the project's widgets, for Yours
+static int				widgetNamesMs = -100000;
+static const char* const WIDGET_PAYLOAD = "DAEDALUS_GUI_WIDGET";
+static char				widgetNewName[64] = "";
+
+static void ReadWidgetNames( bool now = false )
+{
+	if( !now && Sys_Milliseconds() - widgetNamesMs < 5000 )
+	{
+		return;
+	}
+	widgetNamesMs = Sys_Milliseconds();
+	GuiWidgets::ListWidgets( widgetNames );
+}
+
+// a copy of a widget put in parent (or what's under x, y), centred there
+int StampWidget( const char* name, int parent, float x, float y )
+{
+	if( !open || doc.windows.Num() == 0 )
+	{
+		return -1;
+	}
+	if( !IsDaedalusFile() )
+	{
+		common->Printf( "gui: widgets are a Daedalus GUI's: turn Classic off first\n" );
+		return -1;
+	}
+	if( parent < 0 || parent >= doc.windows.Num() )
+	{
+		parent = HolderAt( x, y );
+	}
+	const idStr parentName = doc.windows[parent].name;
+	Remember();
+	idStr why;
+	const int made = GuiWidgets::StampWidget( doc, parent, name, x, y, why );
+	if( made < 0 )
+	{
+		GuiDoc::Parse( doc, undoText[undoText.Num() - 1] );
+		undoText.RemoveIndex( undoText.Num() - 1 );
+		common->Printf( "gui: %s\n", why.c_str() );
+		return -1;
+	}
+	selected = made;
+	landName = doc.windows[made].name;
+	landMs = Sys_Milliseconds();
+	Changed();
+	common->Printf( "gui: stamped the widget %s as %s in %s\n", name, doc.windows[made].name.c_str(), parentName.c_str() );
+	return made;
+}
+
+static bool MakeWidget( int window, const char* name )
+{
+	if( !open || !IsDaedalusFile() )
+	{
+		common->Printf( "gui: widgets are a Daedalus GUI's: turn Classic off first\n" );
+		return false;
+	}
+	const idStr windowName = window >= 0 && window < doc.windows.Num() ? doc.windows[window].name : "";
+	Remember();
+	idStr why;
+	if( !GuiWidgets::MakeWidget( doc, window, name, why ) )
+	{
+		GuiDoc::Parse( doc, undoText[undoText.Num() - 1] );
+		undoText.RemoveIndex( undoText.Num() - 1 );
+		common->Printf( "gui: can't make a widget: %s\n", why.c_str() );
+		return false;
+	}
+	selected = GuiDoc::FindWindow( doc, windowName );
+	ReadWidgetNames( true );
+	Changed();
+	common->Printf( "gui: made the widget %s (%s) from %s\n", name, GuiWidgets::WidgetPath( name ).c_str(), windowName.c_str() );
+	return true;
+}
+
+static bool RevertWidgetEntry( int copy, const char* entry )
+{
+	const idStr name = doc.windows[copy].name;
+	const idStr selectedName = selected >= 0 && selected < doc.windows.Num() ? doc.windows[selected].name : "";
+	Remember();
+	if( !GuiWidgets::Revert( doc, copy, entry ) )
+	{
+		undoText.RemoveIndex( undoText.Num() - 1 );
+		return false;
+	}
+	selected = GuiDoc::FindWindow( doc, selectedName );
+	Changed();
+	return true;
+}
+
+static bool UnlinkWidget( int copy )
+{
+	Remember();
+	if( !GuiWidgets::Unlink( doc, copy ) )
+	{
+		undoText.RemoveIndex( undoText.Num() - 1 );
+		return false;
+	}
+	Changed();
+	return true;
+}
+
+// every copy in the file made again from its widget, keeping what each changed
+static int SyncWidgets( bool remember )
+{
+	if( !open || !IsDaedalusFile() )
+	{
+		return 0;
+	}
+	GuiWidgets::Forget();
+	const idStr before = doc.text;
+	const idStr selectedName = selected >= 0 && selected < doc.windows.Num() ? doc.windows[selected].name : "";
+	idStr report;
+	const int changed = GuiWidgets::SyncAll( doc, report );
+	if( report.Length() )
+	{
+		common->Printf( "%s", report.c_str() );
+	}
+	if( doc.text != before )
+	{
+		if( remember )
+		{
+			undoText.Append( before );
+			redoText.Clear();
+		}
+		selected = GuiDoc::FindWindow( doc, selectedName );
+		Changed();
+	}
+	return changed;
+}
+
+// Yours: the project's widgets, stamped as the built-in ones are
+static void DrawYours()
+{
+	if( !IsDaedalusFile() )
+	{
+		return;
+	}
+	ReadWidgetNames();
+	if( widgetNames.Num() == 0 )
+	{
+		return;
+	}
+	ImGui::SameLine();
+	ImGui::TextDisabled( "|" );
+	for( int i = 0; i < widgetNames.Num(); i++ )
+	{
+		// on the next line when it doesn't fit
+		const idStr label = va( ICON_CARDS "  %s", widgetNames[i].c_str() );
+		const float width = ImGui::CalcTextSize( label ).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+		ImGui::SameLine();
+		if( ImGui::GetContentRegionAvail().x < width )
+		{
+			ImGui::NewLine();
+		}
+		ImGui::PushID( i );
+		if( ImGui::Button( label ) )
+		{
+			int parent = selected >= 0 && IsHolder( selected ) ? selected : ( selected > 0 ? doc.windows[selected].parent : 0 );
+			parent = parent >= 0 ? parent : 0;
+			const GuiDoc::window_t& p = doc.windows[parent];
+			const idVec4 at = p.rectKnown ? p.absolute : idVec4( 0, 0, 640, 480 );
+			StampWidget( widgetNames[i], parent, at.x + at.z * 0.5f, at.y + at.w * 0.5f );
+		}
+		if( ImGui::BeginDragDropSource() )
+		{
+			ImGui::SetDragDropPayload( WIDGET_PAYLOAD, &i, sizeof( i ) );
+			ImGui::Text( ICON_CARDS "  %s", widgetNames[i].c_str() );
+			ImGui::EndDragDropSource();
+		}
+		UI::Tip( va( "Your widget %s.\nClick to put one in the middle of what's picked, or drag it onto the screen. Change the widget and every copy follows, except what a copy changed.", widgetNames[i].c_str() ) );
+		ImGui::PopID();
+	}
+}
+
+// in a window's settings: the widget it's a copy of and what it changed, or making one from it
+static bool DrawWidget( int window )
+{
+	if( !IsDaedalusFile() || window <= 0 || GuiDoc::IsAnimWindow( doc, window ) )
+	{
+		return false;
+	}
+	const int copy = GuiWidgets::CopyOf( doc, window );
+	if( copy < 0 )
+	{
+		if( UI::Depth() < 1 && !IsButton( window ) && doc.windows[window].children.Num() == 0 )
+		{
+			return false;
+		}
+		if( ImGui::SmallButton( ICON_CARDS "  Make a widget..." ) )
+		{
+			idStr::Copynz( widgetNewName, doc.windows[window].name, sizeof( widgetNewName ) );
+			ImGui::OpenPopup( "##makeWidget" );
+		}
+		UI::Tip( "Keep this, with what's in it, as a widget of your own: it joins the stamps under Yours, in every GUI of the project. Change the widget and every copy follows" );
+		bool made = false;
+		if( ImGui::BeginPopup( "##makeWidget" ) )
+		{
+			ImGui::TextUnformatted( "Call it" );
+			ImGui::SetNextItemWidth( ImGui::GetFontSize() * 12.0f );
+			if( ImGui::IsWindowAppearing() )
+			{
+				ImGui::SetKeyboardFocusHere();
+			}
+			const bool enter = ImGui::InputText( "##name", widgetNewName, sizeof( widgetNewName ), ImGuiInputTextFlags_EnterReturnsTrue );
+			ImGui::SameLine();
+			if( ( ImGui::Button( "Make" ) || enter ) && widgetNewName[0] != '\0' )
+			{
+				made = MakeWidget( window, widgetNewName );
+				ImGui::CloseCurrentPopup();
+			}
+			ImGui::EndPopup();
+		}
+		return made;
+	}
+	const idStr widget = GuiWidgets::WidgetOf( doc, copy );
+	ImGui::Spacing();
+	ImGui::TextColored( UI::Accent(), ICON_CARDS "  %s", copy == window ? va( "A %s", widget.c_str() ) : va( "In %s, a %s", doc.windows[copy].name.c_str(), widget.c_str() ) );
+	UI::Tip( "A copy of your widget: it follows the widget, except what's changed here" );
+	if( ImGui::SmallButton( "Change the widget" ) )
+	{
+		const idStr path = GuiWidgets::WidgetPath( widget );
+		if( Open( path ) )
+		{
+			return true;
+		}
+	}
+	UI::Tip( "Opens the widget's own file. Every copy follows what you change there, in each GUI, when it's opened" );
+	if( copy == window )
+	{
+		ImGui::SameLine();
+		if( ImGui::SmallButton( "Unlink" ) && UnlinkWidget( copy ) )
+		{
+			return true;
+		}
+		UI::Tip( "It keeps what it is, and no longer follows the widget" );
+	}
+	idStrList entries;
+	GuiWidgets::OverridesOf( doc, window, entries );
+	for( int i = 0; i < entries.Num(); i++ )
+	{
+		ImGui::PushID( i );
+		ImGui::TextDisabled( "Changed here: %s", GuiWidgets::EntryWords( entries[i] ).c_str() );
+		ImGui::SameLine();
+		if( ImGui::SmallButton( "As the widget" ) && RevertWidgetEntry( copy, entries[i] ) )
+		{
+			ImGui::PopID();
+			return true;
+		}
+		ImGui::PopID();
+	}
+	return false;
+}
+
+// editorGuiWidgetMake <window> <name>
+static void EditorGuiWidgetMake_f( const idCmdArgs& args )
+{
+	if( args.Argc() != 3 || !open )
+	{
+		common->Printf( "usage: editorGuiWidgetMake <window> <name>\n" );
+		return;
+	}
+	MakeWidget( GuiDoc::FindWindow( doc, args.Argv( 1 ) ), args.Argv( 2 ) );
+}
+
+// editorGuiWidgetStamp <name> [x y] [parent]
+static void EditorGuiWidgetStamp_f( const idCmdArgs& args )
+{
+	if( args.Argc() < 2 || !open )
+	{
+		common->Printf( "usage: editorGuiWidgetStamp <name> [x y] [parent]\n" );
+		return;
+	}
+	const float x = args.Argc() >= 4 ? atof( args.Argv( 2 ) ) : 320.0f;
+	const float y = args.Argc() >= 4 ? atof( args.Argv( 3 ) ) : 240.0f;
+	const int parent = args.Argc() >= 5 ? GuiDoc::FindWindow( doc, args.Argv( 4 ) ) : -1;
+	StampWidget( args.Argv( 1 ), parent, x, y );
+}
+
+// editorGuiWidgets: the project's widgets, and the copies in the open GUI with what each changed
+static void EditorGuiWidgets_f( const idCmdArgs& args )
+{
+	ReadWidgetNames( true );
+	for( int i = 0; i < widgetNames.Num(); i++ )
+	{
+		common->Printf( "gui widget %s: %s\n", widgetNames[i].c_str(), GuiWidgets::WidgetPath( widgetNames[i] ).c_str() );
+	}
+	int copies = 0;
+	for( int w = 1; open && w < doc.windows.Num(); w++ )
+	{
+		const idStr widget = GuiWidgets::WidgetOf( doc, w );
+		if( widget.Length() == 0 )
+		{
+			continue;
+		}
+		copies++;
+		idStrList entries;
+		GuiWidgets::Overrides( doc, w, entries );
+		idStr changed;
+		for( int i = 0; i < entries.Num(); i++ )
+		{
+			changed += va( "%s%s", i > 0 ? "; " : "", entries[i].c_str() );
+		}
+		common->Printf( "gui copy %s of %s: %s\n", doc.windows[w].name.c_str(), widget.c_str(), changed.Length() ? changed.c_str() : "as the widget" );
+	}
+	common->Printf( "%d widgets, %d copies\n", widgetNames.Num(), copies );
+}
+
+// editorGuiWidgetSync: every copy made again from its widget
+static void EditorGuiWidgetSync_f( const idCmdArgs& args )
+{
+	common->Printf( "gui: %d copies brought up to date\n", SyncWidgets( true ) );
+}
+
+// editorGuiWidgetRevert <window> <entry>: as the widget again
+static void EditorGuiWidgetRevert_f( const idCmdArgs& args )
+{
+	const int window = args.Argc() == 3 && open ? GuiDoc::FindWindow( doc, args.Argv( 1 ) ) : -1;
+	const int copy = window >= 0 ? GuiWidgets::CopyOf( doc, window ) : -1;
+	if( copy < 0 )
+	{
+		common->Printf( "usage: editorGuiWidgetRevert <copy> <entry> (as editorGuiWidgets lists them)\n" );
+		return;
+	}
+	const idStr name = args.Argv( 1 );
+	const idStr entry = args.Argv( 2 );
+	common->Printf( RevertWidgetEntry( copy, entry ) ? "gui: %s's %s is as the widget again\n" : "gui: %s hasn't changed %s\n", name.c_str(), entry.c_str() );
+}
+
+// editorGuiWidgetUnlink <copy>
+static void EditorGuiWidgetUnlink_f( const idCmdArgs& args )
+{
+	const int window = args.Argc() == 2 && open ? GuiDoc::FindWindow( doc, args.Argv( 1 ) ) : -1;
+	if( window < 0 || !UnlinkWidget( window ) )
+	{
+		common->Printf( "usage: editorGuiWidgetUnlink <copy>\n" );
+		return;
+	}
+	common->Printf( "gui: %s no longer follows its widget\n", args.Argv( 1 ) );
+}
+
+static void NoteWidgetOverrides()
+{
+	// what differs in a copy from its widget is the copy's own from now on
+	if( widgetsSynced && open && doc.windows.Num() > 1 && IsDaedalusFile() && doc.text.Find( "widget" ) >= 0 )
+	{
+		GuiWidgets::NoteOverrides( doc );
+	}
+}
+
 // the widgets to stamp in: click for the middle of what's picked, or drag onto the screen
 static void DrawPalette()
 {
@@ -1241,6 +1617,7 @@ static void DrawPalette()
 		}
 		UI::Tip( va( "%s\nClick to put one in the middle of what's picked, or drag it onto the screen.", GuiKit::StampHelp( stamp ) ) );
 	}
+	DrawYours();
 }
 
 static void DrawTreeNode( int index )
@@ -1261,7 +1638,7 @@ static void DrawTreeNode( int index )
 	{
 		ImGui::PushStyleColor( ImGuiCol_Text, ImGui::GetStyleColorVec4( ImGuiCol_TextDisabled ) );
 	}
-	const bool nodeOpen = ImGui::TreeNodeEx( va( "%s##w%d", w.name.c_str(), index ), flags );
+	const bool nodeOpen = ImGui::TreeNodeEx( va( "%s%s##w%d", w.name.c_str(), GuiWidgets::WidgetOf( doc, index ).Length() ? "  " ICON_CARDS : "", index ), flags );
 	if( hidden )
 	{
 		ImGui::PopStyleColor();
@@ -1876,6 +2253,14 @@ static void DrawCanvas( const ImVec2& size )
 		if( const ImGuiPayload* payload = ImGui::AcceptDragDropPayload( STAMP_PAYLOAD ) )
 		{
 			Stamp( *( const int* )payload->Data, -1, gx, gy );
+		}
+		if( const ImGuiPayload* payload = ImGui::AcceptDragDropPayload( WIDGET_PAYLOAD ) )
+		{
+			const int which = *( const int* )payload->Data;
+			if( which >= 0 && which < widgetNames.Num() )
+			{
+				StampWidget( widgetNames[which], -1, gx, gy );
+			}
 		}
 		ImGui::EndDragDropTarget();
 	}
@@ -4004,6 +4389,11 @@ static void DrawSettings( float width )
 	ImGui::TextUnformatted( w.name );
 	ImGui::SameLine();
 	ImGui::TextDisabled( "%s, line %d", w.kind.c_str(), w.line );
+	if( DrawWidget( selected ) )
+	{
+		ImGui::EndChild();
+		return;	// the windows were read again
+	}
 	if( IsButton( selected ) && DrawWhenPressed( selected ) )
 	{
 		ImGui::EndChild();
@@ -5437,6 +5827,12 @@ void RegisterCommands()
 	cmdSystem->AddCommand( "editorGuiAnimPlay", EditorGuiAnimPlay_f, CMD_FL_SYSTEM, "editorGuiAnimPlay <anim>: plays it in the canvas" );
 	cmdSystem->AddCommand( "editorGuiAnimRemove", EditorGuiAnimRemove_f, CMD_FL_SYSTEM, "editorGuiAnimRemove <anim>" );
 	cmdSystem->AddCommand( "editorGuiRecord", EditorGuiRecord_f, CMD_FL_SYSTEM, "editorGuiRecord <0|1>: changes become keys at the playhead" );
+	cmdSystem->AddCommand( "editorGuiWidgetMake", EditorGuiWidgetMake_f, CMD_FL_SYSTEM, "editorGuiWidgetMake <window> <name>: a widget of your own from a window" );
+	cmdSystem->AddCommand( "editorGuiWidgetStamp", EditorGuiWidgetStamp_f, CMD_FL_SYSTEM, "editorGuiWidgetStamp <name> [x y] [parent]: a copy of your widget" );
+	cmdSystem->AddCommand( "editorGuiWidgets", EditorGuiWidgets_f, CMD_FL_SYSTEM, "editorGuiWidgets: the project's widgets, and the copies in the open GUI" );
+	cmdSystem->AddCommand( "editorGuiWidgetSync", EditorGuiWidgetSync_f, CMD_FL_SYSTEM, "editorGuiWidgetSync: every copy made again from its widget" );
+	cmdSystem->AddCommand( "editorGuiWidgetRevert", EditorGuiWidgetRevert_f, CMD_FL_SYSTEM, "editorGuiWidgetRevert <copy> <entry>: as the widget again" );
+	cmdSystem->AddCommand( "editorGuiWidgetUnlink", EditorGuiWidgetUnlink_f, CMD_FL_SYSTEM, "editorGuiWidgetUnlink <copy>: no longer follows its widget" );
 	cmdSystem->AddCommand( "editorGuiPad", EditorGuiPad_f, CMD_FL_SYSTEM, "editorGuiPad [show|hide]: where the gamepad goes from each button, and where it starts" );
 	cmdSystem->AddCommand( "editorGuiPadSet", EditorGuiPadSet_f, CMD_FL_SYSTEM, "editorGuiPadSet <window> <up|down|left|right|first> <window|nearest>" );
 	cmdSystem->AddCommand( "editorGuiPadPress", EditorGuiPadPress_f, CMD_FL_SYSTEM, "editorGuiPadPress <up|down|left|right|a|b|enter>: pressed on the canvas's GUI" );

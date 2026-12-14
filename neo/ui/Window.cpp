@@ -2800,6 +2800,13 @@ bool idWindow::ParseInternalVar( const char* _name, idTokenParser* src )
 			focusFirst = token;
 			return true;
 		}
+		// the editor's: the widget a copy follows, and what the copy changed (3.9e1). Nothing to the game
+		if( idStr::Icmp( _name, "widget" ) == 0 || idStr::Icmp( _name, "overrides" ) == 0 )
+		{
+			idToken token;
+			src->ReadToken( &token );
+			return true;
+		}
 		// containers (3.9c2)
 		if( idStr::Icmp( _name, "layout" ) == 0 || idStr::Icmp( _name, "align" ) == 0 || idStr::Icmp( _name, "justify" ) == 0 )
 		{

@@ -1,0 +1,36 @@
+# a button made into a widget, its own file
+gui: made the widget MenuButton (guis/widgets/MenuButton.gui) from Go
+# not one already in a widget, not the top window, not a name that isn't one
+gui: can't make a widget: it's in a MenuButton already
+gui: can't make a widget: pick a window on the screen first
+gui: can't make a widget: a widget's name starts with a letter
+gui: stamped the widget MenuButton as MenuButton in Main
+gui: stamped the widget MenuButton as MenuButton2 in Main
+# what a copy changes is its own
+gui copy MenuButton2 of MenuButton: text; onAction
+gui copy Go of MenuButton: as the widget
+# a widget with windows in it: each copy's named for it
+gui: made the widget Page (guis/widgets/Page.gui) from MorePage
+windowDef MorePage_MoreTitle
+gui: stamped the widget Page as Page in Desktop
+gui copy Page of Page: MoreTitle.text
+# the widget changed: every copy follows when the GUI is opened, keeping what it changed
+gui: 5 copies of widgets brought up to date (not saved yet)
+backcolor	0.9, 0.3, 0.2, 1
+text		"Quit"
+overrides	"text; onAction"
+set "MorePage::visible" "1" ;
+text		"Options"
+forecolor	1, 1, 0, 1
+# as the widget again, and unlinked
+gui: MenuButton2's text is as the widget again
+gui copy MenuButton2 of MenuButton: onAction
+gui: MenuButton no longer follows its widget
+2 widgets, 4 copies
+# a classic file can't have them
+Go: widget
+gui: the game reads guis/wid.gui
+!wid.gui, line
+!expected ','
+!signal caught
+!Sys_Error
