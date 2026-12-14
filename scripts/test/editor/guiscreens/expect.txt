@@ -1,0 +1,16 @@
+# laid out by the game at each screen: anchored right follows the right edge, left stays
+gui screen: 4:3, 640 x 480
+gui screen rect Ammo at 4:3: 488, 416, 128, 40
+gui screen: 16:9, 853 x 480
+gui screen rect Ammo at 16:9: 701.333, 416, 128, 40
+gui screen rect Health at 16:9: 24, 424, 208, 32
+gui screen: 16:10, Steam Deck, 768 x 480
+gui screen rect Ammo at 16:10: 616, 416, 128, 40
+gui screen rect Ammo at 21:9: 968, 416, 128, 40
+# a TV's safe area: safe windows keep clear of the outer 5%
+gui screen: TV, 16:9 safe, 853 x 480, 5% kept clear at each side
+gui screen rect Ammo at tv: 682.667, 416, 128, 40
+gui screen rect Health at tv: 42.6667, 424, 208, 32
+usage: editorGuiScreen [4:3|16:9|16:10|21:9|tv]
+!signal caught
+!Sys_Error

@@ -46,6 +46,11 @@ public:
 	idSimpleWindow( idWindow* win );
 	virtual			~idSimpleWindow();
 	void			Redraw( float x, float y );
+	// Daedalus (3.9f1): its rect, relative to its parent's client area
+	const idRectangle&	GetDrawRect() const
+	{
+		return drawRect;
+	}
 	void			StateChanged( bool redraw );
 
 	idStr			name;

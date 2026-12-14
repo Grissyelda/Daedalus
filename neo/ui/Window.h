@@ -531,6 +531,8 @@ public:
 	// "file|window|event", any case; none: events run as ever
 	static void			SetGuiBreakpoints( const idStrList& keys );
 	static bool			TakeGuiHit( guiHit_t& hit );
+	// Daedalus (3.9f1): where a window is on the screen (x, y, w, h), as the desktop lays it out now
+	bool				ScreenRectOf( const char* name, idVec4& out );
 	bool				IsPadFocusable() const;
 	idVec4				PadRect() const		// where it is on the screen (x, y, w, h), as the last CalcRects left it
 	{

@@ -68,7 +68,25 @@ static idStrList		redoText;
 
 // the engine's own drawing of the GUI
 static idUserInterface*	preview = NULL;
-static bool				padShown = false;	// 3.9d5: every gamepad arrow on the canvas, not only the picked button's
+static bool				padShown = false;
+// 3.9f1: the screen the canvas shows the GUI on
+struct previewShape_t
+{
+	const char*	label;
+	const char*	word;		// for editorGuiScreen
+	float		aspect;
+	float		safe;		// a share of each side kept clear (hud_titlesafe), as on a TV
+	const char*	help;
+};
+static const previewShape_t previewShapes[] =
+{
+	{ "4:3", "4:3", 4.0f / 3.0f, 0.0f, "DOOM 3's own screen, 640 x 480: where windows are moved and sized" },
+	{ "16:9", "16:9", 16.0f / 9.0f, 0.0f, "Most monitors and TVs" },
+	{ "16:10, Steam Deck", "16:10", 16.0f / 10.0f, 0.0f, "The Steam Deck (1280 x 800) and many laptops" },
+	{ "21:9", "21:9", 21.0f / 9.0f, 0.0f, "Ultrawide monitors" },
+	{ "TV, 16:9 safe", "tv", 16.0f / 9.0f, 0.05f, "A TV that cuts off its edges: windows kept inside the safe area stay clear of the outer 5%" },
+};
+static int				previewShape = 0;	// 3.9d5: every gamepad arrow on the canvas, not only the picked button's
 static int				previewRevision = -1;
 static int				previewWritten = 0;		// ms
 static int				previewStart = 0;		// its clock starts here
@@ -1017,9 +1035,15 @@ void RenderOffscreen()
 	// drawn into an image of its own, the whole GUI screen (640 x 480) filling it
 	previewWidth = EDITOR_CAPTURE_WIDTH;
 	previewHeight = EDITOR_CAPTURE_HEIGHT;
+	// at the screen chosen (3.9f1): a Daedalus GUI is laid out as wide as it; the safe margin as the game's
+	const previewShape_t& shape = previewShapes[previewShape];
+	preview->SetAspect( shape.aspect );
+	const float titleSafe = cvarSystem->GetCVarFloat( "hud_titlesafe" );
+	cvarSystem->SetCVarFloat( "hud_titlesafe", shape.safe );
 	renderSystem->BeginGuiToImage();
 	preview->Redraw( now - previewStart );
 	renderSystem->EndGuiToImage();
+	cvarSystem->SetCVarFloat( "hud_titlesafe", titleSafe );
 	previewDrawn = true;
 	previewsDrawn++;
 	if( previewMaterial == NULL )
@@ -1176,6 +1200,24 @@ static void DrawToolbar()
 	if( ImGui::IsItemHovered() )
 	{
 		ImGui::SetTooltip( "Moving and resizing keep to steps of 8" );
+	}
+	if( open )
+	{
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth( ImGui::GetFontSize() * 9.0f );
+		if( ImGui::BeginCombo( "##screen", previewShapes[previewShape].label ) )
+		{
+			for( int i = 0; i < ( int )( sizeof( previewShapes ) / sizeof( previewShapes[0] ) ); i++ )
+			{
+				if( ImGui::Selectable( previewShapes[i].label, previewShape == i ) )
+				{
+					previewShape = i;
+				}
+				UI::Tip( previewShapes[i].help );
+			}
+			ImGui::EndCombo();
+		}
+		UI::Tip( "The screen the canvas shows it on. A Daedalus GUI is laid out as wide as the screen (its anchors and safe areas); windows are moved and sized at 4:3" );
 	}
 	if( open && IsDaedalusFile() )
 	{
@@ -2211,8 +2253,117 @@ static void EditorGuiPadPress_f( const idCmdArgs& args )
 	common->Printf( "gui pad pressed %s: focus %s%s%s\n", args.Argv( 1 ), focused.Length() ? focused.c_str() : "(none)", ret != NULL && ret[0] ? ", the game is told: " : "", ret != NULL ? ret : "" );
 }
 
+// 3.9f1: the canvas at a screen other than 4:3: a look at the GUI as the game lays it out there. Windows are
+// picked where the engine puts them; moving and sizing stay at 4:3, where the rects are written
+static bool PreviewScreenRect( int window, idVec4& r )
+{
+	idWindow* desktop = PreviewDesktop();
+	if( desktop == NULL || window < 0 || window >= doc.windows.Num() )
+	{
+		return false;
+	}
+	// laid out as it's drawn: at the screen's shape, with its safe margin
+	const previewShape_t& shape = previewShapes[previewShape];
+	preview->SetAspect( shape.aspect );
+	const float titleSafe = cvarSystem->GetCVarFloat( "hud_titlesafe" );
+	cvarSystem->SetCVarFloat( "hud_titlesafe", shape.safe );
+	const bool found = desktop->ScreenRectOf( doc.windows[window].name, r );
+	cvarSystem->SetCVarFloat( "hud_titlesafe", titleSafe );
+	return found;
+}
+
+static void DrawCanvasLook( const ImVec2& size )
+{
+	ImGui::BeginChild( "##guicanvas", size, true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse );
+	previewWanted = true;
+	const previewShape_t& shape = previewShapes[previewShape];
+	const bool daedalus = IsDaedalusFile();
+	const float wide = 480.0f * shape.aspect;	// the screen in GUI units
+	const ImVec2 avail = ImGui::GetContentRegionAvail();
+	const float scale = Max( 0.1f, Min( avail.x / wide, avail.y / 480.0f ) );
+	const ImVec2 screen( wide * scale, 480.0f * scale );
+	const ImVec2 cursor = ImGui::GetCursorScreenPos();
+	const ImVec2 origin( cursor.x + ( avail.x - screen.x ) * 0.5f, cursor.y + ( avail.y - screen.y ) * 0.5f );
+	ImDrawList* draw = ImGui::GetWindowDrawList();
+	const ImVec2 end( origin.x + screen.x, origin.y + screen.y );
+	draw->AddRectFilled( origin, end, IM_COL32( 0, 0, 0, 255 ) );
+	// a classic GUI stays 640 x 480 in the middle, as stock DOOM 3 draws it
+	const float imageX = daedalus ? 0.0f : ( wide - 640.0f ) * 0.5f;
+	const ImVec2 imageLo( origin.x + imageX * scale, origin.y );
+	const ImVec2 imageHi( daedalus ? end.x : imageLo.x + 640.0f * scale, end.y );
+	if( previewDrawn && previewMaterial != NULL )
+	{
+		draw->AddImage( ( ImTextureID )previewMaterial, imageLo, imageHi );
+	}
+	draw->AddRect( origin, end, IM_COL32( 90, 98, 110, 255 ) );
+	const ImVec4 accent = UI::Accent();
+	// the 4:3 middle the rects are written for, and the safe area
+	if( daedalus )
+	{
+		const float x = ( wide - 640.0f ) * 0.5f * scale;
+		draw->AddRect( ImVec2( origin.x + x, origin.y ), ImVec2( end.x - x, end.y ), IM_COL32( 255, 255, 255, 40 ) );
+	}
+	if( shape.safe > 0.0f )
+	{
+		const ImVec2 inset( screen.x * shape.safe, screen.y * shape.safe );
+		draw->AddRect( ImVec2( origin.x + inset.x, origin.y + inset.y ), ImVec2( end.x - inset.x, end.y - inset.y ), IM_COL32( 240, 190, 80, 200 ), 0.0f, 0, 1.5f );
+		draw->AddText( ImVec2( origin.x + inset.x + 4.0f, end.y - inset.y - ImGui::GetTextLineHeight() - 2.0f ), IM_COL32( 240, 190, 80, 220 ), "Safe area" );
+	}
+	auto toScreen = [&]( const idVec4& r, float offsetX )
+	{
+		return std::make_pair( ImVec2( origin.x + ( r.x + offsetX ) * scale, origin.y + r.y * scale ), ImVec2( origin.x + ( r.x + offsetX + r.z ) * scale, origin.y + ( r.y + r.w ) * scale ) );
+	};
+	ImGui::SetCursorScreenPos( origin );
+	ImGui::InvisibleButton( "##screen", screen );
+	const bool hovered = ImGui::IsItemHovered();
+	const ImGuiIO& io = ImGui::GetIO();
+	const float gx = ( io.MousePos.x - origin.x ) / scale - imageX;
+	const float gy = ( io.MousePos.y - origin.y ) / scale;
+	// what's under the mouse, as laid out here: the last (innermost, topmost) that holds the point
+	int under = -1;
+	for( int i = 1; hovered && i < doc.windows.Num(); i++ )
+	{
+		idVec4 r;
+		if( !GuiDoc::IsAnimWindow( doc, i ) && PreviewScreenRect( i, r ) && gx >= r.x && gy >= r.y && gx < r.x + r.z && gy < r.y + r.w )
+		{
+			under = i;
+		}
+	}
+	idVec4 r;
+	if( under >= 0 && under != selected && PreviewScreenRect( under, r ) )
+	{
+		const auto box = toScreen( r, imageX );
+		draw->AddRect( box.first, box.second, ImGui::GetColorU32( ImVec4( accent.x, accent.y, accent.z, 0.5f ) ) );
+	}
+	if( selected > 0 && PreviewScreenRect( selected, r ) )
+	{
+		const auto box = toScreen( r, imageX );
+		draw->AddRect( box.first, box.second, ImGui::GetColorU32( accent ), 0.0f, 0, 2.0f );
+	}
+	if( hovered && ImGui::IsMouseClicked( ImGuiMouseButton_Left ) )
+	{
+		selected = under >= 0 ? under : 0;
+		selectedStyle = -1;
+	}
+	if( hovered && ImGui::IsMouseDoubleClicked( ImGuiMouseButton_Left ) )
+	{
+		previewShape = 0;	// back to 4:3 to move it
+	}
+	DrawPadArrows( draw, ImVec2( origin.x + imageX * scale, origin.y ), scale );
+	// what this is
+	const char* note = daedalus ? va( "%s: as the game lays it out. Move and size at 4:3 (double-click)", shape.label ) :
+					   va( "%s: a classic GUI stays 4:3 in the middle", shape.label );
+	draw->AddText( ImVec2( cursor.x + 4.0f, cursor.y + 2.0f ), IM_COL32( 200, 205, 215, 200 ), note );
+	ImGui::EndChild();
+}
+
 static void DrawCanvas( const ImVec2& size )
 {
+	if( previewShape != 0 )
+	{
+		DrawCanvasLook( size );
+		return;
+	}
 	ImGui::BeginChild( "##guicanvas", size, true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse );
 	previewWanted = true;
 	const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -6287,6 +6438,48 @@ static void EditorGuiRecord_f( const idCmdArgs& args )
 	common->Printf( "gui: recording %s\n", recording ? "on" : "off" );
 }
 
+
+// editorGuiScreen [4:3|16:9|16:10|21:9|tv]: the screen the canvas shows the GUI on
+static void EditorGuiScreen_f( const idCmdArgs& args )
+{
+	const int count = ( int )( sizeof( previewShapes ) / sizeof( previewShapes[0] ) );
+	if( args.Argc() >= 2 )
+	{
+		// "16:9" comes as 16 : 9
+		idStr word = args.Args( 1, -1 );
+		word.Replace( " ", "" );
+		int found = -1;
+		for( int i = 0; i < count; i++ )
+		{
+			if( idStr::Icmp( word, previewShapes[i].word ) == 0 )
+			{
+				found = i;
+			}
+		}
+		if( found < 0 )
+		{
+			common->Printf( "usage: editorGuiScreen [4:3|16:9|16:10|21:9|tv]\n" );
+			return;
+		}
+		previewShape = found;
+	}
+	const previewShape_t& shape = previewShapes[previewShape];
+	common->Printf( "gui screen: %s, %g x 480%s\n", shape.label, idMath::Rint( 480.0f * shape.aspect ), shape.safe > 0.0f ? va( ", %g%% kept clear at each side", shape.safe * 100.0f ) : "" );
+}
+
+// editorGuiScreenRect <window>: where the game puts it on the canvas's screen now
+static void EditorGuiScreenRect_f( const idCmdArgs& args )
+{
+	const int window = args.Argc() == 2 && open ? GuiDoc::FindWindow( doc, args.Argv( 1 ) ) : -1;
+	idVec4 r;
+	if( window < 0 || !PreviewScreenRect( window, r ) )
+	{
+		common->Printf( "usage: editorGuiScreenRect <window> (with the GUI panel shown)\n" );
+		return;
+	}
+	common->Printf( "gui screen rect %s at %s: %g, %g, %g, %g\n", args.Argv( 1 ), previewShapes[previewShape].word, r.x, r.y, r.z, r.w );
+}
+
 // editorGuiProbe <window> <key>: the value the game's own GUI code has for it now, in the canvas
 static void EditorGuiProbe_f( const idCmdArgs& args )
 {
@@ -6650,6 +6843,8 @@ void RegisterCommands()
 	cmdSystem->AddCommand( "editorGuiBreaks", EditorGuiBreaks_f, CMD_FL_SYSTEM, "editorGuiBreaks: the GUI breakpoints, and what the game stopped on" );
 	cmdSystem->AddCommand( "editorGuiCarryOn", EditorGuiCarryOn_f, CMD_FL_SYSTEM, "editorGuiCarryOn: Play goes on after a GUI breakpoint" );
 	cmdSystem->AddCommand( "editorGuiEventSet", EditorGuiEventSet_f, CMD_FL_SYSTEM, "editorGuiEventSet <window> <event> [statement | ...]: writes a window's event" );
+	cmdSystem->AddCommand( "editorGuiScreen", EditorGuiScreen_f, CMD_FL_SYSTEM, "editorGuiScreen [4:3|16:9|16:10|21:9|tv]: the screen the canvas shows the GUI on" );
+	cmdSystem->AddCommand( "editorGuiScreenRect", EditorGuiScreenRect_f, CMD_FL_SYSTEM, "editorGuiScreenRect <window>: where the game puts it on that screen" );
 	cmdSystem->AddCommand( "editorGuiPad", EditorGuiPad_f, CMD_FL_SYSTEM, "editorGuiPad [show|hide]: where the gamepad goes from each button, and where it starts" );
 	cmdSystem->AddCommand( "editorGuiPadSet", EditorGuiPadSet_f, CMD_FL_SYSTEM, "editorGuiPadSet <window> <up|down|left|right|first> <window|nearest>" );
 	cmdSystem->AddCommand( "editorGuiPadPress", EditorGuiPadPress_f, CMD_FL_SYSTEM, "editorGuiPadPress <up|down|left|right|a|b|enter>: pressed on the canvas's GUI" );

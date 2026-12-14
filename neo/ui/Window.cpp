@@ -4236,6 +4236,39 @@ bool idWindow::TakeGuiHit( guiHit_t& hit )
 // what a GUI's windows and values are, to say what an event changed
 static const char* const guiWatchedKeys[] = { "visible", "text", "rect", "forecolor", "backcolor", "matcolor", "bordercolor", "textscale", "background", "noevents", "rotate", NULL };
 
+bool idWindow::ScreenRectOf( const char* _name, idVec4& out )
+{
+	if( flags & WIN_DESKTOP )
+	{
+		CalcRects( 0, 0 );
+	}
+	if( name.Icmp( _name ) == 0 )
+	{
+		out = PadRect();
+		return true;
+	}
+	// its client area on the screen: where its children are placed from
+	const float clientX = actualX + ( clientRect.x - drawRect.x ) + xOffset;
+	const float clientY = actualY + ( clientRect.y - drawRect.y ) + yOffset;
+	for( int i = 0; i < drawWindows.Num(); i++ )
+	{
+		if( drawWindows[i].win != NULL )
+		{
+			if( drawWindows[i].win->ScreenRectOf( _name, out ) )
+			{
+				return true;
+			}
+		}
+		else if( drawWindows[i].simp != NULL && drawWindows[i].simp->name.Icmp( _name ) == 0 )
+		{
+			const idRectangle& r = drawWindows[i].simp->GetDrawRect();
+			out.Set( clientX + r.x, clientY + r.y, r.w, r.h );
+			return true;
+		}
+	}
+	return false;
+}
+
 void idWindow::SnapVars( idStrList& names, idStrList& values )
 {
 	for( int k = 0; guiWatchedKeys[k] != NULL; k++ )

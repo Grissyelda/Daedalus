@@ -136,6 +136,10 @@ A copy's windows are named after it (Quit_Label in a copy called Quit), so each 
 
 At Control, **Code** in the toolbar shows the file's text beside the canvas, as the game reads it. The picked window's lines are lit, and clicking a line picks the window it's in. **Edit** (or a double-click) changes the text itself; **Done** (Ctrl+Enter) reads it again, so the canvas, the list and the settings follow. If something can't be read, the code view says which line and why, and Undo takes the change back.
 
+## Other screens
+
+The list beside Snap picks the screen the canvas shows the GUI on: 4:3 (DOOM 3's own 640 x 480), 16:9, 16:10 (the Steam Deck), 21:9 ultrawide, or a TV that cuts off its edges. The game's own GUI code lays it out there, so you see what a player sees: windows anchored right follow the right edge, and windows kept inside the safe area stay clear of the TV's outer edge (the orange line). The faint box is the 4:3 middle the positions are written for. Click a window to pick it; move and size at 4:3 (double-click goes back). A classic GUI stays 4:3 in the middle, as stock DOOM 3 draws it.
+
 ## Stopping the game on a GUI event
 
 At Understand, a button's **When pressed** has **Stop the game here**: a breakpoint. At Control, click beside an event's line in the code view (onNamedEvent, onTime and the rest) to put one there; a red dot shows it. While playing, the game stops just after that event runs (a GUI's script runs all at once, so it can't stop halfway). Play pauses, and the GUI panel shows the event, what it does in words, every value it changed (before, then after) and anything it told the game. **Carry on** lets Play go on. The breakpoint stays until you take it off.
