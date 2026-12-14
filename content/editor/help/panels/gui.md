@@ -132,6 +132,10 @@ Each one you stamp is a **copy** that follows the widget. What you change in a c
 
 A copy's windows are named after it (Quit_Label in a copy called Quit), so each copy's scripts reach its own windows. Widgets are kept in guis/widgets, and only Daedalus GUIs can have them.
 
+## The code view
+
+At Control, **Code** in the toolbar shows the file's text beside the canvas, as the game reads it. The picked window's lines are lit, and clicking a line picks the window it's in. **Edit** (or a double-click) changes the text itself; **Done** (Ctrl+Enter) reads it again, so the canvas, the list and the settings follow. If something can't be read, the code view says which line and why, and Undo takes the change back.
+
 ## Gamepad
 
 Menus work with a gamepad, a Steam Deck's controls or the arrow keys, with nothing to set up. The D-pad (or the left stick) moves between buttons, **A** (or Enter) presses the one picked, as a click does, and **B** does the menu's Escape. A picked button shows its **focused** look (see States). A slider, choice or list uses the directions it needs itself, such as left and right for a slider.

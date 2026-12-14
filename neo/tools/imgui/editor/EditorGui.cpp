@@ -4370,6 +4370,452 @@ static void DrawTimeline( float height )
 }
 
 
+/*
+===============================================================================
+
+	The code view (3.9e2): the file's text beside the canvas, at Control. It follows the
+	picked window (its lines lit, scrolled to), a click on a line picks the window there,
+	and Edit changes the text in place: read again when done, so the canvas, the list and
+	the settings follow
+
+===============================================================================
+*/
+
+static bool				codeShown = false;
+static bool				codeEditing = false;
+static idList<char>		codeBuffer;
+static int				codeScrolledTo = -2;	// the picked window it last scrolled to
+static int				codeRevision = -1;
+static idStrList		codeLines;
+static idList<bool>		codeInComment;			// whether a line starts inside a /* */ comment
+
+static void ReadCodeLines()
+{
+	if( codeRevision == revision )
+	{
+		return;
+	}
+	codeRevision = revision;
+	codeLines.Clear();
+	codeInComment.Clear();
+	idStr text = doc.text;
+	text.Replace( "\r\n", "\n" );
+	int at = 0;
+	bool comment = false;
+	while( at <= text.Length() )
+	{
+		int end = text.Find( '\n', at );
+		if( end < 0 )
+		{
+			end = text.Length();
+		}
+		const idStr line = text.Mid( at, end - at );
+		codeLines.Append( line );
+		codeInComment.Append( comment );
+		// does a /* */ comment run past this line?
+		for( int i = 0; i + 1 < line.Length(); i++ )
+		{
+			if( !comment && line[i] == '/' && line[i + 1] == '/' )
+			{
+				break;
+			}
+			if( !comment && line[i] == '/' && line[i + 1] == '*' )
+			{
+				comment = true;
+				i++;
+			}
+			else if( comment && line[i] == '*' && line[i + 1] == '/' )
+			{
+				comment = false;
+				i++;
+			}
+		}
+		if( end >= text.Length() )
+		{
+			break;
+		}
+		at = end + 1;
+	}
+}
+
+// the innermost window whose block has the line (from 1); -1 for none
+static int WindowAtLine( int line )
+{
+	int found = -1;
+	for( int i = 0; i < doc.windows.Num(); i++ )
+	{
+		const GuiDoc::window_t& w = doc.windows[i];
+		if( GuiDoc::LineOf( doc, w.start ) <= line && line <= GuiDoc::LineOf( doc, w.close ) )
+		{
+			found = i;	// in file order, so the later is inside the earlier
+		}
+	}
+	return found;
+}
+
+// the text written in: read again, the picked window kept by its name; false (and why) when it can't be read
+static bool ApplyCode( const char* text, idStr& why )
+{
+	const idStr selectedName = selected >= 0 && selected < doc.windows.Num() ? doc.windows[selected].name : "";
+	// the file's own line ends kept
+	idStr written = text;
+	if( doc.text.Find( "\r\n" ) >= 0 && written.Find( "\r\n" ) < 0 )
+	{
+		written.Replace( "\n", "\r\n" );
+	}
+	if( written == doc.text )
+	{
+		return true;
+	}
+	Remember();
+	const bool ok = GuiDoc::Parse( doc, written );
+	selected = GuiDoc::FindWindow( doc, selectedName );
+	if( selected < 0 && doc.windows.Num() > 0 )
+	{
+		selected = 0;
+	}
+	Changed();
+	if( !ok )
+	{
+		why = va( "line %d: %s", doc.errorLine, doc.error.c_str() );
+	}
+	return ok;
+}
+
+static ImU32 CodeColour( int kind )
+{
+	const ImVec4 accent = UI::Accent();
+	switch( kind )
+	{
+		case 1:
+			return IM_COL32( 120, 128, 140, 255 );	// comment
+		case 2:
+			return IM_COL32( 152, 214, 140, 255 );	// "string"
+		case 3:
+			return IM_COL32( 236, 176, 110, 255 );	// number
+		case 4:
+			return ImGui::GetColorU32( accent );	// windowDef
+		case 5:
+			return IM_COL32( 130, 186, 245, 255 );	// a key
+		case 6:
+			return IM_COL32( 200, 150, 240, 255 );	// onAction, state
+		default:
+			return ImGui::GetColorU32( ImGuiCol_Text );
+	}
+}
+
+// one line, coloured: comments, strings, numbers, window kinds, the line's key, events
+static void DrawCodeLine( ImDrawList* draw, ImVec2 at, const idStr& line, bool inComment )
+{
+	const float charWidth = ImGui::CalcTextSize( "M" ).x;
+	bool firstWord = true;
+	int i = 0;
+	auto put = [&]( int from, int to, int kind )
+	{
+		if( to <= from )
+		{
+			return;
+		}
+		// tabs as four spaces
+		idStr piece;
+		int column = 0;
+		for( int k = 0; k < from; k++ )
+		{
+			column += line[k] == '\t' ? 4 - ( column % 4 ) : 1;
+		}
+		for( int k = from; k < to; k++ )
+		{
+			if( line[k] == '\t' )
+			{
+				const int spaces = 4 - ( ( column + piece.Length() ) % 4 );
+				for( int s = 0; s < spaces; s++ )
+				{
+					piece += ' ';
+				}
+			}
+			else
+			{
+				piece += line[k];
+			}
+		}
+		draw->AddText( ImVec2( at.x + column * charWidth, at.y ), CodeColour( kind ), piece.c_str() );
+	};
+	if( inComment )
+	{
+		const int end = line.Find( "*/" );
+		const int stop = end >= 0 ? end + 2 : line.Length();
+		put( 0, stop, 1 );
+		i = stop;
+	}
+	while( i < line.Length() )
+	{
+		const char c = line[i];
+		if( c == '/' && i + 1 < line.Length() && line[i + 1] == '/' )
+		{
+			put( i, line.Length(), 1 );
+			return;
+		}
+		if( c == '/' && i + 1 < line.Length() && line[i + 1] == '*' )
+		{
+			const int end = line.Find( "*/", true, i + 2 );
+			const int stop = end >= 0 ? end + 2 : line.Length();
+			put( i, stop, 1 );
+			i = stop;
+			continue;
+		}
+		if( c == '"' )
+		{
+			int end = i + 1;
+			while( end < line.Length() && line[end] != '"' )
+			{
+				end++;
+			}
+			end = Min( end + 1, line.Length() );
+			put( i, end, 2 );
+			i = end;
+			firstWord = false;
+			continue;
+		}
+		if( idStr::CharIsNumeric( c ) || ( c == '-' && i + 1 < line.Length() && idStr::CharIsNumeric( line[i + 1] ) ) || ( c == '.' && i + 1 < line.Length() && idStr::CharIsNumeric( line[i + 1] ) ) )
+		{
+			int end = i + 1;
+			while( end < line.Length() && ( idStr::CharIsNumeric( line[end] ) || line[end] == '.' ) )
+			{
+				end++;
+			}
+			put( i, end, 3 );
+			i = end;
+			firstWord = false;
+			continue;
+		}
+		if( idStr::CharIsAlpha( c ) || c == '_' )
+		{
+			int end = i + 1;
+			while( end < line.Length() && ( idStr::CharIsAlpha( line[end] ) || idStr::CharIsNumeric( line[end] ) || line[end] == '_' ) )
+			{
+				end++;
+			}
+			const idStr word = line.Mid( i, end - i );
+			int kind = 0;
+			if( GuiDoc::IsWindowKind( word ) || word.Icmp( "styleDef" ) == 0 || word.Icmp( "pretendDef" ) == 0 )
+			{
+				kind = 4;
+			}
+			else if( firstWord && ( word.Icmpn( "on", 2 ) == 0 || word.Icmp( "state" ) == 0 ) )
+			{
+				kind = 6;
+			}
+			else if( firstWord )
+			{
+				kind = 5;
+			}
+			put( i, end, kind );
+			i = end;
+			firstWord = false;
+			continue;
+		}
+		if( c != ' ' && c != '\t' )
+		{
+			put( i, i + 1, 0 );
+		}
+		i++;
+	}
+}
+
+static void StartCodeEdit()
+{
+	idStr text = doc.text;
+	text.Replace( "\r\n", "\n" );
+	codeBuffer.SetNum( text.Length() + 1 );
+	memcpy( codeBuffer.Ptr(), text.c_str(), text.Length() + 1 );
+	codeEditing = true;
+}
+
+static void DrawCode( const ImVec2& size )
+{
+	ImGui::BeginChild( "##guicode", size, true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse );
+	ReadCodeLines();
+	const bool picked = selected >= 0 && selected < doc.windows.Num();
+	const int firstLine = picked ? GuiDoc::LineOf( doc, doc.windows[selected].start ) : 0;
+	const int lastLine = picked ? GuiDoc::LineOf( doc, doc.windows[selected].close ) : 0;
+	static idStr codeWhy;
+	if( codeEditing )
+	{
+		if( ImGui::Button( ICON_OK "  Done" ) || ( ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed( ImGuiKey_Enter, false ) ) )
+		{
+			idStr why;
+			ApplyCode( codeBuffer.Ptr(), why );
+			codeWhy = why;
+			codeEditing = false;
+			codeScrolledTo = -2;
+		}
+		UI::Tip( "Reads the text again (Ctrl+Enter): the canvas, the list and the settings follow. Undo takes it back" );
+		ImGui::SameLine();
+		if( ImGui::Button( "Cancel" ) )
+		{
+			codeEditing = false;
+		}
+		ImGui::InputTextMultiline( "##codeedit", codeBuffer.Ptr(), codeBuffer.Num(), ImVec2( -1.0f, -1.0f ), ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_CallbackResize,
+								   []( ImGuiInputTextCallbackData * data )
+		{
+			if( data->EventFlag == ImGuiInputTextFlags_CallbackResize )
+			{
+				codeBuffer.SetNum( data->BufSize );
+				data->Buf = codeBuffer.Ptr();
+			}
+			return 0;
+		} );
+		ImGui::EndChild();
+		return;
+	}
+	if( ImGui::Button( ICON_DRAW "  Edit" ) )
+	{
+		StartCodeEdit();
+	}
+	UI::Tip( "Change the text itself. Done reads it again" );
+	ImGui::SameLine();
+	if( picked )
+	{
+		ImGui::TextDisabled( "%s: lines %d to %d", doc.windows[selected].name.c_str(), firstLine, lastLine );
+	}
+	if( codeWhy.Length() )
+	{
+		ImGui::TextColored( ImVec4( 1.0f, 0.55f, 0.45f, 1.0f ), ICON_WARNING "  %s", codeWhy.c_str() );
+		if( doc.error.Length() == 0 )
+		{
+			codeWhy.Clear();
+		}
+	}
+	ImGui::BeginChild( "##codelines", ImVec2( 0, 0 ), false, ImGuiWindowFlags_HorizontalScrollbar );
+	const float lineH = ImGui::GetTextLineHeightWithSpacing();
+	const float charWidth = ImGui::CalcTextSize( "M" ).x;
+	const float gutter = charWidth * 5.0f;
+	// as wide as the longest line, so it scrolls across
+	int longest = 0;
+	for( int i = 0; i < codeLines.Num(); i++ )
+	{
+		longest = Max( longest, codeLines[i].Length() + 8 );
+	}
+	ImGui::Dummy( ImVec2( gutter + longest * charWidth, lineH * codeLines.Num() ) );
+	const bool clicked = ImGui::IsItemClicked();
+	if( picked && codeScrolledTo != selected )
+	{
+		// to the picked window, a little above it
+		codeScrolledTo = selected;
+		ImGui::SetScrollY( Max( 0.0f, ( firstLine - 3 ) * lineH ) );
+	}
+	const ImVec2 origin = ImGui::GetItemRectMin();
+	ImDrawList* draw = ImGui::GetWindowDrawList();
+	const float top = ImGui::GetScrollY();
+	const float height = ImGui::GetWindowHeight();
+	const int from = Max( 0, ( int )( top / lineH ) - 1 );
+	const int to = Min( codeLines.Num(), ( int )( ( top + height ) / lineH ) + 2 );
+	const ImVec4 accent = UI::Accent();
+	for( int i = from; i < to; i++ )
+	{
+		const ImVec2 at( origin.x, origin.y + i * lineH );
+		const int number = i + 1;
+		if( picked && number >= firstLine && number <= lastLine )
+		{
+			draw->AddRectFilled( at, ImVec2( at.x + Max( ImGui::GetWindowWidth(), gutter + longest * charWidth ), at.y + lineH ), ImGui::GetColorU32( ImVec4( accent.x, accent.y, accent.z, 0.12f ) ) );
+		}
+		if( doc.errorLine == number && doc.error.Length() )
+		{
+			draw->AddRectFilled( at, ImVec2( at.x + gutter + longest * charWidth, at.y + lineH ), IM_COL32( 220, 80, 60, 60 ) );
+		}
+		draw->AddText( ImVec2( at.x, at.y ), IM_COL32( 100, 108, 120, 255 ), va( "%4d", number ) );
+		DrawCodeLine( draw, ImVec2( at.x + gutter, at.y ), codeLines[i], codeInComment[i] );
+	}
+	if( clicked )
+	{
+		// pick the window on that line
+		const int line = ( int )( ( ImGui::GetIO().MousePos.y - origin.y ) / lineH ) + 1;
+		const int w = WindowAtLine( line );
+		if( w >= 0 )
+		{
+			selected = w;
+			selectedStyle = -1;
+			codeScrolledTo = selected;	// it's in view already
+		}
+	}
+	if( ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked( 0 ) )
+	{
+		StartCodeEdit();
+	}
+	ImGui::EndChild();
+	ImGui::EndChild();
+}
+
+// editorGuiCode [show|hide]: the code view beside the canvas (and the lines of the picked window)
+static void EditorGuiCode_f( const idCmdArgs& args )
+{
+	if( args.Argc() == 2 )
+	{
+		codeShown = idStr::Icmp( args.Argv( 1 ), "show" ) == 0;
+	}
+	if( !open )
+	{
+		common->Printf( "gui: no GUI open\n" );
+		return;
+	}
+	common->Printf( "gui code view: %s\n", codeShown ? "shown" : "hidden" );
+	if( selected >= 0 && selected < doc.windows.Num() )
+	{
+		common->Printf( "gui code: %s is lines %d to %d\n", doc.windows[selected].name.c_str(), GuiDoc::LineOf( doc, doc.windows[selected].start ), GuiDoc::LineOf( doc, doc.windows[selected].close ) );
+	}
+}
+
+// editorGuiCodeLine <n>: picks the window on that line, as a click in the code view does
+static void EditorGuiCodeLine_f( const idCmdArgs& args )
+{
+	const int w = args.Argc() == 2 && open ? WindowAtLine( atoi( args.Argv( 1 ) ) ) : -1;
+	if( w < 0 )
+	{
+		common->Printf( "usage: editorGuiCodeLine <line> (a line in a window)\n" );
+		return;
+	}
+	selected = w;
+	selectedStyle = -1;
+	common->Printf( "gui code: line %s is in %s\n", args.Argv( 1 ), doc.windows[w].name.c_str() );
+}
+
+// editorGuiCodeLineSet <n> <text>: a line of the text changed and read again, as Edit and Done do (` for ")
+static void EditorGuiCodeLineSet_f( const idCmdArgs& args )
+{
+	if( args.Argc() < 3 || !open )
+	{
+		common->Printf( "usage: editorGuiCodeLineSet <line> <text>\n" );
+		return;
+	}
+	ReadCodeLines();
+	const int n = atoi( args.Argv( 1 ) );
+	if( n < 1 || n > codeLines.Num() )
+	{
+		common->Printf( "gui code: no line %d\n", n );
+		return;
+	}
+	idStr line = args.Args( 2, -1 );
+	line.Replace( "`", "\"" );
+	idStr text;
+	for( int i = 0; i < codeLines.Num(); i++ )
+	{
+		text += i + 1 == n ? line : codeLines[i];
+		if( i + 1 < codeLines.Num() )
+		{
+			text += "\n";
+		}
+	}
+	idStr why;
+	if( ApplyCode( text, why ) )
+	{
+		common->Printf( "gui code: line %d is now %s\n", n, line.c_str() );
+	}
+	else
+	{
+		common->Printf( "gui code: line %d is now %s, but it can't be read: %s\n", n, line.c_str(), why.c_str() );
+	}
+}
+
 static void DrawSettings( float width )
 {
 	ImGui::BeginChild( "##guisettings", ImVec2( width, 0 ), true );
@@ -4579,6 +5025,16 @@ void Draw( const char* title, bool* isOpen )
 		timelineView.playing = false;
 	}
 	UI::Tip( "Animations: move, size, colour, show and hide windows over time" );
+	if( UI::Depth() >= 2 )
+	{
+		ImGui::SameLine();
+		if( ImGui::Button( codeShown ? ICON_DRAW "  Hide the code" : ICON_DRAW "  Code" ) )
+		{
+			codeShown = !codeShown;
+			codeEditing = false;
+		}
+		UI::Tip( "The file's text beside the canvas: the picked window's lines lit, a click on a line picks its window, Edit changes the text itself" );
+	}
 	ImGui::Separator();
 	ShowRectsAtPlayhead();
 	const float width = ImGui::GetContentRegionAvail().x;
@@ -4590,7 +5046,15 @@ void Draw( const char* title, bool* isOpen )
 	ImGui::BeginChild( "##guirow", ImVec2( 0, timelineShown ? ImGui::GetContentRegionAvail().y - timelineHeight - ImGui::GetStyle().ItemSpacing.y : 0.0f ), false );
 	DrawTree( treeWidth );
 	ImGui::SameLine();
-	DrawCanvas( ImVec2( Max( 100.0f, width - treeWidth - settingsWidth - ImGui::GetStyle().ItemSpacing.x * 2.0f ), 0 ) );
+	const float middle = Max( 100.0f, width - treeWidth - settingsWidth - ImGui::GetStyle().ItemSpacing.x * 2.0f );
+	const bool code = codeShown && UI::Depth() >= 2;
+	const float codeWidth = code ? Max( 200.0f, middle * 0.48f ) : 0.0f;
+	DrawCanvas( ImVec2( code ? Max( 100.0f, middle - codeWidth - ImGui::GetStyle().ItemSpacing.x ) : middle, 0 ) );
+	if( code )
+	{
+		ImGui::SameLine();
+		DrawCode( ImVec2( codeWidth, 0 ) );
+	}
 	ImGui::SameLine();
 	DrawSettings( settingsWidth );
 	ImGui::EndChild();
@@ -5833,6 +6297,9 @@ void RegisterCommands()
 	cmdSystem->AddCommand( "editorGuiWidgetSync", EditorGuiWidgetSync_f, CMD_FL_SYSTEM, "editorGuiWidgetSync: every copy made again from its widget" );
 	cmdSystem->AddCommand( "editorGuiWidgetRevert", EditorGuiWidgetRevert_f, CMD_FL_SYSTEM, "editorGuiWidgetRevert <copy> <entry>: as the widget again" );
 	cmdSystem->AddCommand( "editorGuiWidgetUnlink", EditorGuiWidgetUnlink_f, CMD_FL_SYSTEM, "editorGuiWidgetUnlink <copy>: no longer follows its widget" );
+	cmdSystem->AddCommand( "editorGuiCode", EditorGuiCode_f, CMD_FL_SYSTEM, "editorGuiCode [show|hide]: the code view beside the canvas" );
+	cmdSystem->AddCommand( "editorGuiCodeLine", EditorGuiCodeLine_f, CMD_FL_SYSTEM, "editorGuiCodeLine <line>: picks the window on that line" );
+	cmdSystem->AddCommand( "editorGuiCodeLineSet", EditorGuiCodeLineSet_f, CMD_FL_SYSTEM, "editorGuiCodeLineSet <line> <text>: a line changed, read again (` for \")" );
 	cmdSystem->AddCommand( "editorGuiPad", EditorGuiPad_f, CMD_FL_SYSTEM, "editorGuiPad [show|hide]: where the gamepad goes from each button, and where it starts" );
 	cmdSystem->AddCommand( "editorGuiPadSet", EditorGuiPadSet_f, CMD_FL_SYSTEM, "editorGuiPadSet <window> <up|down|left|right|first> <window|nearest>" );
 	cmdSystem->AddCommand( "editorGuiPadPress", EditorGuiPadPress_f, CMD_FL_SYSTEM, "editorGuiPadPress <up|down|left|right|a|b|enter>: pressed on the canvas's GUI" );

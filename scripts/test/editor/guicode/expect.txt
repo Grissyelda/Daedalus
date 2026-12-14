@@ -1,0 +1,17 @@
+# the picked window's lines
+gui code view: shown
+gui code: Go is lines 32 to 55
+# a line picks the window it's in (the innermost)
+gui code: line 20 is in MainTitle
+gui code: line 50 is in Go
+usage: editorGuiCodeLine
+# a line changed and read again: the windows follow
+gui code: line 38 is now text "Start"
+# one that can't be read says why, and Undo takes it back
+gui code: line 33 is now junk, but it can't be read: line 32: windowDef Go has no {
+gui: undone
+gui: picked More
+gui: the game reads guis/code.gui
+!code.gui, line
+!signal caught
+!Sys_Error
