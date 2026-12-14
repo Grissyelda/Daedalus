@@ -729,7 +729,7 @@ void idWindow::RunNamedEvent( const char* eventName )
 			EvalRegs( -1, true );
 		}
 
-		RunScriptList( namedEvents[i]->mEvent );
+		RunEvent( namedEvents[i]->mEvent, va( "onNamedEvent %s", namedEvents[i]->mName.c_str() ) );
 
 		break;
 	}
@@ -1294,7 +1294,7 @@ void idWindow::Time()
 			if( timeLineEvents[i]->pending && gui->GetTime() - timeLine >= timeLineEvents[i]->time )
 			{
 				timeLineEvents[i]->pending = false;
-				RunScriptList( timeLineEvents[i]->event );
+				RunEvent( timeLineEvents[i]->event, va( "onTime %d", timeLineEvents[i]->time ) );
 			}
 		}
 	}
@@ -4195,9 +4195,133 @@ bool idWindow::RunScript( int n )
 {
 	if( n >= ON_MOUSEENTER && n < SCRIPT_COUNT )
 	{
-		return RunScriptList( scripts[n] );
+		return RunEvent( scripts[n], ScriptNames[n] );
 	}
 	return false;
+}
+
+/*
+================
+Daedalus (3.9e3): breakpoints on GUI events
+================
+*/
+static idStrList				guiBreaks;
+static idWindow::guiHit_t		guiHit;
+static bool						guiHitNew = false;
+
+void idWindow::SetGuiBreakpoints( const idStrList& keys )
+{
+	guiBreaks.Clear();
+	for( int i = 0; i < keys.Num(); i++ )
+	{
+		idStr k = keys[i];
+		k.BackSlashesToSlashes();
+		k.ToLower();
+		guiBreaks.AddUnique( k );
+	}
+}
+
+bool idWindow::TakeGuiHit( guiHit_t& hit )
+{
+	if( !guiHitNew )
+	{
+		return false;
+	}
+	hit = guiHit;
+	guiHitNew = false;
+	guiHit.count = 0;
+	return true;
+}
+
+// what a GUI's windows and values are, to say what an event changed
+static const char* const guiWatchedKeys[] = { "visible", "text", "rect", "forecolor", "backcolor", "matcolor", "bordercolor", "textscale", "background", "noevents", "rotate", NULL };
+
+void idWindow::SnapVars( idStrList& names, idStrList& values )
+{
+	for( int k = 0; guiWatchedKeys[k] != NULL; k++ )
+	{
+		idWinVar* v = GetWinVarByName( guiWatchedKeys[k] );
+		if( v != NULL )
+		{
+			names.Append( va( "%s %s", name.c_str(), guiWatchedKeys[k] ) );
+			values.Append( v->c_str() );
+		}
+	}
+	for( int i = 0; i < drawWindows.Num(); i++ )
+	{
+		if( drawWindows[i].win != NULL )
+		{
+			drawWindows[i].win->SnapVars( names, values );
+		}
+		else if( drawWindows[i].simp != NULL )
+		{
+			idSimpleWindow* simp = drawWindows[i].simp;
+			for( int k = 0; guiWatchedKeys[k] != NULL; k++ )
+			{
+				idWinVar* v = simp->GetWinVarByName( guiWatchedKeys[k] );
+				if( v != NULL )
+				{
+					names.Append( va( "%s %s", simp->name.c_str(), guiWatchedKeys[k] ) );
+					values.Append( v->c_str() );
+				}
+			}
+		}
+	}
+}
+
+bool idWindow::RunEvent( idGuiScriptList* list, const char* event )
+{
+	if( list == NULL )
+	{
+		return false;
+	}
+	idStr key;
+	if( guiBreaks.Num() > 0 && gui != NULL )
+	{
+		key = va( "%s|%s|%s", gui->GetSourceFile(), name.c_str(), event );
+		key.BackSlashesToSlashes();
+		key.ToLower();
+	}
+	if( key.Length() == 0 || guiBreaks.FindIndex( key ) < 0 )
+	{
+		return RunScriptList( list );
+	}
+	// before and after
+	idStrList names, before, afterNames, after;
+	idWindow* desktop = gui->GetDesktop();
+	desktop->SnapVars( names, before );
+	const idDict stateBefore = gui->State();
+	const idStr told = cmd;
+	RunScriptList( list );
+	desktop->SnapVars( afterNames, after );
+	guiHit.file = gui->GetSourceFile();
+	guiHit.file.BackSlashesToSlashes();
+	guiHit.window = name;
+	guiHit.event = event;
+	guiHit.changes.Clear();
+	for( int i = 0; i < afterNames.Num(); i++ )
+	{
+		const int was = names.FindIndex( afterNames[i] );
+		const char* from = was >= 0 ? before[was].c_str() : "";
+		if( idStr::Cmp( from, after[i] ) != 0 )
+		{
+			guiHit.changes.Append( va( "%s: %s -> %s", afterNames[i].c_str(), from[0] ? from : "(nothing)", after[i].Length() ? after[i].c_str() : "(nothing)" ) );
+		}
+	}
+	const idDict& stateAfter = gui->State();
+	for( int i = 0; i < stateAfter.GetNumKeyVals(); i++ )
+	{
+		const idKeyValue* kv = stateAfter.GetKeyVal( i );
+		const char* from = stateBefore.GetString( kv->GetKey(), "" );
+		if( idStr::Cmp( from, kv->GetValue() ) != 0 )
+		{
+			guiHit.changes.Append( va( "gui::%s: %s -> %s", kv->GetKey().c_str(), from[0] ? from : "(nothing)", kv->GetValue().Length() ? kv->GetValue().c_str() : "(nothing)" ) );
+		}
+	}
+	guiHit.told = cmd != told ? cmd : idStr();
+	guiHit.count++;
+	guiHitNew = true;
+	return true;
 }
 
 /*

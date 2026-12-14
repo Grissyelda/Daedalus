@@ -1,0 +1,18 @@
+# a HUD with an event the game sends it every frame
+gui: Desktop's onNamedEvent updateAmmo has 2 statements
+# only an event it has
+gui: Desktop has no onAction
+gui: breakpoint on at Desktop's onNamedEvent updateAmmo
+gui breakpoint: Desktop's onNamedEvent updateAmmo in guis/dbg_hud.gui
+# while playing: it stops just after, Play pauses, and what it changed is shown
+gui: stopped after Desktop's onNamedEvent updateAmmo in guis/dbg_hud.gui
+Editor: Paused.
+gui changed: Ammo visible: 1 -> 0
+gui changed: gui::seen: (nothing) -> 1
+# off, carry on: no more stops
+gui: breakpoint off at Desktop's onNamedEvent updateAmmo
+gui: carrying on
+0 gui breakpoints
+gui: nothing stopped
+!signal caught
+!Sys_Error

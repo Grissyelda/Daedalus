@@ -1336,6 +1336,7 @@ static void ResumePlay()
 		return;
 	}
 	Script::DebugPlayResumed();		// a script stopped at a breakpoint carries on
+	Gui::DebugResumed();
 	playPaused = false;
 	liveChanges.Clear();		// they're in the game now
 	liveChangesOpen = false;
@@ -15486,6 +15487,17 @@ void Draw( unsigned int mainDockSpaceId )
 		Status( va( "A script stopped at line %d of %s. Continue or step it in the Script panel.", Script::DebugLine(), Script::DebugFile() ) );
 		OpenScriptPanel( Script::DebugFile(), Script::DebugLine() );
 		Help::Event( "script.stopped" );
+	}
+	// a GUI event with a breakpoint: Play pauses just after it, and the GUI panel shows what it changed (3.9e3)
+	Gui::SetDebugResume( ResumePlay );
+	if( Gui::DebugUpdate( IsPlaying() && inGame && !playReloading ) )
+	{
+		if( !playPaused )
+		{
+			PausePlay();
+		}
+		Status( va( "The game stopped after %s. The GUI panel shows what it changed; Carry on there.", Gui::DebugStopText() ) );
+		ShowGuiPanel();
 	}
 	if( IsPlaying() && playPaused && !wasPaused && playLogNew )
 	{

@@ -52,6 +52,12 @@ void		RenderOffscreen();
 void		RegisterCommands();
 
 bool		Open( const char* path );
+// 3.9e3 breakpoints on GUI events: every frame while playing; true when the game just stopped after one
+// (the shell pauses Play). Carry on calls resume
+bool		DebugUpdate( bool playing );
+void		SetDebugResume( void ( *resume )() );
+void		DebugResumed();
+const char*	DebugStopText();		// "Go's onAction in guis/menu.gui", "" when nothing stopped
 bool		IsOpen();
 const GuiDoc::doc_t& Doc();
 int			Selected();

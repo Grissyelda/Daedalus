@@ -517,6 +517,20 @@ public:
 	// the nearest of rects (x, y, w, h) to rects[from] that way: its middle ahead, nearer ahead than across
 	// counts most; -1: none. The editor draws the same arrows the game follows
 	static int			PadNeighbour( const idVec4* rects, int count, int from, int dir );
+	// Daedalus (3.9e3): breakpoints on GUI events. A GUI's script runs all at once, inside a frame, so it
+	// stops after the event: what it changed is kept (before and after) for the editor, which pauses Play
+	struct guiHit_t
+	{
+		idStr		file;		// "guis/menu.gui"
+		idStr		window;
+		idStr		event;		// "onAction", "onNamedEvent open", "onTime 500", "onESC"
+		idStrList	changes;	// "MorePage visible: 0 -> 1", "gui::shown: 0 -> 1"
+		idStr		told;		// what the game was told to do ("" for nothing)
+		int			count = 0;	// how many times it was hit before the editor took it
+	};
+	// "file|window|event", any case; none: events run as ever
+	static void			SetGuiBreakpoints( const idStrList& keys );
+	static bool			TakeGuiHit( guiHit_t& hit );
 	bool				IsPadFocusable() const;
 	idVec4				PadRect() const		// where it is on the screen (x, y, w, h), as the last CalcRects left it
 	{
@@ -563,6 +577,8 @@ protected:
 	idStr focusFirst;				// on the desktop: where the gamepad's focus starts
 	void PadFocusables( idList<idWindow*>& out );
 	idWindow* PadTarget( const idList<idWindow*>& list, idWindow* current, int dir, bool* named );
+	bool RunEvent( idGuiScriptList* list, const char* event );	// RunScriptList, stopping at a breakpoint
+	void SnapVars( idStrList& names, idStrList& values );		// its windows' keys, for what an event changed
 	void PadFocus( idWindow* w );
 	const char* PadEvent( const sysEvent_t* event, bool& handled );
 	stateLook_t stateLooks[LOOK_COUNT];

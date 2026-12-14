@@ -2525,6 +2525,307 @@ static const char* KeyHelp( const char* key )
 }
 
 // what a button does: its Dos as cards; the level's are the relay's own When/Do cards
+/*
+===============================================================================
+
+	Breakpoints on GUI events (3.9e3). A GUI's script runs all at once, inside a frame, so the game
+	stops just after the event: Play pauses and the panel shows the event, what it does, and every
+	value it changed, before and after. Kept by the editor, given to the engine (idWindow)
+
+===============================================================================
+*/
+
+struct guiBreak_t
+{
+	idStr	file;
+	idStr	window;
+	idStr	event;
+};
+static idList<guiBreak_t>	guiBreaks;
+static idWindow::guiHit_t	guiStop;
+static bool					guiStopped = false;
+static void ( *guiResume )() = NULL;
+
+static void SendGuiBreaks()
+{
+	idStrList keys;
+	for( int i = 0; i < guiBreaks.Num(); i++ )
+	{
+		keys.Append( va( "%s|%s|%s", guiBreaks[i].file.c_str(), guiBreaks[i].window.c_str(), guiBreaks[i].event.c_str() ) );
+	}
+	idWindow::SetGuiBreakpoints( keys );
+}
+
+static int FindGuiBreak( const char* file, const char* window, const char* event )
+{
+	for( int i = 0; i < guiBreaks.Num(); i++ )
+	{
+		if( guiBreaks[i].file.Icmp( file ) == 0 && guiBreaks[i].window.Icmp( window ) == 0 && guiBreaks[i].event.Icmp( event ) == 0 )
+		{
+			return i;
+		}
+	}
+	return -1;
+}
+
+static bool HasGuiBreak( int window, const char* event )
+{
+	return open && window >= 0 && window < doc.windows.Num() && FindGuiBreak( doc.path, doc.windows[window].name, event ) >= 0;
+}
+
+// on or off; returns whether it's on now
+static bool ToggleGuiBreak( int window, const char* event )
+{
+	if( !open || window < 0 || window >= doc.windows.Num() )
+	{
+		return false;
+	}
+	const int at = FindGuiBreak( doc.path, doc.windows[window].name, event );
+	if( at >= 0 )
+	{
+		guiBreaks.RemoveIndex( at );
+	}
+	else
+	{
+		guiBreak_t& b = guiBreaks.Alloc();
+		b.file = doc.path;
+		b.window = doc.windows[window].name;
+		b.event = event;
+	}
+	SendGuiBreaks();
+	return at < 0;
+}
+
+// the event's name as the engine says it ("onNamedEvent open"): words collapsed to one space
+static idStr EventKey( const char* name )
+{
+	idStr out;
+	bool space = false;
+	for( const char* c = name; *c != '\0'; c++ )
+	{
+		if( *c == ' ' || *c == '\t' )
+		{
+			space = out.Length() > 0;
+			continue;
+		}
+		if( space )
+		{
+			out += ' ';
+			space = false;
+		}
+		out += *c;
+	}
+	return out;
+}
+
+void SetDebugResume( void ( *resume )() )
+{
+	guiResume = resume;
+}
+
+bool DebugUpdate( bool playing )
+{
+	idWindow::guiHit_t hit;
+	if( !idWindow::TakeGuiHit( hit ) )
+	{
+		return false;
+	}
+	if( !playing )
+	{
+		return false;	// the canvas's own presses don't stop anything
+	}
+	guiStop = hit;
+	guiStopped = true;
+	// the GUI it's in, with its window picked (a GUI with unsaved changes stays open)
+	if( !open || ( doc.path.Icmp( hit.file ) != 0 && savedText == doc.text ) )
+	{
+		Open( hit.file );
+	}
+	if( open && doc.path.Icmp( hit.file ) == 0 )
+	{
+		selected = GuiDoc::FindWindow( doc, hit.window );
+		selectedStyle = -1;
+	}
+	common->Printf( "gui: stopped after %s's %s in %s\n", hit.window.c_str(), hit.event.c_str(), hit.file.c_str() );
+	return true;
+}
+
+void DebugResumed()
+{
+	guiStopped = false;
+}
+
+const char* DebugStopText()
+{
+	return guiStopped ? va( "%s's %s in %s", guiStop.window.c_str(), guiStop.event.c_str(), guiStop.file.c_str() ) : "";
+}
+
+// at the top of the panel while stopped: the event, what it does, and what it changed
+static void DrawStopped()
+{
+	if( !guiStopped )
+	{
+		return;
+	}
+	// a group with its background drawn behind it once its size is known
+	ImDrawList* draw = ImGui::GetWindowDrawList();
+	draw->ChannelsSplit( 2 );
+	draw->ChannelsSetCurrent( 1 );
+	ImGui::BeginGroup();
+	ImGui::TextColored( ImVec4( 1.0f, 0.7f, 0.55f, 1.0f ), ICON_PAUSE "  The game stopped just after %s's %s", guiStop.window.c_str(), guiStop.event.c_str() );
+	if( guiStop.count > 1 )
+	{
+		ImGui::SameLine();
+		ImGui::TextDisabled( "(%d times this frame)", guiStop.count );
+	}
+	// what it does, in words, from the file
+	const int w = open && doc.path.Icmp( guiStop.file ) == 0 ? GuiDoc::FindWindow( doc, guiStop.window ) : -1;
+	const int ev = w >= 0 ? GuiDoc::FindEvent( doc.windows[w], guiStop.event ) : -1;
+	if( ev >= 0 )
+	{
+		idList<GuiKit::do_t> dos;
+		GuiKit::ReadDos( GuiDoc::EventBody( doc, w, ev ), dos );
+		for( int i = 0; i < dos.Num(); i++ )
+		{
+			ImGui::BulletText( "%s", GuiKit::Sentence( dos[i] ).c_str() );
+		}
+	}
+	if( guiStop.changes.Num() == 0 )
+	{
+		ImGui::TextDisabled( "It changed nothing the GUI shows." );
+	}
+	for( int i = 0; i < guiStop.changes.Num(); i++ )
+	{
+		ImGui::Text( "%s", guiStop.changes[i].c_str() );
+	}
+	if( guiStop.told.Length() )
+	{
+		ImGui::Text( "The game was told: %s", guiStop.told.c_str() );
+	}
+	if( ImGui::Button( ICON_PLAY "  Carry on" ) )
+	{
+		guiStopped = false;
+		if( guiResume != NULL )
+		{
+			guiResume();
+		}
+	}
+	UI::Tip( "Play goes on. The breakpoint stays: take it off where you put it" );
+	ImGui::EndGroup();
+	const ImVec2 lo = ImGui::GetItemRectMin();
+	const ImVec2 hi( ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x, ImGui::GetItemRectMax().y );
+	draw->ChannelsSetCurrent( 0 );
+	const float pad = 4.0f * UI::Scale();
+	draw->AddRectFilled( ImVec2( lo.x - pad, lo.y - pad ), ImVec2( hi.x, hi.y + pad ), IM_COL32( 90, 40, 30, 150 ), 4.0f * UI::Scale() );
+	draw->AddRect( ImVec2( lo.x - pad, lo.y - pad ), ImVec2( hi.x, hi.y + pad ), IM_COL32( 230, 120, 90, 200 ), 4.0f * UI::Scale() );
+	draw->ChannelsMerge();
+	ImGui::Dummy( ImVec2( 0, pad ) );
+}
+
+// editorGuiBreak <window> <event...>: a breakpoint on a window's event on or off ("onAction", "onNamedEvent open")
+static void EditorGuiBreak_f( const idCmdArgs& args )
+{
+	const int window = args.Argc() >= 3 && open ? GuiDoc::FindWindow( doc, args.Argv( 1 ) ) : -1;
+	if( window < 0 )
+	{
+		common->Printf( "usage: editorGuiBreak <window> <event> (onAction, onNamedEvent name, onTime ms...)\n" );
+		return;
+	}
+	const idStr event = EventKey( args.Args( 2, -1 ) );
+	if( GuiDoc::FindEvent( doc.windows[window], event ) < 0 && !HasGuiBreak( window, event ) )
+	{
+		common->Printf( "gui: %s has no %s\n", doc.windows[window].name.c_str(), event.c_str() );
+		return;
+	}
+	const bool on = ToggleGuiBreak( window, event );
+	common->Printf( "gui: breakpoint %s at %s's %s\n", on ? "on" : "off", doc.windows[window].name.c_str(), event.c_str() );
+}
+
+// editorGuiBreaks: every breakpoint, and what the game last stopped on
+static void EditorGuiBreaks_f( const idCmdArgs& args )
+{
+	for( int i = 0; i < guiBreaks.Num(); i++ )
+	{
+		common->Printf( "gui breakpoint: %s's %s in %s\n", guiBreaks[i].window.c_str(), guiBreaks[i].event.c_str(), guiBreaks[i].file.c_str() );
+	}
+	common->Printf( "%d gui breakpoints\n", guiBreaks.Num() );
+	if( guiStopped )
+	{
+		common->Printf( "gui stopped after %s's %s in %s\n", guiStop.window.c_str(), guiStop.event.c_str(), guiStop.file.c_str() );
+		for( int i = 0; i < guiStop.changes.Num(); i++ )
+		{
+			common->Printf( "gui changed: %s\n", guiStop.changes[i].c_str() );
+		}
+		if( guiStop.told.Length() )
+		{
+			common->Printf( "gui told the game: %s\n", guiStop.told.c_str() );
+		}
+	}
+}
+
+// editorGuiCarryOn: as the stopped panel's Carry on
+static void EditorGuiCarryOn_f( const idCmdArgs& args )
+{
+	if( !guiStopped )
+	{
+		common->Printf( "gui: nothing stopped\n" );
+		return;
+	}
+	guiStopped = false;
+	if( guiResume != NULL )
+	{
+		guiResume();
+	}
+	common->Printf( "gui: carrying on\n" );
+}
+
+// editorGuiEventSet <window> <event> <statement | statement ...>: a window's event written (` for "); none takes it away
+static void EditorGuiEventSet_f( const idCmdArgs& args )
+{
+	const int window = args.Argc() >= 3 && open ? GuiDoc::FindWindow( doc, args.Argv( 1 ) ) : -1;
+	if( window < 0 )
+	{
+		common->Printf( "usage: editorGuiEventSet <window> <event> [statement | statement ...] (` for \")\n" );
+		return;
+	}
+	idStr event = args.Argv( 2 );
+	idStr rest = args.Args( 3, -1 );
+	// "onNamedEvent name": the name is the next word
+	if( ( event.Icmp( "onNamedEvent" ) == 0 || event.Icmp( "onTime" ) == 0 ) && args.Argc() >= 4 )
+	{
+		event = va( "%s %s", args.Argv( 2 ), args.Argv( 3 ) );
+		rest = args.Args( 4, -1 );
+	}
+	rest.Replace( "`", "\"" );
+	idStrList statements;
+	int at = 0;
+	while( at < rest.Length() )
+	{
+		int end = rest.Find( '|', at );
+		if( end < 0 )
+		{
+			end = rest.Length();
+		}
+		idStr s = rest.Mid( at, end - at );
+		s.StripLeading( ' ' );
+		s.StripTrailing( ' ' );
+		if( s.Length() )
+		{
+			statements.Append( s + " ;" );
+		}
+		at = end + 1;
+	}
+	Remember();
+	if( !GuiDoc::SetEvent( doc, window, event, statements ) )
+	{
+		undoText.RemoveIndex( undoText.Num() - 1 );
+		common->Printf( "gui: couldn't write %s's %s\n", doc.windows[window].name.c_str(), event.c_str() );
+		return;
+	}
+	Changed();
+	common->Printf( "gui: %s's %s has %d statements\n", args.Argv( 1 ), event.c_str(), statements.Num() );
+}
+
 static bool DrawWhenPressed( int windowIndex )
 {
 	idList<GuiKit::do_t> dos;
@@ -2532,6 +2833,16 @@ static bool DrawWhenPressed( int windowIndex )
 	const int depth = UI::Depth();
 	ImGui::Spacing();
 	ImGui::TextColored( UI::Accent(), ICON_PLAY "  When pressed" );
+	if( depth >= 1 )
+	{
+		ImGui::SameLine();
+		bool stop = HasGuiBreak( windowIndex, "onAction" );
+		if( ImGui::Checkbox( "Stop the game here", &stop ) )
+		{
+			ToggleGuiBreak( windowIndex, "onAction" );
+		}
+		UI::Tip( "A breakpoint: while playing, pressing it pauses the game just after, and this panel shows what it changed" );
+	}
 	for( int i = 0; i < dos.Num(); i++ )
 	{
 		const GuiKit::do_t& d = dos[i];
@@ -4631,6 +4942,23 @@ static void StartCodeEdit()
 	codeEditing = true;
 }
 
+// an event that starts on the line (from 1): its name, and its window
+static const char* EventOnLine( int line, int& window )
+{
+	for( int w = 0; w < doc.windows.Num(); w++ )
+	{
+		for( int e = 0; e < doc.windows[w].events.Num(); e++ )
+		{
+			if( doc.windows[w].events[e].line == line )
+			{
+				window = w;
+				return doc.windows[w].events[e].name.c_str();
+			}
+		}
+	}
+	return NULL;
+}
+
 static void DrawCode( const ImVec2& size )
 {
 	ImGui::BeginChild( "##guicode", size, true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse );
@@ -4724,9 +5052,26 @@ static void DrawCode( const ImVec2& size )
 			draw->AddRectFilled( at, ImVec2( at.x + gutter + longest * charWidth, at.y + lineH ), IM_COL32( 220, 80, 60, 60 ) );
 		}
 		draw->AddText( ImVec2( at.x, at.y ), IM_COL32( 100, 108, 120, 255 ), va( "%4d", number ) );
+		int eventWindow = -1;
+		const char* eventName = EventOnLine( number, eventWindow );
+		if( eventName != NULL && HasGuiBreak( eventWindow, EventKey( eventName ) ) )
+		{
+			draw->AddCircleFilled( ImVec2( at.x + charWidth * 0.5f, at.y + lineH * 0.5f ), lineH * 0.3f, IM_COL32( 230, 80, 60, 255 ) );
+		}
 		DrawCodeLine( draw, ImVec2( at.x + gutter, at.y ), codeLines[i], codeInComment[i] );
 	}
-	if( clicked )
+	if( clicked && ImGui::GetIO().MousePos.x < origin.x + gutter )
+	{
+		// the gutter by an event: a breakpoint on or off
+		const int line = ( int )( ( ImGui::GetIO().MousePos.y - origin.y ) / lineH ) + 1;
+		int eventWindow = -1;
+		const char* eventName = EventOnLine( line, eventWindow );
+		if( eventName != NULL )
+		{
+			ToggleGuiBreak( eventWindow, EventKey( eventName ) );
+		}
+	}
+	else if( clicked )
 	{
 		// pick the window on that line
 		const int line = ( int )( ( ImGui::GetIO().MousePos.y - origin.y ) / lineH ) + 1;
@@ -5010,6 +5355,7 @@ void Draw( const char* title, bool* isOpen )
 	}
 	focused = ImGui::IsWindowFocused( ImGuiFocusedFlags_RootAndChildWindows );
 	DrawToolbar();
+	DrawStopped();
 	if( !open )
 	{
 		ImGui::Spacing();
@@ -6300,6 +6646,10 @@ void RegisterCommands()
 	cmdSystem->AddCommand( "editorGuiCode", EditorGuiCode_f, CMD_FL_SYSTEM, "editorGuiCode [show|hide]: the code view beside the canvas" );
 	cmdSystem->AddCommand( "editorGuiCodeLine", EditorGuiCodeLine_f, CMD_FL_SYSTEM, "editorGuiCodeLine <line>: picks the window on that line" );
 	cmdSystem->AddCommand( "editorGuiCodeLineSet", EditorGuiCodeLineSet_f, CMD_FL_SYSTEM, "editorGuiCodeLineSet <line> <text>: a line changed, read again (` for \")" );
+	cmdSystem->AddCommand( "editorGuiBreak", EditorGuiBreak_f, CMD_FL_SYSTEM, "editorGuiBreak <window> <event>: a breakpoint on a GUI event, on or off" );
+	cmdSystem->AddCommand( "editorGuiBreaks", EditorGuiBreaks_f, CMD_FL_SYSTEM, "editorGuiBreaks: the GUI breakpoints, and what the game stopped on" );
+	cmdSystem->AddCommand( "editorGuiCarryOn", EditorGuiCarryOn_f, CMD_FL_SYSTEM, "editorGuiCarryOn: Play goes on after a GUI breakpoint" );
+	cmdSystem->AddCommand( "editorGuiEventSet", EditorGuiEventSet_f, CMD_FL_SYSTEM, "editorGuiEventSet <window> <event> [statement | ...]: writes a window's event" );
 	cmdSystem->AddCommand( "editorGuiPad", EditorGuiPad_f, CMD_FL_SYSTEM, "editorGuiPad [show|hide]: where the gamepad goes from each button, and where it starts" );
 	cmdSystem->AddCommand( "editorGuiPadSet", EditorGuiPadSet_f, CMD_FL_SYSTEM, "editorGuiPadSet <window> <up|down|left|right|first> <window|nearest>" );
 	cmdSystem->AddCommand( "editorGuiPadPress", EditorGuiPadPress_f, CMD_FL_SYSTEM, "editorGuiPadPress <up|down|left|right|a|b|enter>: pressed on the canvas's GUI" );
