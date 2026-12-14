@@ -50,6 +50,11 @@ struct idTabRect
 class idListWindow : public idWindow
 {
 public:
+	// Daedalus (3.9d5): the gamepad directions it uses itself, while it has the focus
+	virtual int PadTakes() const
+	{
+		return ( 1 << PAD_UP ) | ( 1 << PAD_DOWN );
+	}
 	idListWindow( idUserInterfaceLocal* gui );
 
 	virtual const char*	HandleEvent( const sysEvent_t* event, bool* updateVisuals );

@@ -124,6 +124,14 @@ An animation plays **When it's shown** (a HUD as the level starts, a menu as it 
 
 Each animation is written as DOOM 3's own GUI script, in a hidden window: classic files can have them, and DOOM 3 plays them.
 
+## Gamepad
+
+Menus work with a gamepad, a Steam Deck's controls or the arrow keys, with nothing to set up. The D-pad (or the left stick) moves between buttons, **A** (or Enter) presses the one picked, as a click does, and **B** does the menu's Escape. A picked button shows its **focused** look (see States). A slider, choice or list uses the directions it needs itself, such as left and right for a slider.
+
+Each way goes to the nearest button that way. Pick a button to see its arrows on the canvas, or turn on **Gamepad** in the toolbar to see every one. Under **Gamepad** in a button's settings, choose where **Up**, **Down**, **Left** and **Right** go instead; on the top window, choose where it **Starts on** (otherwise the top left button).
+
+Classic files keep stock DOOM 3's behaviour, where only Tab moves between text fields.
+
 ## Cutting to a shape
 
 Tick **Cut what's inside to its shape** under **Look**, and a window's text and the windows inside it show only inside it, rounded corners and all. Give a window big round corners and put a picture inside it for a round portrait; or let a long list run inside a panel without spilling over its edges. A window cut inside another is cut to both.
@@ -167,4 +175,4 @@ Under **Look** in a window's settings:
 
 ## Coming next
 
-Gamepad focus order, and previews at the Steam Deck's size.
+Previews at the Steam Deck's size.

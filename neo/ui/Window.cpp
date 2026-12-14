@@ -824,6 +824,21 @@ const char* idWindow::HandleEvent( const sysEvent_t* event, bool* updateVisuals 
 	if( visible && !noEvents )
 	{
 
+		// Daedalus (3.9d5): the gamepad's focus, in a Daedalus GUI
+		if( event->evType == SE_KEY && ( flags & WIN_DESKTOP ) && gui->IsDaedalusGui() && event->evValue2 )
+		{
+			bool handled = false;
+			const char* ret = PadEvent( event, handled );
+			if( handled )
+			{
+				if( updateVisuals )
+				{
+					*updateVisuals = true;
+				}
+				return ret;
+			}
+		}
+
 		if( event->evType == SE_KEY )
 		{
 			EvalRegs( -1, true );
@@ -2767,6 +2782,24 @@ bool idWindow::ParseInternalVar( const char* _name, idTokenParser* src )
 			safeArea = src->ParseBool();
 			return true;
 		}
+		// the gamepad's neighbours (3.9d5)
+		for( int d = 0; d < PAD_DIRS; d++ )
+		{
+			if( idStr::Icmp( _name, va( "focus%s", PadDirWord( d ) ) ) == 0 )
+			{
+				idToken token;
+				src->ReadToken( &token );
+				focusNames[d] = token;
+				return true;
+			}
+		}
+		if( idStr::Icmp( _name, "focusfirst" ) == 0 )
+		{
+			idToken token;
+			src->ReadToken( &token );
+			focusFirst = token;
+			return true;
+		}
 		// containers (3.9c2)
 		if( idStr::Icmp( _name, "layout" ) == 0 || idStr::Icmp( _name, "align" ) == 0 || idStr::Icmp( _name, "justify" ) == 0 )
 		{
@@ -3451,6 +3484,297 @@ bool idWindow::Parse( idTokenParser* src, bool rebuild )
 
 /*
 ================
+Daedalus (3.9d5): the gamepad's focus between buttons
+================
+*/
+int idWindow::PadDirFromKey( int key )
+{
+	switch( key )
+	{
+		case K_UPARROW:
+		case K_JOY_DPAD_UP:
+		case K_JOY_STICK1_UP:
+			return PAD_UP;
+		case K_DOWNARROW:
+		case K_JOY_DPAD_DOWN:
+		case K_JOY_STICK1_DOWN:
+			return PAD_DOWN;
+		case K_LEFTARROW:
+		case K_JOY_DPAD_LEFT:
+		case K_JOY_STICK1_LEFT:
+			return PAD_LEFT;
+		case K_RIGHTARROW:
+		case K_JOY_DPAD_RIGHT:
+		case K_JOY_STICK1_RIGHT:
+			return PAD_RIGHT;
+		default:
+			return -1;
+	}
+}
+
+const char* idWindow::PadDirWord( int dir )
+{
+	static const char* const words[PAD_DIRS] = { "up", "down", "left", "right" };
+	return dir >= 0 && dir < PAD_DIRS ? words[dir] : "";
+}
+
+int idWindow::PadNeighbour( const idVec4* rects, int count, int from, int dir )
+{
+	if( from < 0 || from >= count || dir < 0 || dir >= PAD_DIRS )
+	{
+		return -1;
+	}
+	const float fx = rects[from].x + rects[from].z * 0.5f;
+	const float fy = rects[from].y + rects[from].w * 0.5f;
+	int best = -1;
+	float bestScore = idMath::INFINITUM;
+	for( int i = 0; i < count; i++ )
+	{
+		if( i == from )
+		{
+			continue;
+		}
+		const float dx = rects[i].x + rects[i].z * 0.5f - fx;
+		const float dy = rects[i].y + rects[i].w * 0.5f - fy;
+		const float ahead = dir == PAD_UP ? -dy : dir == PAD_DOWN ? dy : dir == PAD_LEFT ? -dx : dx;
+		const float across = ( dir == PAD_UP || dir == PAD_DOWN ) ? idMath::Fabs( dx ) : idMath::Fabs( dy );
+		if( ahead < 1.0f )
+		{
+			continue;
+		}
+		const float score = ahead + across * 2.0f;
+		if( score < bestScore )
+		{
+			bestScore = score;
+			best = i;
+		}
+	}
+	return best;
+}
+
+bool idWindow::IsPadFocusable() const
+{
+	if( ( flags & WIN_DESKTOP ) || noEvents || ( scripts[ON_ACTION] == NULL && !( flags & WIN_CANFOCUS ) ) )
+	{
+		return false;
+	}
+	for( const idWindow* w = this; w != NULL; w = w->parent )
+	{
+		if( !w->visible )
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+void idWindow::PadFocusables( idList<idWindow*>& out )
+{
+	for( int i = 0; i < children.Num(); i++ )
+	{
+		idWindow* c = children[i];
+		if( !c->visible )
+		{
+			continue;
+		}
+		if( c->IsPadFocusable() )
+		{
+			out.Append( c );
+		}
+		c->PadFocusables( out );
+	}
+}
+
+idWindow* idWindow::PadTarget( const idList<idWindow*>& list, idWindow* current, int dir, bool* named )
+{
+	if( named != NULL )
+	{
+		*named = false;
+	}
+	if( list.Num() == 0 )
+	{
+		return NULL;
+	}
+	if( current == NULL )
+	{
+		// where it starts: focusfirst, else the top left one
+		for( int i = 0; i < list.Num() && focusFirst.Length() > 0; i++ )
+		{
+			if( list[i]->name.Icmp( focusFirst ) == 0 )
+			{
+				return list[i];
+			}
+		}
+		idWindow* first = list[0];
+		for( int i = 1; i < list.Num(); i++ )
+		{
+			const idVec4 r = list[i]->PadRect();
+			const idVec4 f = first->PadRect();
+			if( r.y < f.y - 0.5f || ( idMath::Fabs( r.y - f.y ) <= 0.5f && r.x < f.x - 0.5f ) )
+			{
+				first = list[i];
+			}
+		}
+		return first;
+	}
+	const idStr& want = current->focusNames[dir];
+	for( int i = 0; i < list.Num() && want.Length() > 0; i++ )
+	{
+		if( list[i]->name.Icmp( want ) == 0 && list[i] != current )
+		{
+			if( named != NULL )
+			{
+				*named = true;
+			}
+			return list[i];
+		}
+	}
+	idList<idVec4> rects;
+	for( int i = 0; i < list.Num(); i++ )
+	{
+		rects.Append( list[i]->PadRect() );
+	}
+	const int n = PadNeighbour( rects.Ptr(), rects.Num(), list.FindIndex( current ), dir );
+	return n >= 0 ? list[n] : NULL;
+}
+
+void idWindow::PadMap( idList<padLink_t>& out, idStr& start, idStr& focused )
+{
+	out.Clear();
+	start.Clear();
+	focused.Clear();
+	if( flags & WIN_DESKTOP )
+	{
+		CalcRects( 0, 0 );	// on the screen: a redraw leaves them relative to their parents, as HandleEvent finds them
+	}
+	idList<idWindow*> list;
+	PadFocusables( list );
+	idWindow* first = PadTarget( list, NULL, 0, NULL );
+	if( first != NULL )
+	{
+		start = first->name;
+	}
+	if( focusedChild != NULL && list.FindIndex( focusedChild ) >= 0 )
+	{
+		focused = focusedChild->name;
+	}
+	for( int i = 0; i < list.Num(); i++ )
+	{
+		for( int d = 0; d < PAD_DIRS; d++ )
+		{
+			if( list[i]->PadTakes() & ( 1 << d ) )
+			{
+				continue;
+			}
+			bool named = false;
+			idWindow* to = PadTarget( list, list[i], d, &named );
+			if( to == NULL )
+			{
+				continue;
+			}
+			padLink_t& l = out.Alloc();
+			l.from = list[i]->name;
+			l.dir = d;
+			l.to = to->name;
+			l.named = named;
+			l.fromRect = list[i]->PadRect();
+			l.toRect = to->PadRect();
+		}
+	}
+}
+
+void idWindow::PadFocus( idWindow* w )
+{
+	if( w->flags & WIN_CANFOCUS )
+	{
+		SetFocus( w );
+		return;
+	}
+	idWindow* desktop = gui->GetDesktop();
+	if( desktop->focusedChild != NULL && desktop->focusedChild != w )
+	{
+		desktop->focusedChild->flags &= ~WIN_FOCUS;
+		desktop->focusedChild->LoseFocus();
+	}
+	w->flags |= WIN_FOCUS;
+	desktop->focusedChild = w;
+}
+
+const char* idWindow::PadEvent( const sysEvent_t* event, bool& handled )
+{
+	handled = false;
+	const int key = event->evValue;
+	const bool pad = key >= K_JOY1 && key <= K_JOY_DPAD_RIGHT;
+	const int dir = PadDirFromKey( key );
+	const bool press = key == K_JOY1 || key == K_ENTER || key == K_KP_ENTER;
+	if( dir < 0 && !press && key != K_JOY2 )
+	{
+		return "";
+	}
+	idList<idWindow*> list;
+	PadFocusables( list );
+	idWindow* current = list.FindIndex( focusedChild ) >= 0 ? focusedChild : NULL;
+	if( dir >= 0 )
+	{
+		if( list.Num() == 0 )
+		{
+			return "";
+		}
+		handled = true;
+		if( current != NULL && ( current->PadTakes() & ( 1 << dir ) ) )
+		{
+			// a slider, choice, list or text field uses it: as its arrow key
+			static const int arrows[PAD_DIRS] = { K_UPARROW, K_DOWNARROW, K_LEFTARROW, K_RIGHTARROW };
+			sysEvent_t e = *event;
+			e.evValue = arrows[dir];
+			const char* ret = current->HandleEvent( &e, NULL );
+			return ret != NULL ? ret : "";
+		}
+		idWindow* next = PadTarget( list, current, dir, NULL );
+		if( next != NULL )
+		{
+			PadFocus( next );
+		}
+		return "";
+	}
+	if( press && current != NULL )
+	{
+		if( current->PadTakes() != 0 )
+		{
+			// a widget's own Enter
+			if( pad )
+			{
+				handled = true;
+				sysEvent_t e = *event;
+				e.evValue = K_ENTER;
+				const char* ret = current->HandleEvent( &e, NULL );
+				return ret != NULL ? ret : "";
+			}
+			return "";
+		}
+		if( current->scripts[ON_ACTION] != NULL )
+		{
+			// pressed, as a click presses it
+			handled = true;
+			current->cmd = "";
+			current->RunScript( ON_ACTION );
+			current->RunScript( ON_ACTIONRELEASE );
+			return current->cmd;
+		}
+		return "";
+	}
+	if( key == K_JOY2 && list.Num() > 0 )
+	{
+		// back, in a menu (a HUD or a screen with nothing to press keeps the button for the game)
+		handled = true;
+		RunScript( ON_ESC );
+		return cmd;
+	}
+	return "";
+}
+
+/*
+================
 idWindow::LookFromWord / LookWord / ParseStateLook / UpdateStateLook
 
 Daedalus (3.9d2): a state's keys are window values (colours, text size, the picture, its text...).
@@ -3576,7 +3900,7 @@ void idWindow::UpdateStateLook()
 		const bool focused = gui->GetDesktop()->focusedChild == this;
 		bool holds[LOOK_COUNT];
 		holds[LOOK_DISABLED] = noEvents;
-		holds[LOOK_PRESSED] = !noEvents && ( ( hovered && idKeyInput::IsDown( K_MOUSE1 ) ) || ( focused && idKeyInput::IsDown( K_ENTER ) ) );
+		holds[LOOK_PRESSED] = !noEvents && ( ( hovered && idKeyInput::IsDown( K_MOUSE1 ) ) || ( focused && ( idKeyInput::IsDown( K_ENTER ) || idKeyInput::IsDown( K_JOY1 ) ) ) );
 		holds[LOOK_HOVER] = !noEvents && hovered;
 		holds[LOOK_FOCUSED] = !noEvents && focused;
 		for( int i = 0; i < LOOK_COUNT && want < 0; i++ )

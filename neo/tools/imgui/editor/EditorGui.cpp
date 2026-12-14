@@ -67,6 +67,7 @@ static idStrList		redoText;
 
 // the engine's own drawing of the GUI
 static idUserInterface*	preview = NULL;
+static bool				padShown = false;	// 3.9d5: every gamepad arrow on the canvas, not only the picked button's
 static int				previewRevision = -1;
 static int				previewWritten = 0;		// ms
 static int				previewStart = 0;		// its clock starts here
@@ -311,7 +312,7 @@ static bool SetRect( int window, const idVec4& rect )
 ===============================================================================
 */
 
-static const char* const daedalusKeys[] = { "anchor", "safe", "layout", "gap", "padding", "columns", "align", "justify", "grow", "corners", "slice", "slicescale", "style", "mask", "statetime", NULL };
+static const char* const daedalusKeys[] = { "anchor", "safe", "layout", "gap", "padding", "columns", "align", "justify", "grow", "corners", "slice", "slicescale", "style", "mask", "statetime", "focusup", "focusdown", "focusleft", "focusright", "focusfirst", NULL };
 
 // where the first line starts, past a byte-order mark and blank lines
 static int FirstLineStart( const idStr& text )
@@ -1157,6 +1158,15 @@ static void DrawToolbar()
 	{
 		ImGui::SetTooltip( "Moving and resizing keep to steps of 8" );
 	}
+	if( open && IsDaedalusFile() )
+	{
+		ImGui::SameLine();
+		ImGui::Checkbox( "Gamepad", &padShown );
+		if( ImGui::IsItemHovered() )
+		{
+			ImGui::SetTooltip( "Shows where the D-pad goes from every button. A picked button always shows its own" );
+		}
+	}
 	if( open )
 	{
 		ImGui::SameLine();
@@ -1487,6 +1497,343 @@ static float Snapped( float v )
 	return snap ? idMath::Rint( v / 8.0f ) * 8.0f : idMath::Rint( v );
 }
 
+static int WindowArg( const char* name );
+
+// ---------------------------------------------------------------------------
+// 3.9d5: the gamepad. The D-pad (and stick, and arrow keys) move the focus between buttons, A presses the one
+// focused, B goes back. Each way goes to the nearest button that way (idWindow::PadNeighbour) unless the
+// button names one (focusup/down/left/right); the menu starts on focusfirst, or the top left one. The canvas
+// draws the arrows the game follows: read from the canvas's own GUI, so they're never a guess
+// ---------------------------------------------------------------------------
+
+static idWindow* PreviewDesktop()
+{
+	return preview != NULL ? static_cast<idUserInterfaceLocal*>( preview )->GetDesktop() : NULL;
+}
+
+static void ReadPadMap( idList<idWindow::padLink_t>& links, idStr& start, idStr& focused )
+{
+	links.Clear();
+	start.Clear();
+	focused.Clear();
+	idWindow* desktop = PreviewDesktop();
+	if( desktop != NULL && IsDaedalusFile() )
+	{
+		desktop->PadMap( links, start, focused );
+	}
+}
+
+// what the gamepad can move to: a button, or a text field, slider, choice, list or key binding
+static bool IsPadWindow( int window )
+{
+	if( window <= 0 || window >= doc.windows.Num() || GuiDoc::IsAnimWindow( doc, window ) )
+	{
+		return false;
+	}
+	static const char* const kinds[] = { "editDef", "choiceDef", "sliderDef", "listDef", "bindDef", NULL };
+	for( int i = 0; kinds[i] != NULL; i++ )
+	{
+		if( doc.windows[window].kind.Icmp( kinds[i] ) == 0 )
+		{
+			return true;
+		}
+	}
+	return IsButton( window );
+}
+
+static int PadDirArg( const char* word )
+{
+	for( int d = 0; d < idWindow::PAD_DIRS; d++ )
+	{
+		if( idStr::Icmp( word, idWindow::PadDirWord( d ) ) == 0 )
+		{
+			return d;
+		}
+	}
+	return -1;
+}
+
+static idStr PadNamedOf( int window, const char* key )
+{
+	const GuiDoc::setting_t* s = window >= 0 && window < doc.windows.Num() ? GuiDoc::FindSetting( doc.windows[window], key ) : NULL;
+	if( s == NULL )
+	{
+		return "";
+	}
+	idStr v = s->value;
+	v.StripQuotes();
+	return v;
+}
+
+// a way the gamepad goes from a window ("" : the nearest), or where it starts (window 0, key focusfirst)
+static bool SetPadKey( int window, const char* key, const char* target )
+{
+	if( window < 0 || window >= doc.windows.Num() || !IsDaedalusFile() )
+	{
+		return false;
+	}
+	if( target != NULL && target[0] != '\0' && !IsPadWindow( GuiDoc::FindWindow( doc, target ) ) )
+	{
+		common->Printf( "gui: %s isn't a button the gamepad can go to\n", target );
+		return false;
+	}
+	Remember();
+	bool done = true;
+	if( target == NULL || target[0] == '\0' )
+	{
+		done = GuiDoc::RemoveSetting( doc, window, key ) || true;
+	}
+	else
+	{
+		done = GuiDoc::SetValue( doc, window, key, va( "\"%s\"", target ) );
+	}
+	if( !done )
+	{
+		undoText.RemoveIndex( undoText.Num() - 1 );
+		return false;
+	}
+	Changed();
+	return true;
+}
+
+static void DrawPadArrow( ImDrawList* draw, const ImVec2& origin, float scale, const idWindow::padLink_t& l, ImU32 colour, float thick )
+{
+	static const ImVec2 ways[idWindow::PAD_DIRS] = { ImVec2( 0, -1 ), ImVec2( 0, 1 ), ImVec2( -1, 0 ), ImVec2( 1, 0 ) };
+	const ImVec2 way = ways[l.dir];
+	auto side = [&]( const idVec4& r, float sign )
+	{
+		// the middle of the side facing way (sign 1) or away from it (-1)
+		return ImVec2( origin.x + ( r.x + r.z * 0.5f + way.x * sign * r.z * 0.5f ) * scale,
+					   origin.y + ( r.y + r.w * 0.5f + way.y * sign * r.w * 0.5f ) * scale );
+	};
+	// there and back again side by side, not on top of each other
+	const float shift = ( l.dir == idWindow::PAD_DOWN || l.dir == idWindow::PAD_RIGHT ? 1.0f : -1.0f ) * 4.0f * UI::Scale();
+	const ImVec2 across( -way.y * shift, way.x * shift );
+	ImVec2 a = side( l.fromRect, 1.0f );
+	ImVec2 b = side( l.toRect, -1.0f );
+	a = ImVec2( a.x + across.x, a.y + across.y );
+	b = ImVec2( b.x + across.x, b.y + across.y );
+	const float reach = Max( 12.0f * UI::Scale(), idMath::Sqrt( ( b.x - a.x ) * ( b.x - a.x ) + ( b.y - a.y ) * ( b.y - a.y ) ) * 0.4f );
+	const ImVec2 c1( a.x + way.x * reach, a.y + way.y * reach );
+	const ImVec2 c2( b.x - way.x * reach, b.y - way.y * reach );
+	const float head = 7.0f * UI::Scale();
+	const ImVec2 tip = b;
+	const ImVec2 back( b.x - way.x * head, b.y - way.y * head );
+	draw->AddBezierCubic( a, c1, c2, back, colour, thick );
+	draw->AddTriangleFilled( tip, ImVec2( back.x - way.y * head * 0.55f, back.y + way.x * head * 0.55f ), ImVec2( back.x + way.y * head * 0.55f, back.y - way.x * head * 0.55f ), colour );
+	draw->AddCircleFilled( a, 2.5f * UI::Scale(), colour );
+}
+
+// on the canvas: where the gamepad goes from the picked button (from every one with Gamepad on), and where it starts
+static void DrawPadArrows( ImDrawList* draw, const ImVec2& origin, float scale )
+{
+	if( !IsDaedalusFile() || ( !padShown && !IsPadWindow( selected ) ) )
+	{
+		return;
+	}
+	idList<idWindow::padLink_t> links;
+	idStr start, focused;
+	ReadPadMap( links, start, focused );
+	const ImVec4 accent = UI::Accent();
+	const idStr pickedName = selected >= 0 && selected < doc.windows.Num() ? doc.windows[selected].name : "";
+	for( int i = 0; i < links.Num(); i++ )
+	{
+		const idWindow::padLink_t& l = links[i];
+		const bool mine = l.from.Icmp( pickedName ) == 0;
+		if( !padShown && !mine )
+		{
+			continue;
+		}
+		// one picked: a named way in the accent, the nearest in white; the rest fainter
+		const float alpha = mine || pickedName.Length() == 0 || !IsPadWindow( selected ) ? 0.95f : 0.45f;
+		const ImVec4 c = l.named ? ImVec4( accent.x, accent.y, accent.z, alpha ) : ImVec4( 0.92f, 0.94f, 0.97f, alpha * 0.85f );
+		DrawPadArrow( draw, origin, scale, l, ImGui::GetColorU32( c ), ( mine ? 2.5f : 1.5f ) * UI::Scale() );
+	}
+	// where it starts
+	for( int i = 0; i < links.Num() && start.Length() > 0; i++ )
+	{
+		if( links[i].from.Icmp( start ) == 0 )
+		{
+			const idVec4& r = links[i].fromRect;
+			const ImVec2 at( origin.x + r.x * scale, origin.y + r.y * scale );
+			const char* label = "Start";
+			const ImVec2 size = ImGui::CalcTextSize( label );
+			const float pad = 3.0f * UI::Scale();
+			const ImVec2 lo( at.x, at.y - size.y - pad * 2.0f );
+			draw->AddRectFilled( lo, ImVec2( lo.x + size.x + pad * 2.0f, at.y ), ImGui::GetColorU32( accent ), 3.0f * UI::Scale() );
+			draw->AddText( ImVec2( lo.x + pad, lo.y + pad ), IM_COL32( 10, 14, 18, 255 ), label );
+			break;
+		}
+	}
+}
+
+// the picked button's ways, or (the top window) where the menu starts
+static bool DrawGamepad( int window )
+{
+	if( !IsDaedalusFile() || ( window != 0 && !IsPadWindow( window ) ) )
+	{
+		return false;
+	}
+	idList<int> buttons;
+	for( int i = 1; i < doc.windows.Num(); i++ )
+	{
+		if( IsPadWindow( i ) )
+		{
+			buttons.Append( i );
+		}
+	}
+	if( window == 0 && buttons.Num() == 0 )
+	{
+		return false;
+	}
+	ImGui::Spacing();
+	ImGui::TextColored( UI::Accent(), ICON_MOVE "  Gamepad" );
+	UI::Tip( "The D-pad, the stick and the arrow keys move between buttons; A or Enter presses the one picked, B goes back (its Do for Escape). Each way goes to the nearest button that way, or to one you choose. Gamepad on the toolbar shows every way" );
+	idList<idWindow::padLink_t> links;
+	idStr start, focused;
+	ReadPadMap( links, start, focused );
+	const char* const dirLabels[idWindow::PAD_DIRS] = { "Up", "Down", "Left", "Right" };
+	const int count = window == 0 ? 1 : idWindow::PAD_DIRS;
+	for( int d = 0; d < count; d++ )
+	{
+		const char* key = window == 0 ? "focusfirst" : va( "focus%s", idWindow::PadDirWord( d ) );
+		const idStr named = PadNamedOf( window, key );
+		// what it does without one named
+		idStr nearest;
+		for( int i = 0; i < links.Num() && window != 0; i++ )
+		{
+			if( links[i].dir == d && links[i].from.Icmp( doc.windows[window].name ) == 0 && !links[i].named )
+			{
+				nearest = links[i].to;
+			}
+		}
+		const idStr automatic = window == 0 ? ( start.Length() && named.Length() == 0 ? va( "The top left one (%s)", start.c_str() ) : "The top left one" ) :
+								nearest.Length() ? va( "Nearest (%s)", nearest.c_str() ) : named.Length() ? "Nearest" : "Nearest (none: stays)";
+		ImGui::PushID( d );
+		ImGui::TextUnformatted( window == 0 ? "Starts on" : dirLabels[d] );
+		ImGui::SameLine( ImGui::GetFontSize() * 5.0f );
+		ImGui::SetNextItemWidth( -1.0f );
+		bool changed = false;
+		if( ImGui::BeginCombo( "##way", named.Length() ? named.c_str() : automatic.c_str() ) )
+		{
+			if( ImGui::Selectable( automatic.c_str(), named.Length() == 0 ) && named.Length() )
+			{
+				changed = SetPadKey( window, key, "" );
+			}
+			for( int i = 0; i < buttons.Num() && !changed; i++ )
+			{
+				const idStr& name = doc.windows[buttons[i]].name;
+				if( buttons[i] == window )
+				{
+					continue;
+				}
+				if( ImGui::Selectable( name.c_str(), named.Icmp( name ) == 0 ) && named.Icmp( name ) != 0 )
+				{
+					changed = SetPadKey( window, key, name );
+				}
+			}
+			ImGui::EndCombo();
+		}
+		ImGui::PopID();
+		if( changed )
+		{
+			return true;	// the windows were read again
+		}
+	}
+	return false;
+}
+
+// editorGuiPad: every way the gamepad goes in the canvas's GUI, where it starts and where the focus is
+static void EditorGuiPad_f( const idCmdArgs& args )
+{
+	if( !open || PreviewDesktop() == NULL )
+	{
+		common->Printf( "usage: editorGuiPad (a GUI open, with the GUI panel shown)\n" );
+		return;
+	}
+	if( args.Argc() == 2 )
+	{
+		// editorGuiPad show|hide: every arrow on the canvas, as the toolbar's Gamepad
+		padShown = idStr::Icmp( args.Argv( 1 ), "show" ) == 0;
+	}
+	idList<idWindow::padLink_t> links;
+	idStr start, focused;
+	ReadPadMap( links, start, focused );
+	if( !IsDaedalusFile() )
+	{
+		common->Printf( "gui pad: a classic GUI, as stock DOOM 3: no gamepad focus\n" );
+		return;
+	}
+	common->Printf( "gui pad starts on %s\n", start.Length() ? start.c_str() : "(no buttons)" );
+	for( int i = 0; i < links.Num(); i++ )
+	{
+		const idWindow::padLink_t& l = links[i];
+		common->Printf( "gui pad: %s %s -> %s%s\n", l.from.c_str(), idWindow::PadDirWord( l.dir ), l.to.c_str(), l.named ? " (named)" : "" );
+	}
+	common->Printf( "gui pad focus: %s\n", focused.Length() ? focused.c_str() : "(none)" );
+}
+
+// editorGuiPadSet <window> <up|down|left|right|first> <window|nearest>
+static void EditorGuiPadSet_f( const idCmdArgs& args )
+{
+	const int window = args.Argc() == 4 ? WindowArg( args.Argv( 1 ) ) : -1;
+	const bool first = args.Argc() == 4 && idStr::Icmp( args.Argv( 2 ), "first" ) == 0;
+	const int dir = args.Argc() == 4 ? PadDirArg( args.Argv( 2 ) ) : -1;
+	if( window < 0 || ( dir < 0 && !first ) )
+	{
+		common->Printf( "usage: editorGuiPadSet <window> <up|down|left|right> <window|nearest>, or editorGuiPadSet Desktop first <window|topleft>\n" );
+		return;
+	}
+	if( !IsDaedalusFile() )
+	{
+		common->Printf( "gui: a classic GUI has no gamepad focus (stock DOOM 3): turn Classic off first\n" );
+		return;
+	}
+	if( first ? window != 0 : !IsPadWindow( window ) )
+	{
+		common->Printf( first ? "gui: where it starts is the top window's\n" : "gui: %s isn't a button the gamepad can go to\n", doc.windows[window].name.c_str() );
+		return;
+	}
+	const char* target = args.Argv( 3 );
+	const bool automatic = idStr::Icmp( target, "nearest" ) == 0 || idStr::Icmp( target, "topleft" ) == 0;
+	if( SetPadKey( window, first ? "focusfirst" : va( "focus%s", idWindow::PadDirWord( dir ) ), automatic ? "" : target ) )
+	{
+		common->Printf( "gui: %s %s: %s\n", doc.windows[window].name.c_str(), first ? "starts on" : idWindow::PadDirWord( dir ), automatic ? "the nearest" : target );
+	}
+}
+
+// editorGuiPadPress <up|down|left|right|a|b|enter>: the gamepad (or key) pressed on the canvas's GUI, as the game sends it
+static void EditorGuiPadPress_f( const idCmdArgs& args )
+{
+	static const char* const words[] = { "up", "down", "left", "right", "a", "b", "enter", "keyup", "keydown", NULL };
+	static const int keys[] = { K_JOY_DPAD_UP, K_JOY_DPAD_DOWN, K_JOY_DPAD_LEFT, K_JOY_DPAD_RIGHT, K_JOY1, K_JOY2, K_ENTER, K_UPARROW, K_DOWNARROW };
+	int key = -1;
+	for( int i = 0; words[i] != NULL && args.Argc() == 2; i++ )
+	{
+		if( idStr::Icmp( args.Argv( 1 ), words[i] ) == 0 )
+		{
+			key = keys[i];
+		}
+	}
+	if( key < 0 || preview == NULL )
+	{
+		common->Printf( "usage: editorGuiPadPress <up|down|left|right|a|b|enter|keyup|keydown> (with the GUI panel shown)\n" );
+		return;
+	}
+	sysEvent_t ev;
+	memset( &ev, 0, sizeof( ev ) );
+	ev.evType = SE_KEY;
+	ev.evValue = key;
+	ev.evValue2 = 1;
+	const char* ret = preview->HandleEvent( &ev, Sys_Milliseconds() );
+	ev.evValue2 = 0;
+	preview->HandleEvent( &ev, Sys_Milliseconds() );
+	idList<idWindow::padLink_t> links;
+	idStr start, focused;
+	ReadPadMap( links, start, focused );
+	common->Printf( "gui pad pressed %s: focus %s%s%s\n", args.Argv( 1 ), focused.Length() ? focused.c_str() : "(none)", ret != NULL && ret[0] ? ", the game is told: " : "", ret != NULL ? ret : "" );
+}
+
 static void DrawCanvas( const ImVec2& size )
 {
 	ImGui::BeginChild( "##guicanvas", size, true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse );
@@ -1564,6 +1911,8 @@ static void DrawCanvas( const ImVec2& size )
 			draw->AddText( toScreen( a.x + 2.0f, a.y + 1.0f ), ImGui::GetColorU32( ImVec4( accent.x, accent.y, accent.z, 0.8f ) ), va( "%d", i + 1 ) );
 		}
 	}
+	// where the gamepad goes (3.9d5)
+	DrawPadArrows( draw, origin, scale );
 	// dragging inside a container: a bar where it would go
 	if( dragging == DRAG_ORDER && selected > 0 )
 	{
@@ -1750,6 +2099,11 @@ static const char* const commonKeys[][2] =
 	{ "slice", "Its picture's edges that keep their size: left, top, right, bottom, in the picture's pixels. Daedalus GUIs only" },
 	{ "slicescale", "How big those edges are drawn: GUI units a pixel (1 as they are)" },
 	{ "statetime", "How long its states (hover, pressed...) take to fade in and out, in ms. Daedalus GUIs only" },
+	{ "focusup", "Where the gamepad's D-pad goes up from this button (a window's name). Without it, the nearest that way. Daedalus GUIs only" },
+	{ "focusdown", "Where the gamepad's D-pad goes down from this button (a window's name). Without it, the nearest that way. Daedalus GUIs only" },
+	{ "focusleft", "Where the gamepad's D-pad goes left from this button (a window's name). Without it, the nearest that way. Daedalus GUIs only" },
+	{ "focusright", "Where the gamepad's D-pad goes right from this button (a window's name). Without it, the nearest that way. Daedalus GUIs only" },
+	{ "focusfirst", "On the top window: the button the gamepad starts on. Without it, the top left one. Daedalus GUIs only" },
 	{ "mask", "1: its text and the windows inside it are cut to its shape (its rounded corners too); a picture: and to where the picture is solid (on the screen). Daedalus GUIs only" },
 	{ "visible", "1 shows it, 0 hides it until something shows it" },
 	{ "backcolor", "The colour behind it: red, green, blue, see-through (0 to 1)" },
@@ -3685,6 +4039,11 @@ static void DrawSettings( float width )
 		ImGui::EndChild();
 		return;
 	}
+	if( DrawGamepad( selected ) )
+	{
+		ImGui::EndChild();
+		return;
+	}
 	if( UI::Depth() < 1 )
 	{
 		ImGui::Spacing();
@@ -5078,6 +5437,9 @@ void RegisterCommands()
 	cmdSystem->AddCommand( "editorGuiAnimPlay", EditorGuiAnimPlay_f, CMD_FL_SYSTEM, "editorGuiAnimPlay <anim>: plays it in the canvas" );
 	cmdSystem->AddCommand( "editorGuiAnimRemove", EditorGuiAnimRemove_f, CMD_FL_SYSTEM, "editorGuiAnimRemove <anim>" );
 	cmdSystem->AddCommand( "editorGuiRecord", EditorGuiRecord_f, CMD_FL_SYSTEM, "editorGuiRecord <0|1>: changes become keys at the playhead" );
+	cmdSystem->AddCommand( "editorGuiPad", EditorGuiPad_f, CMD_FL_SYSTEM, "editorGuiPad [show|hide]: where the gamepad goes from each button, and where it starts" );
+	cmdSystem->AddCommand( "editorGuiPadSet", EditorGuiPadSet_f, CMD_FL_SYSTEM, "editorGuiPadSet <window> <up|down|left|right|first> <window|nearest>" );
+	cmdSystem->AddCommand( "editorGuiPadPress", EditorGuiPadPress_f, CMD_FL_SYSTEM, "editorGuiPadPress <up|down|left|right|a|b|enter>: pressed on the canvas's GUI" );
 	cmdSystem->AddCommand( "editorGuiProbe", EditorGuiProbe_f, CMD_FL_SYSTEM, "editorGuiProbe <window> <key>: the canvas GUI's value now" );
 	cmdSystem->AddCommand( "editorGuiBind", EditorGuiBind_f, CMD_FL_SYSTEM, "editorGuiBind <window> text|fill|shown|fade <value> [...]: a key follows a game value" );
 	cmdSystem->AddCommand( "editorGuiUnbind", EditorGuiUnbind_f, CMD_FL_SYSTEM, "editorGuiUnbind <window> <key>: the key stops following the game" );

@@ -34,6 +34,11 @@ class idUserInterfaceLocal;
 class idSliderWindow : public idWindow
 {
 public:
+	// Daedalus (3.9d5): the gamepad directions it uses itself, while it has the focus
+	virtual int PadTakes() const
+	{
+		return vertical ? ( ( 1 << PAD_UP ) | ( 1 << PAD_DOWN ) ) : ( ( 1 << PAD_LEFT ) | ( 1 << PAD_RIGHT ) );
+	}
 	idSliderWindow( idUserInterfaceLocal* gui );
 	virtual				~idSliderWindow();
 

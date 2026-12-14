@@ -501,6 +501,46 @@ public:
 		LOOK_COUNT
 	};
 	static int			LookFromWord( const char* word );	// -1: not one
+	// Daedalus (3.9d5): the gamepad (and the arrow keys) move the focus between buttons, A or Enter presses the
+	// one focused, B goes back (onEsc). focusup/down/left/right "<window>" name a neighbour; otherwise the
+	// nearest that way. focusfirst "<window>" on the desktop is where the focus starts
+	enum
+	{
+		PAD_UP,
+		PAD_DOWN,
+		PAD_LEFT,
+		PAD_RIGHT,
+		PAD_DIRS
+	};
+	static int			PadDirFromKey( int key );		// -1: not a direction
+	static const char*	PadDirWord( int dir );			// "up"
+	// the nearest of rects (x, y, w, h) to rects[from] that way: its middle ahead, nearer ahead than across
+	// counts most; -1: none. The editor draws the same arrows the game follows
+	static int			PadNeighbour( const idVec4* rects, int count, int from, int dir );
+	bool				IsPadFocusable() const;
+	idVec4				PadRect() const		// where it is on the screen (x, y, w, h), as the last CalcRects left it
+	{
+		return idVec4( actualX, actualY, drawRect.w, drawRect.h );
+	}
+	virtual int			PadTakes() const	// the directions (1 << PAD_) a widget uses itself, while it has the focus
+	{
+		return 0;
+	}
+	struct padLink_t
+	{
+		idStr	from;
+		int		dir;
+		idStr	to;
+		bool	named;		// focus<dir> named it; else the nearest that way
+		idVec4	fromRect;	// on the 640x480 screen
+		idVec4	toRect;
+	};
+	// on the desktop: every focusable window's way to each side, where the focus starts, and where it is now
+	void				PadMap( idList<padLink_t>& out, idStr& start, idStr& focused );
+	const idStr&		PadNamed( int dir ) const
+	{
+		return focusNames[dir];
+	}
 	static const char*	LookWord( int look );
 	int					CurrentLook() const
 	{
@@ -519,6 +559,12 @@ protected:
 		bool		eval;		// whether its own value (its register) drove it
 		int			restoreAt;	// fading back: when its own value takes over again (0: held)
 	};
+	idStr focusNames[PAD_DIRS];		// Daedalus (3.9d5): neighbours named for the gamepad
+	idStr focusFirst;				// on the desktop: where the gamepad's focus starts
+	void PadFocusables( idList<idWindow*>& out );
+	idWindow* PadTarget( const idList<idWindow*>& list, idWindow* current, int dir, bool* named );
+	void PadFocus( idWindow* w );
+	const char* PadEvent( const sysEvent_t* event, bool& handled );
 	stateLook_t stateLooks[LOOK_COUNT];
 	bool hasStateLooks;
 	int stateTime;					// a look fades in and out over this many ms (0: at once)

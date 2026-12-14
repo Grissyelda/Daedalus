@@ -1,0 +1,36 @@
+# the nearest each way, from where the buttons are
+gui pad starts on Go
+gui pad: Go down -> More
+gui pad: More up -> Go
+gui pad: Go left -> Button
+gui pad: Button right -> More
+gui pad focus: (none)
+# the game's own GUI code moves the focus
+gui pad pressed down: focus Go
+gui pad pressed down: focus More
+gui pad pressed up: focus Go
+gui pad pressed left: focus Button
+gui pad pressed keydown: focus Button
+gui pad pressed up: focus More
+# A presses it, as a click does
+gui probe MorePage visible = 1
+gui pad starts on Back
+# named ways, and where it starts
+gui: Go up: More
+gui: Desktop starts on: More
+gui: MainTitle isn't a button the gamepad can go to
+gui: Nobody isn't a button the gamepad can go to
+gui pad starts on More
+gui pad: Go up -> More (named)
+gui pad pressed up: focus More
+gui pad pressed up: focus Go
+gui: Go up: the nearest
+focusfirst	"More"
+!focusup
+# a classic file can't have them
+it can't be classic while it uses Desktop: focusfirst
+gui: the game reads guis/pad.gui
+!pad.gui, line
+!Unknown command 'up'
+!signal caught
+!Sys_Error
