@@ -106,6 +106,8 @@ bool			GiveNewId( const char* file, idStr& message );
 
 // levels and pieces: worldspawn's daedalus_id, kept from the file on disk if the map lost it
 void			EnsureMapId( idMapFile* map, const char* mapName );
+// before a level is saved under another name: that one is a level of its own
+void			ForgetMapId( idMapFile* map );
 
 // the project: its folder (OS path) and project.daedalus; false for engine content
 bool			ProjectFile( idStr& osPath );

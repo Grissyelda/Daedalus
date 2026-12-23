@@ -1,0 +1,6 @@
+// The game's levels, in the order they're played. Written by Daedalus (Content > Levels).
+
+entityDef daedalus_levels
+{
+	"level1"		"start"
+}

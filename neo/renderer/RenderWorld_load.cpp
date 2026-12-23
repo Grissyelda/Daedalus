@@ -723,6 +723,110 @@ void idRenderWorldLocal::FreeDefs()
 
 /*
 =================
+idRenderWorldLocal::ReadStructure
+
+Daedalus: only the areas, portals and nodes of a .proc file. The rest of it, every triangle of
+the level as text, is stepped over: reading that took four seconds for a big DOOM 3 level.
+=================
+*/
+static const char* EndOfBraces( const char* p )
+{
+	int depth = 0;
+	for( ; *p != '\0'; p++ )
+	{
+		if( *p == '"' )
+		{
+			for( p++; *p != '"'; p++ )
+			{
+				if( *p == '\0' )
+				{
+					return NULL;
+				}
+			}
+		}
+		else if( p[0] == '/' && p[1] == '*' )
+		{
+			p = strstr( p + 2, "*/" );
+			if( p == NULL )
+			{
+				return NULL;
+			}
+			p++;
+		}
+		else if( *p == '{' )
+		{
+			depth++;
+		}
+		else if( *p == '}' && --depth == 0 )
+		{
+			return p + 1;
+		}
+	}
+	return NULL;
+}
+
+bool idRenderWorldLocal::ReadStructure( const char* fileName )
+{
+	char* text = NULL;
+	const int length = fileSystem->ReadFile( fileName, ( void** )&text );
+	if( length <= 0 || text == NULL )
+	{
+		return false;
+	}
+	const char* start[2] = { NULL, NULL };		// interAreaPortals, nodes
+	const char* end[2] = { NULL, NULL };
+	bool good = idStr::Icmpn( text, PROC_FILE_ID, idStr::Length( PROC_FILE_ID ) ) == 0 || idStr::FindText( text, PROC_FILE_ID, false, 0, Min( length, 64 ) ) >= 0;
+	const char* p = text;
+	while( good )
+	{
+		const char* open = strchr( p, '{' );
+		if( open == NULL )
+		{
+			break;
+		}
+		const char* close = EndOfBraces( open );
+		if( close == NULL )
+		{
+			good = false;
+			break;
+		}
+		// the section's name is the word before its brace
+		const char* wordEnd = open;
+		while( wordEnd > p && wordEnd[-1] <= ' ' )
+		{
+			wordEnd--;
+		}
+		const char* word = wordEnd;
+		while( word > p && word[-1] > ' ' )
+		{
+			word--;
+		}
+		static const char* names[2] = { "interAreaPortals", "nodes" };
+		for( int i = 0; i < 2; i++ )
+		{
+			if( wordEnd - word == idStr::Length( names[i] ) && idStr::Cmpn( word, names[i], idStr::Length( names[i] ) ) == 0 )
+			{
+				start[i] = open;
+				end[i] = close;
+			}
+		}
+		p = close;
+	}
+	good = good && start[0] != NULL && start[1] != NULL;
+	if( good )
+	{
+		const int flags = LEXFL_NOSTRINGCONCAT | LEXFL_NODOLLARPRECOMPILE;
+		idLexer portals( start[0], ( int )( end[0] - start[0] ), fileName, flags );
+		ParseInterAreaPortals( &portals, NULL );
+		idLexer nodes( start[1], ( int )( end[1] - start[1] ), fileName, flags );
+		ParseNodes( &nodes, NULL );
+	}
+	fileSystem->FreeFile( text );
+	return good;
+}
+
+/*
+=================
 idRenderWorldLocal::InitFromMap
 
 A NULL or empty name will make a world without a map model, which
@@ -786,7 +890,13 @@ bool idRenderWorldLocal::InitFromMap( const char* name )
 	static const unsigned int BPROC_MAGIC_BFG = ( 'P' << 24 ) | ( 'R' << 16 ) | ( 'O' << 8 ) | BPROC_VERSION_BFG;
 	static const unsigned int BPROC_MAGIC = ( 'P' << 24 ) | ( 'R' << 16 ) | ( 'O' << 8 ) | BPROC_VERSION;
 	bool loaded = false;
-	idFileLocal file( fileSystem->OpenFileReadMemory( generatedFileName ) );
+	if( structureOnly && ReadStructure( filename ) )
+	{
+		mapName = name;
+		mapTimeStamp = currentTimeStamp;
+		loaded = true;
+	}
+	idFileLocal file( loaded ? NULL : fileSystem->OpenFileReadMemory( generatedFileName ) );
 	if( file != NULL )
 	{
 		int numEntries = 0;

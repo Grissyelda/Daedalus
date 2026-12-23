@@ -303,7 +303,7 @@ static void MapUses( const idMapFile* map, idStrList& uses )
 			{
 				AddUse( uses, ASSET_SOUND, dos[i].arg );
 			}
-			else if( dos[i].kind == Rules::DO_LEVEL )
+			else if( dos[i].kind == Rules::DO_LEVEL && dos[i].arg.Icmp( Rules::NEXT_LEVEL ) != 0 )
 			{
 				AddUse( uses, ASSET_LEVEL, dos[i].arg );
 			}
@@ -808,6 +808,14 @@ bool GiveNewId( const char* file, idStr& message )
 	Refresh( true );
 	message = va( "%s has its own identity now.", file );
 	return true;
+}
+
+void ForgetMapId( idMapFile* map )
+{
+	if( map != NULL && map->GetNumEntities() > 0 )
+	{
+		map->GetEntity( 0 )->epairs.Delete( MAP_ID_KEY );
+	}
 }
 
 void EnsureMapId( idMapFile* map, const char* mapName )

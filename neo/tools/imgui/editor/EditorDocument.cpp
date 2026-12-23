@@ -896,6 +896,10 @@ bool Document::SaveAs( const char* mapName )
 {
 	idStr previous = name;
 	name = mapName;
+	if( previous.Icmp( name ) != 0 )
+	{
+		Assets::ForgetMapId( map );
+	}
 	if( !Save() )
 	{
 		name = previous;
@@ -1047,6 +1051,11 @@ void Document::PutFilesBack( const idList<FileChange>& files, bool undoing )
 		const idStr& text = undoing ? change.before : change.after;
 		fileSystem->WriteFile( change.path, text.c_str(), text.Length(), "fs_basepath" );
 		common->Printf( "Editor: %s put %s back\n", undoing ? "undo" : "redo", change.path.c_str() );
+	}
+	restoredFiles.Clear();
+	for( int i = 0; i < files.Num(); i++ )
+	{
+		restoredFiles.Append( files[i].path );
 	}
 	if( filesRestored != NULL )
 	{

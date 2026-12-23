@@ -12,7 +12,7 @@ rule zone_a: Hide lamp_a [rule3]
 rule zone_a: Show words: "Find the exit" [rule4] builds into target_message zone_a_rule4
 rule zone_a: Hurt the player a little [rule5] builds into target_damage zone_a_rule5
 rule zone_a: Show words: "Second time", only the 2nd time [rule6] builds into trigger_count zone_a_rule6_count (2), then target_message zone_a_rule6
-rule zone_a: Go to level: (none picked) [rule7]
+rule zone_a: Play a sound: (none picked) [rule7]
 Editor: zone_a already does that.
 editorRule: no thing named nothing_here
 zone_a does 9 things

@@ -29,6 +29,8 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #if defined( DAEDALUS_EDITOR )
 
 #include "EditorRules.h"
+#include "EditorDocument.h"
+#include "EditorLevels.h"
 #include "EditorView.h"		// IsLinkKey
 
 namespace DaedalusEditor
@@ -61,7 +63,7 @@ static const doInfo_t doInfo[DO_NUM] =
 	{ "hurt",		"Hurt the player",		"Hurts the player a little, a lot, or to death",												"target_damage",			0, false,	ARG_AMOUNT,		"little" },
 	{ "give",		"Give the player",		"Gives the player health, armor, or a key by its name",										"target_give",				0, false,	ARG_GIVE,		"health" },
 	{ "checkpoint",	"Save a checkpoint",	"Saves the game here, so dying starts from this point",										"target_checkpoint",		0, false,	ARG_NONE,		"" },
-	{ "level",		"Go to level",			"Ends this level and starts another",															"target_endlevel",			0, false,	ARG_LEVEL,		"" },
+	{ "level",		"Go to level",			"Ends this level and starts another",															"target_endlevel",			0, false,	ARG_LEVEL,		"*next" },
 	{ "fadeout",	"Fade out",				"Fades a light out over a second",																"target_lightfadeout",		1, true,	ARG_NONE,		"" },
 	{ "fadein",		"Fade in",				"Fades a light in over a second",																"target_lightfadein",		1, true,	ARG_NONE,		"" },
 	{ "setkey",		"Change a setting",		"Changes one of a thing's settings while the game runs (key;value)",							"target_setkeyval",			2, true,	ARG_KEYVAL,		"" },
@@ -104,6 +106,8 @@ argKind_t DoArg( doKind_t kind )
 {
 	return doInfo[kind].arg;
 }
+
+const char* const NEXT_LEVEL = "*next";		// no level can have a * in its name
 
 const char* DoDefaultArg( doKind_t kind )
 {
@@ -467,7 +471,7 @@ idStr Sentence( const do_t& d )
 			break;
 		case ARG_LEVEL:
 			text += ": ";
-			text += d.arg.Length() > 0 ? d.arg.c_str() : "(none picked)";
+			text += d.arg.Icmp( NEXT_LEVEL ) == 0 ? "the next one" : d.arg.Length() > 0 ? d.arg.c_str() : "(none picked)";
 			break;
 		case ARG_KEYVAL:
 		{
@@ -683,7 +687,26 @@ idMapEntity* MakeDo( idMapFile* map, const idMapEntity* owner, const char* base,
 			action->epairs.Set( "def_damage", va( "damage_daedalus_%s", AmountName( d.arg ) ) );
 			break;
 		case DO_LEVEL:
-			action->epairs.Set( "nextMap", d.arg );
+			if( d.arg.Icmp( NEXT_LEVEL ) == 0 )
+			{
+				// Daedalus looks the next level up when it's played (the key); DOOM 3 itself, which
+				// doesn't know the key, goes to the one that's next now
+				const idList<LevelOrder::level_t>& order = Levels::Order();
+				const int at = Levels::Find( document.Name() );
+				action->epairs.Set( LevelOrder::NEXT_KEY, "1" );
+				if( at >= 0 && at + 1 < order.Num() )
+				{
+					action->epairs.Set( "nextMap", order[at + 1].map );
+				}
+				else if( at >= 0 )
+				{
+					action->epairs.Set( "endOfGame", "1" );
+				}
+			}
+			else
+			{
+				action->epairs.Set( "nextMap", d.arg );
+			}
 			break;
 		case DO_GIVE:
 			if( d.arg.Icmp( "health" ) == 0 || d.arg.Icmp( "armor" ) == 0 )

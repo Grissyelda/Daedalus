@@ -12,4 +12,6 @@ For things showing a model file.
 
 > At **Understand** and above, a ragdoll's **Waits until hit** keeps it standing as placed until something hits it. At **Control**, the card says how many bodies and joints the ragdoll has; its files are af/imported_<name>.af and def/imported_<name>.def.
 
+Size, turn and ragdoll change every copy of the model, in every level. `Ctrl+Z` takes them back.
+
 See [Models](things/models).

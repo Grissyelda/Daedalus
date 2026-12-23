@@ -19,6 +19,7 @@ or (at your option) any later version.
 
 #include "GameMenu.h"
 #include "GameLibrary.h"
+#include "LevelOrder.h"
 #include "../libs/imgui/imgui.h"
 #include "../ui/UserInterface.h"
 
@@ -220,6 +221,11 @@ bool GameMenu::Wanted()
 	return shellAvailable == 0;
 }
 
+bool GameMenu::GameHasMenus()
+{
+	return shellAvailable == 1;
+}
+
 bool GameMenu::IsOpen()
 {
 	return menuOpen;
@@ -367,8 +373,13 @@ static void DrawMain()
 	{
 		GameMenu::Close();
 	}
-	const char* first = kind != GAME_KIND_COUNT ? GameLibrary::FirstLevel( kind ) : "";
-	if( first[0] && BigButton( "New game" ) )
+	// the project's own first level, or the one the game it changes starts with
+	idStr first = LevelOrder::First();
+	if( first.IsEmpty() && kind != GAME_KIND_COUNT )
+	{
+		first = GameLibrary::FirstLevel( kind );
+	}
+	if( first.Length() > 0 && BigButton( "New game" ) )
 	{
 		StartLevel( first );
 	}
@@ -648,7 +659,13 @@ static void RunGameGuiCommands( const char* menuCommand )
 		if( !idStr::Icmp( cmd, "startGame" ) )
 		{
 			cvarSystem->SetCVarInteger( "g_skill", gameGui->State().GetInt( "skill" ) );
+			// a mod with levels of its own in order starts with its first one
+			const idStr first = LevelOrder::First();
 			const char* level = icmd < args.Argc() ? args.Argv( icmd++ ) : "game/mars_city1";
+			if( first.Length() > 0 && idStr::Icmp( level, "game/mars_city1" ) == 0 )
+			{
+				level = first.c_str();
+			}
 			GameMenu::Close();
 			cmdSystem->BufferCommandText( CMD_EXEC_APPEND, va( "map %s\n", level ) );
 			return;
@@ -878,6 +895,15 @@ static void GameMenu_f( const idCmdArgs& args )
 	const char* what = args.Argc() > 1 ? args.Argv( 1 ) : "toggle";
 	if( !idStr::Icmp( what, "open" ) )
 	{
+		GameMenu::Open();
+	}
+	else if( !idStr::Icmp( what, "over" ) )
+	{
+		// the game was played to its end; in the editor nothing opens
+		if( !GameMenu::Wanted() )
+		{
+			return;
+		}
 		GameMenu::Open();
 	}
 	else if( !idStr::Icmp( what, "close" ) )

@@ -90,6 +90,9 @@ enum doKind_t
 	DO_NUM
 };
 
+// a "Go to level" that goes to whatever level comes next in the game (Content > Levels)
+extern const char* const NEXT_LEVEL;
+
 // what a Do's value is
 enum argKind_t
 {
@@ -97,7 +100,7 @@ enum argKind_t
 	ARG_SOUND,			// a sound shader
 	ARG_TEXT,			// words
 	ARG_AMOUNT,			// little, lot, death
-	ARG_LEVEL,			// a level's name
+	ARG_LEVEL,			// a level's name, or NEXT_LEVEL
 	ARG_KEYVAL,			// key;value
 	ARG_FUNCTION,		// a script function
 	ARG_GIVE			// health, armor, or a key's name

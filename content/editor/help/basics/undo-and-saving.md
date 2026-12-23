@@ -7,4 +7,4 @@
 - Opening another level saves the one that's open, so work is never lost by switching.
 - **If Daedalus or the computer stops suddenly,** your work isn't gone. While something is unsaved, a copy is kept every minute (`editor_autosave`, in seconds). The next time Daedalus opens it asks **Bring back what you had?** Bringing a level back is a change like any other: look at it, then save it, or undo it.
 
-Undo also covers [pieces](pieces/pieces): if a change wrote a piece, undoing it puts the old piece back. The version before each save is also kept beside it as a `.bak` file.
+Undo also covers what a change keeps in files of its own: a [piece](pieces/pieces), the order of your levels, and a [model](cards/model)'s size, turn and ragdoll. Undoing puts the old one back. The version before each save is also kept beside it as a `.bak` file.

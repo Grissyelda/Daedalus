@@ -37,6 +37,7 @@ namespace GameMenu
 {
 void	Init();					// after the file system starts: looks for the game's own menus once
 bool	Wanted();				// no menus of the game's own, and not playing from the editor
+bool	GameHasMenus();			// the BFG Edition's menus are there
 bool	IsOpen();
 void	Open();
 void	Close();

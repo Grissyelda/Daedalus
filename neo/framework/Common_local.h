@@ -773,6 +773,9 @@ private:
 
 	void	MoveToNewMap( const char* mapName, bool devmap );
 
+	// Daedalus: the running game's player goes on to another level, keeping what they carry
+	friend void Common_MoveToMap_f( const idCmdArgs& args );
+
 	void	PlayIntroGui();
 
 	void	ScrubSaveGameFileName( idStr& saveFileName ) const;

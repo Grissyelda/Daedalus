@@ -6,7 +6,7 @@ Games made with Daedalus get Daedalus' own game menu. It opens by itself when th
 The original DOOM 3 and Resurrection of Evil run their own main menu instead, with its own new game, load (your saves, newest first) and options. Press **F2** on it for Daedalus' settings below, on top of the game's menu; **Esc** or **Back to the game's menu** closes them.
 
 - **Carry on** goes back to the game.
-- **New game** starts the game's first level (DOOM 3 and Resurrection of Evil).
+- **New game** starts the first level of [your game](basics/levels-and-projects), or of DOOM 3 or Resurrection of Evil.
 - **Choose a level** lists every level the game has.
 - **Quick save** and **Quick load**.
 - **Settings**:

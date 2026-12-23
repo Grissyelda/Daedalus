@@ -1434,6 +1434,24 @@ CONSOLE_COMMAND_SHIP( map, "loads a map", idCmdSystem::ArgCompletion_MapName )
 
 /*
 ==================
+Common_MoveToMap_f
+
+Daedalus: on to another level with the player's things, as a target_endlevel does
+==================
+*/
+void Common_MoveToMap_f( const idCmdArgs& args )
+{
+	if( args.Argc() != 2 || !commonLocal.IsInitialized() || session->GetState() != idSession::INGAME )
+	{
+		common->Printf( "usage: moveToMap <map>, while playing\n" );
+		return;
+	}
+	commonLocal.MoveToNewMap( args.Argv( 1 ), false );
+}
+static idCommandLink moveToMapLink( "moveToMap", Common_MoveToMap_f, "goes on to another level, keeping what the player carries", idCmdSystem::ArgCompletion_MapName );
+
+/*
+==================
 Common_RestartMap_f
 ==================
 */

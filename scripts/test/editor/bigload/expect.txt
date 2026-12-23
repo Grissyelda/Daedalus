@@ -1,0 +1,8 @@
+Editor: opened testmaps/big (605 entities)
+Editor: testmaps/big is all in the view
+LOADED
+Editor: opened testmaps/big (606 entities)
+!Editor: testmaps/test_room is all in the view
+!await: no
+!signal caught
+!Sys_Error

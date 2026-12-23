@@ -333,6 +333,9 @@ struct viewLight_t
 	// back end should NOT reference the lightDef, because it can change when running SMP
 	idRenderLightLocal* 	lightDef;
 
+	// Daedalus: the back end read this from the lightDef, which may have been freed by then
+	bool					noSpecular;
+
 	// for scissor clipping, local inside renderView viewport
 	// scissorRect.Empty() is true if the viewEntity_t was never actually
 	// seen through any portals
@@ -398,6 +401,7 @@ struct viewEntity_t
 
 	// back end should NOT reference the entityDef, because it can change when running SMP
 	idRenderEntityLocal*		entityDef;
+	int						xrayIndex;			// Daedalus: a copy, for the back end
 
 	// for scissor clipping, local inside renderView viewport
 	// scissorRect.Empty() is true if the viewEntity_t was never actually

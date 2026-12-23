@@ -2729,7 +2729,7 @@ static void ReloadInEngine( const model_t& m, bool materialsChanged, const idStr
 static bool HasRagdollFiles( const char* name );
 static bool WriteRagdoll( const model_t& m, idStr& message );
 
-static bool DoImport( model_t& m, idStr& message, bool isNew )
+static bool DoImport( model_t& m, idStr& message, bool isNew, bool reload = false )
 {
 	const idStr osPath = SourceOSPath( m );
 	idStr error;
@@ -2744,7 +2744,7 @@ static bool DoImport( model_t& m, idStr& message, bool isNew )
 		m.id = ( hadSettings && previous.id.Length() > 0 ) ? previous.id : Assets::NewId();
 	}
 	// the size and turn are applied when the model loads, so a change to them reloads it
-	const bool settingsChanged = !hadSettings || previous.madeIn != m.madeIn || previous.customScale != m.customScale || previous.turn != m.turn;
+	const bool settingsChanged = reload || !hadSettings || previous.madeIn != m.madeIn || previous.customScale != m.customScale || previous.turn != m.turn;
 
 	idList<byte> modelBytes;
 	if( m.sourceType == "fbx" )
@@ -3328,12 +3328,20 @@ bool SetMadeIn( const char* name, madeIn_t madeIn, float customScale, idStr& mes
 		message = va( "There's no imported model called %s.", name );
 		return false;
 	}
+	const madeIn_t oldMadeIn = m->madeIn;
+	const float oldScale = m->customScale;
 	m->madeIn = madeIn;
 	if( customScale > 0.0f )
 	{
 		m->customScale = customScale;
 	}
-	return DoImport( *m, message, false );
+	if( !DoImport( *m, message, false ) )
+	{
+		m->madeIn = oldMadeIn;
+		m->customScale = oldScale;
+		return false;
+	}
+	return true;
 }
 
 bool SetTurn( const char* name, float degrees, idStr& message )
@@ -3345,8 +3353,58 @@ bool SetTurn( const char* name, float degrees, idStr& message )
 		message = va( "There's no imported model called %s.", name );
 		return false;
 	}
+	const float oldTurn = m->turn;
 	m->turn = idMath::AngleNormalize360( degrees );
-	return DoImport( *m, message, false );
+	if( !DoImport( *m, message, false ) )
+	{
+		m->turn = oldTurn;
+		return false;
+	}
+	return true;
+}
+
+void SettingsFiles( const char* name, idStrList& paths )
+{
+	paths.Append( SettingsPath( name ) );
+	paths.Append( RagdollAFFile( name ) );
+	paths.Append( RagdollDefFile( name ) );
+}
+
+bool FilesRestored( const idStrList& paths )
+{
+	bool any = false;
+	Refresh();
+	for( int i = 0; i < models.Num(); i++ )
+	{
+		model_t& m = models[i];
+		const bool settings = paths.FindIndex( SettingsPath( m.name ) ) >= 0;
+		const bool ragdoll = paths.FindIndex( RagdollAFFile( m.name ) ) >= 0;
+		if( settings )
+		{
+			model_t restored;
+			if( ReadSettings( m.name, restored, NULL ) )
+			{
+				m.madeIn = restored.madeIn;
+				m.customScale = restored.customScale;
+				m.turn = restored.turn;
+				idStr message;
+				if( !DoImport( m, message, false, true ) )
+				{
+					// the file it came from has gone: the settings are back, and a glTF reads them itself
+					Activity( message );
+					ReloadInEngine( m, false, idStrList(), true );
+				}
+				any = true;
+			}
+		}
+		if( ragdoll && !settings && HasRagdollFiles( m.name ) )
+		{
+			declManager->ReloadFile( RagdollAFFile( m.name ), true );
+			declManager->ReloadFile( RagdollDefFile( m.name ), true );
+			any = true;
+		}
+	}
+	return any;
 }
 
 void Refresh()

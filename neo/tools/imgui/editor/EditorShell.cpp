@@ -37,6 +37,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorMaterials.h"
 #include "EditorSounds.h"
 #include "EditorRules.h"
+#include "EditorLevels.h"
 #include "EditorGraph.h"
 #include "EditorGraphView.h"
 #include "EditorScript.h"
@@ -105,7 +106,13 @@ static bool			openNewMapPopup = false;
 
 static idStrList	mapList;
 static bool			mapListDirty = true;
-static int			selectedMap = -1;
+static idStr		selectedLevel;				// in Content > Levels
+static int			levelMoveFrom = -1;			// what was asked for while its lists were drawn
+static int			levelMoveTo = 0;
+static idStr		levelAdd;
+static idStr		levelRemove;
+static char			levelTitleBuffer[128];
+static void			RefreshMapList();
 
 static char			outlinerFilter[64] = "";
 static char			materialFilter[64] = "textures/";
@@ -381,7 +388,8 @@ enum buildThen_t
 {
 	BUILD_THEN_NOTHING,
 	BUILD_THEN_PLAY,		// start playing it
-	BUILD_THEN_RELOAD		// Play is paused: reload the level around the player
+	BUILD_THEN_RELOAD,		// Play is paused: reload the level around the player
+	BUILD_THEN_NEXT			// the game goes on to it: open it here too, and go
 };
 
 idCVar editor_buildInProcess( "editor_buildInProcess", "0", CVAR_SYSTEM | CVAR_BOOL | CVAR_ARCHIVE | CVAR_NOCHEAT, "compile levels inside the editor (it freezes meanwhile) instead of with the rbdmap program" );
@@ -410,6 +418,8 @@ static bool			buildLeaked = false;		// the last build found a leak
 
 static void StartLevel( const char* mapName );
 static void ReloadAtPlayer();
+static int			modelViewRebuild = 0;			// frames left to rebuild the view after models reload
+static void GoOnToLevel( const char* mapName );
 
 static bool BuildRunning()
 {
@@ -606,7 +616,8 @@ static void StartBuild( const char* mapName, buildThen_t then )
 	{
 		// the old way: dmap runs inside the editor, which waits for it
 		common->Printf( "Editor: compiling %s inside the editor\n", mapName );
-		cmdSystem->BufferCommandText( CMD_EXEC_APPEND, va( "dmap %s\n", mapName ) );
+		// going on to it happens at once, so then it has to be built by now
+		cmdSystem->BufferCommandText( then == BUILD_THEN_NEXT ? CMD_EXEC_NOW : CMD_EXEC_APPEND, va( "dmap %s\n", mapName ) );
 		buildThen = BUILD_THEN_NOTHING;
 		if( then == BUILD_THEN_PLAY )
 		{
@@ -615,6 +626,10 @@ static void StartBuild( const char* mapName, buildThen_t then )
 		else if( then == BUILD_THEN_RELOAD )
 		{
 			ReloadAtPlayer();
+		}
+		else if( then == BUILD_THEN_NEXT )
+		{
+			GoOnToLevel( mapName );
 		}
 		return;
 	}
@@ -1440,6 +1455,13 @@ static void BuildUpdate()
 			ReloadAtPlayer();
 		}
 	}
+	else if( then == BUILD_THEN_NEXT )
+	{
+		if( IsPlaying() )
+		{
+			GoOnToLevel( buildMap );
+		}
+	}
 	else
 	{
 		Status( buildProblems.Num() > 0 ? "Built, with warnings (see Problems)" : va( "Built in %d s", buildSeconds ) );
@@ -1498,9 +1520,121 @@ static void OpenMap( const char* mapName )
 	}
 }
 
+/*
+	Playing on to the next level
+
+	When the level being played sends the player to another one, the editor opens that one
+	too, so Pause, live edits and Problems are about the level on screen. One that hasn't been
+	built is built first, with the game paused.
+*/
+
+static void GoOnToLevel( const char* mapName )
+{
+	const idStr name = mapName;		// may be the build's own copy, which opening changes
+	OpenMap( name );
+	if( !document.IsOpen() || name.Icmp( document.Name() ) != 0 )
+	{
+		return;
+	}
+	common->Printf( "Editor: playing on to %s\n", name.c_str() );
+	playStarting = true;
+	playPaused = false;
+	playReloading = true;
+	playReloadTime = Sys_Milliseconds();
+	playTeleportPending = false;
+	liveSessionActive = false;
+	liveGeometryChanged = false;
+	liveChanges.Clear();
+	heavyLevel = name;
+	Profiler::StartPlay();
+	view.ClearOutlines();
+	FocusGame();
+	Help::Event( "play.next" );
+	cmdSystem->BufferCommandText( CMD_EXEC_INSERT, va( "moveToMap %s\n", name.c_str() ) );
+}
+
+// "editorNextLevel <level>": what GoingToLevel asks for, between frames
+static void EditorNextLevel_f( const idCmdArgs& args )
+{
+	if( args.Argc() != 2 || !IsPlaying() )
+	{
+		common->Printf( "usage: editorNextLevel <level>, while playing\n" );
+		return;
+	}
+	const idStr name = args.Argv( 1 );
+	if( !Levels::Exists( name ) )
+	{
+		PausePlay();
+		common->Printf( "Editor: the game goes on to %s, which isn't there\n", name.c_str() );
+		Status( va( "The game goes on to the level %s, which isn't there. Paused here instead.", name.c_str() ) );
+		return;
+	}
+	if( LevelNeedsBuild( name ) )
+	{
+		PausePlay();
+		StartBuild( name, BUILD_THEN_NEXT );
+		Status( va( "Building %s, the next level. The game goes on when it's done.", Levels::Name( name ).c_str() ) );
+		return;
+	}
+	GoOnToLevel( name );
+}
+
+bool GoingToLevel( const char* map )
+{
+	// only the level that's open and played from here; anything else is the game's own business
+	if( !IsEditorMode() || !document.IsOpen() || heavyLevel.Icmp( document.Name() ) != 0 || IsEditingPiece() )
+	{
+		return false;
+	}
+	idStr name = map;
+	name.BackSlashesToSlashes();
+	name.StripLeadingOnce( "maps/" );
+	name.StripFileExtension();
+	cmdSystem->BufferCommandText( CMD_EXEC_INSERT, va( "editorNextLevel \"%s\"\n", name.c_str() ) );
+	return true;
+}
+
+void GameOver()
+{
+	if( IsEditorMode() )
+	{
+		common->Printf( "Editor: the game was played to its end\n" );
+		Status( "That was the last level: the game is over. Players go back to the menu here." );
+		Help::Event( "play.over" );
+	}
+}
+
+// the whole game, from its first level
+static void PlayWholeGame()
+{
+	if( IsPlaying() )
+	{
+		return;
+	}
+	const idList<LevelOrder::level_t>& order = Levels::Order();
+	if( order.Num() == 0 || !Levels::Exists( order[0].map ) )
+	{
+		Status( order.Num() == 0 ? "No levels in your game yet: add one in Content > Levels" : va( "The first level, %s, isn't there", order[0].map.c_str() ) );
+		return;
+	}
+	const idStr first = order[0].map;
+	if( !document.IsOpen() || first.Icmp( document.Name() ) != 0 )
+	{
+		OpenMap( first );
+	}
+	if( document.IsOpen() && first.Icmp( document.Name() ) == 0 )
+	{
+		PlayDocument( false );
+	}
+}
+
 static void EditorPlay_f( const idCmdArgs& args )
 {
-	if( args.Argc() > 1 && idStr::Icmp( args.Argv( 1 ), "anyway" ) == 0 )
+	if( args.Argc() > 1 && idStr::Icmp( args.Argv( 1 ), "game" ) == 0 )
+	{
+		PlayWholeGame();
+	}
+	else if( args.Argc() > 1 && idStr::Icmp( args.Argv( 1 ), "anyway" ) == 0 )
 	{
 		playWithErrors = true;
 		PlayDocument();
@@ -2080,10 +2214,6 @@ static void RefreshMapList()
 		fileSystem->FreeFileList( files );
 	}
 
-	if( selectedMap >= mapList.Num() )
-	{
-		selectedMap = -1;
-	}
 
 	mapListDirty = false;
 }
@@ -2510,6 +2640,8 @@ static bool IsValidMapName( const char* name )
 	return strstr( name, ".." ) == NULL;
 }
 
+static bool mapInGame = false;
+
 static void DrawMapNameDialog( const char* title, bool& openRequest, bool isNewMap )
 {
 	if( openRequest )
@@ -2517,6 +2649,9 @@ static void DrawMapNameDialog( const char* title, bool& openRequest, bool isNewM
 		ImGui::OpenPopup( title );
 		openRequest = false;
 		idStr::Copynz( mapNameBuffer, isNewMap ? "mymap" : document.Name(), sizeof( mapNameBuffer ) );
+		// a project's levels are its game's; a mod adds to a game that has its own, so it's asked for
+		const char* project = cvarSystem->GetCVarString( "fs_game" );
+		mapInGame = project[0] != '\0' && ( Levels::Order().Num() > 0 || GameLibrary::ProjectGame( project ) == GAME_KIND_COUNT );
 	}
 
 	ImGui::SetNextWindowSize( ImVec2( 420, 0 ), ImGuiCond_Appearing );
@@ -2539,6 +2674,11 @@ static void DrawMapNameDialog( const char* title, bool& openRequest, bool isNewM
 	{
 		ImGui::TextColored( ImVec4( 1.0f, 0.6f, 0.3f, 1.0f ), "Use letters, numbers, -, _ and / only." );
 	}
+	if( isNewMap )
+	{
+		ImGui::Checkbox( "Part of the game", &mapInGame );
+		UI::Tip( "Players come to it after your other levels. Change the order in Content > Levels." );
+	}
 
 	ImGui::Separator();
 	ImGui::BeginDisabled( !valid );
@@ -2555,6 +2695,10 @@ static void DrawMapNameDialog( const char* title, bool& openRequest, bool isNewM
 			view.camera.origin.Set( -384, 0, 160 );
 			view.camera.yaw = 0.0f;
 			view.camera.pitch = 15.0f;
+			if( mapInGame )
+			{
+				Levels::Add( mapNameBuffer, -1, false );
+			}
 			Status( va( "Created %s", mapNameBuffer ) );
 		}
 		else if( document.SaveAs( mapNameBuffer ) )
@@ -4501,8 +4645,69 @@ static bool DrawDoValue( Rules::do_t& d, int line )
 			}
 			break;
 		}
-		case Rules::ARG_TEXT:
 		case Rules::ARG_LEVEL:
+		{
+			const bool next = d.arg.Icmp( Rules::NEXT_LEVEL ) == 0;
+			const bool missing = !next && !Levels::Exists( d.arg );
+			const idStr shown = next ? idStr( "The next level" ) : d.arg.Length() > 0 ? Levels::Name( d.arg ) : idStr( "Pick a level" );
+			if( missing )
+			{
+				ImGui::PushStyleColor( ImGuiCol_Text, UI::Warn() );
+			}
+			const bool opened = ImGui::BeginCombo( "##level", shown );
+			if( missing )
+			{
+				ImGui::PopStyleColor();
+			}
+			UI::Mark( "rule_level" );
+			if( !opened )
+			{
+				if( missing && d.arg.Length() > 0 )
+				{
+					UI::Tip( va( "There's no level called %s.", d.arg.c_str() ) );
+				}
+				break;
+			}
+			if( mapListDirty )
+			{
+				RefreshMapList();
+			}
+			if( ImGui::Selectable( ICON_PLAY "  The next level", next ) )
+			{
+				d.arg = Rules::NEXT_LEVEL;
+				changed = true;
+			}
+			UI::Tip( "Whichever level comes after this one in your game. After the last one, the game is over." );
+			ImGui::Separator();
+			const idList<LevelOrder::level_t>& order = Levels::Order();
+			for( int i = 0; i < order.Num(); i++ )
+			{
+				if( ImGui::Selectable( va( "%d  %s##order%d", i + 1, Levels::Name( order[i].map ).c_str(), i ), d.arg.Icmp( order[i].map ) == 0 ) )
+				{
+					d.arg = order[i].map;
+					changed = true;
+				}
+			}
+			if( order.Num() > 0 )
+			{
+				ImGui::Separator();
+			}
+			for( int i = 0; i < mapList.Num(); i++ )
+			{
+				if( Levels::Find( mapList[i] ) >= 0 )
+				{
+					continue;
+				}
+				if( ImGui::Selectable( va( "%s##other%d", mapList[i].c_str(), i ), d.arg.Icmp( mapList[i] ) == 0 ) )
+				{
+					d.arg = mapList[i];
+					changed = true;
+				}
+			}
+			ImGui::EndCombo();
+			break;
+		}
+		case Rules::ARG_TEXT:
 		case Rules::ARG_KEYVAL:
 		{
 			// typed text is kept per line while it's typed, and goes in when the field is left
@@ -5675,6 +5880,178 @@ static const idList<ThingGroup>& ThingGroups()
 	return groups;
 }
 
+/*
+	Content > Levels: the game's levels in the order they're played, then the others
+*/
+
+// a small button at the right end of the row just drawn; from the right, 0 is the last
+static bool RowButton( const char* id, const char* icon, const char* tip, int fromRight )
+{
+	const float size = ImGui::GetFrameHeight();
+	ImGui::SameLine( Max( 0.0f, ImGui::GetWindowContentRegionMax().x - ( fromRight + 1 ) * ( size + 4.0f * UI::Scale() ) ) );
+	return UI::IconButton( id, icon, tip );
+}
+
+static void DrawLevelRow( const char* map, int place )
+{
+	// copied: a change to the list below may move what map points to
+	const idStr name = map;
+	const bool isOpen = document.IsOpen() && name.Icmp( document.Name() ) == 0;
+	const bool there = place < 0 || Levels::Exists( name );
+	ImGui::PushID( name );
+
+	const ImVec2 at = ImGui::GetCursorPos();
+	if( !there )
+	{
+		ImGui::PushStyleColor( ImGuiCol_Text, UI::Warn() );
+	}
+	const idStr label = place >= 0 ? va( "%d   %s", place + 1, Levels::Name( name ).c_str() ) : va( ICON_MAP_FILE "  %s", name.c_str() );
+	const bool clicked = ImGui::Selectable( va( "%s##row", label.c_str() ), isOpen || selectedLevel.Icmp( name ) == 0,
+											ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap, ImVec2( 0.0f, ImGui::GetFrameHeight() ) );
+	if( !there )
+	{
+		ImGui::PopStyleColor();
+	}
+	if( clicked )
+	{
+		selectedLevel = name;
+		if( ImGui::IsMouseDoubleClicked( ImGuiMouseButton_Left ) && !isOpen && there )
+		{
+			OpenMap( name );
+		}
+	}
+	if( place >= 0 )
+	{
+		UI::Tip( there ? va( "%s\nDrag it up or down to change when it's played.", name.c_str() ) : va( "%s isn't there any more. Take it out of the game, or make it again with New level.", name.c_str() ) );
+		if( ImGui::BeginDragDropSource( ImGuiDragDropFlags_SourceNoDisableHover ) )
+		{
+			ImGui::SetDragDropPayload( "LEVEL_ORDER", &place, sizeof( place ) );
+			ImGui::TextUnformatted( Levels::Name( name ) );
+			ImGui::EndDragDropSource();
+		}
+		if( ImGui::BeginDragDropTarget() )
+		{
+			const ImGuiPayload* payload = ImGui::AcceptDragDropPayload( "LEVEL_ORDER" );
+			if( payload != NULL && payload->DataSize == sizeof( int ) )
+			{
+				levelMoveFrom = *( const int* )payload->Data;
+				levelMoveTo = place;
+			}
+			ImGui::EndDragDropTarget();
+		}
+	}
+	const ImVec2 after = ImGui::GetCursorPos();
+	ImGui::SetCursorPos( ImVec2( at.x, at.y ) );
+	ImGui::Dummy( ImVec2( 0.0f, ImGui::GetFrameHeight() ) );
+
+	if( place >= 0 )
+	{
+		if( RowButton( "leveltitle", ICON_SETTINGS, "Name it: what players see while it loads, and in their saved games", 1 ) )
+		{
+			idStr::Copynz( levelTitleBuffer, Levels::Order()[place].title.c_str(), sizeof( levelTitleBuffer ) );
+			ImGui::OpenPopup( "##leveltitle" );
+		}
+		if( ImGui::BeginPopup( "##leveltitle" ) )
+		{
+			ImGui::TextUnformatted( "The level's name" );
+			ImGui::SetNextItemWidth( 260.0f * UI::Scale() );
+			if( ImGui::IsWindowAppearing() )
+			{
+				ImGui::SetKeyboardFocusHere();
+			}
+			const bool enter = ImGui::InputTextWithHint( "##title", "The Harbour", levelTitleBuffer, sizeof( levelTitleBuffer ), ImGuiInputTextFlags_EnterReturnsTrue );
+			Hint( "Players see it while the level loads and in their saved games." );
+			if( ImGui::Button( "Done" ) || enter )
+			{
+				Levels::SetTitle( name, levelTitleBuffer );
+				ImGui::CloseCurrentPopup();
+			}
+			ImGui::EndPopup();
+		}
+		if( RowButton( "levelout", ICON_CLOSE, "Take it out of the game. The level itself stays.", 0 ) )
+		{
+			levelRemove = name;
+		}
+	}
+	else if( RowButton( "leveladd", ICON_PLUS, "Add it to your game, after the levels already in it", 0 ) )
+	{
+		levelAdd = name;
+	}
+	if( isOpen )
+	{
+		const float size = ImGui::GetFrameHeight();
+		const float width = ImGui::CalcTextSize( "open" ).x;
+		ImGui::SameLine( Max( 0.0f, ImGui::GetWindowContentRegionMax().x - ( place >= 0 ? 2 : 1 ) * ( size + 4.0f * UI::Scale() ) - width - 12.0f * UI::Scale() ) );
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextDisabled( "open" );
+	}
+	ImGui::SetCursorPos( after );
+	ImGui::PopID();
+}
+
+static void DrawLevelLists()
+{
+	levelMoveFrom = -1;
+	levelAdd.Clear();
+	levelRemove.Clear();
+
+	const int inGame = Levels::Order().Num();
+	ImGui::AlignTextToFramePadding();
+	ImGui::TextUnformatted( "Your game, in order" );
+	if( inGame > 0 )
+	{
+		ImGui::SameLine();
+		if( ImGui::Button( ICON_PLAY "  Play the game" ) )
+		{
+			PlayWholeGame();
+		}
+		UI::Tip( "Play from the first level, as players will" );
+	}
+	else
+	{
+		Hint( "Add levels here in the order they're played: the + beside a level. Then a Go to level card can go to the next one, and New game in the menu starts with the first." );
+	}
+	for( int i = 0; i < inGame; i++ )
+	{
+		DrawLevelRow( Levels::Order()[i].map, i );
+	}
+
+	bool any = false;
+	for( int i = 0; i < mapList.Num(); i++ )
+	{
+		if( Levels::Find( mapList[i] ) >= 0 )
+		{
+			continue;
+		}
+		if( !any )
+		{
+			any = true;
+			ImGui::Spacing();
+			ImGui::Separator();
+			ImGui::TextUnformatted( inGame > 0 ? "Other levels" : "Levels" );
+		}
+		DrawLevelRow( mapList[i], -1 );
+	}
+	if( mapList.Num() == 0 )
+	{
+		Hint( "No levels in this project yet." );
+	}
+
+	// changes wait until the lists are drawn
+	if( levelMoveFrom >= 0 )
+	{
+		Levels::Move( levelMoveFrom, levelMoveTo );
+	}
+	if( levelRemove.Length() > 0 )
+	{
+		Levels::Remove( levelRemove );
+	}
+	if( levelAdd.Length() > 0 && Levels::Add( levelAdd ) )
+	{
+		Help::Event( "level.added" );
+	}
+}
+
 static void DrawContentBrowser()
 {
 	if( !ImGui::Begin( WINDOW_CONTENT_BROWSER, &showContentBrowser ) )
@@ -5710,26 +6087,7 @@ static void DrawContentBrowser()
 			Hint( "Double-click a level to open it." );
 
 			ImGui::BeginChild( "maps" );
-			for( int i = 0; i < mapList.Num(); i++ )
-			{
-				const bool isOpen = document.IsOpen() && mapList[i].Icmp( document.Name() ) == 0;
-				if( ImGui::Selectable( va( ICON_MAP_FILE "  %s##map%d", mapList[i].c_str(), i ), selectedMap == i || isOpen, ImGuiSelectableFlags_AllowDoubleClick ) )
-				{
-					selectedMap = i;
-					if( ImGui::IsMouseDoubleClicked( ImGuiMouseButton_Left ) && !isOpen )
-					{
-						OpenMap( mapList[i].c_str() );
-					}
-				}
-				if( isOpen )
-				{
-					RowType( "open" );
-				}
-			}
-			if( mapList.Num() == 0 )
-			{
-				Hint( "No levels in this project yet." );
-			}
+			DrawLevelLists();
 			ImGui::EndChild();
 			ImGui::EndTabItem();
 		}
@@ -8354,6 +8712,14 @@ static void PieceFileWritten( const char* relativePath, bool existedBefore, cons
 // undo or redo put piece files back: what was read from them is out of date
 static void PieceFilesRestored()
 {
+	if( document.restoredFiles.FindIndex( LevelOrder::FILE_NAME ) >= 0 )
+	{
+		Levels::FilesRestored();
+	}
+	if( Import::FilesRestored( document.restoredFiles ) )
+	{
+		modelViewRebuild = 3;
+	}
 	ForgetAllPrefabs();
 	pieceListDirty = true;
 	MaterialFilesRestored();
@@ -8404,6 +8770,15 @@ static void SyncPiecesOnOpen()
 	if( !document.IsOpen() )
 	{
 		return;
+	}
+	bool pieces = false;
+	for( int i = 1; i < document.Map()->GetNumEntities() && !pieces; i++ )
+	{
+		pieces = IsPrefabAnchor( document.Map()->GetEntity( i ) );
+	}
+	if( !pieces )
+	{
+		return;		// keeping a copy of a big level for undo takes a second
 	}
 	document.BeginChange( "Update pieces" );
 	const int changed = SyncPrefabs( document.Map() );
@@ -8892,7 +9267,6 @@ static bool			modelImportRequest = false;
 static char			modelImportPath[1024] = "";
 static bool			modelImportPlace = true;
 static idStr		modelImportError;
-static int			modelViewRebuild = 0;			// frames left to rebuild the view after models reload
 static idStr		modelDropPending;				// a dropped file waiting for the mouse to be over the view
 static idStr		soundDropPending;
 
@@ -9213,23 +9587,120 @@ static void DrawModelTiles()
 	}
 }
 
+/*
+	A model's settings (its size, turn and ragdoll) are files of the project, so undo has to
+	put those back; Import::FilesRestored then brings the model in again to match them.
+*/
+struct modelFile_t
+{
+	idStr	path;
+	bool	existed;
+	idStr	text;
+};
+
+static bool ReadTextFile( const char* path, idStr& text )
+{
+	char* buffer = NULL;
+	text.Clear();
+	if( fileSystem->ReadFile( path, ( void** )&buffer ) < 0 || buffer == NULL )
+	{
+		return false;
+	}
+	text = buffer;
+	fileSystem->FreeFile( buffer );
+	return true;
+}
+
+static void ModelFilesBefore( const char* name, idList<modelFile_t>& files )
+{
+	idStrList paths;
+	Import::SettingsFiles( name, paths );
+	for( int i = 0; i < paths.Num(); i++ )
+	{
+		modelFile_t& file = files.Alloc();
+		file.path = paths[i];
+		file.existed = ReadTextFile( file.path, file.text );
+	}
+}
+
+// into the change that's open: true when any of them changed
+static bool ModelFilesAfter( const idList<modelFile_t>& files )
+{
+	bool any = false;
+	for( int i = 0; i < files.Num(); i++ )
+	{
+		idStr now;
+		if( ReadTextFile( files[i].path, now ) && ( !files[i].existed || now.Cmp( files[i].text ) != 0 ) )
+		{
+			document.RecordFileWrite( files[i].path, files[i].existed, files[i].text, now );
+			any = true;
+		}
+	}
+	return any;
+}
+
+static bool FinishModelSetting( const idList<modelFile_t>& files, bool ok, const char* message )
+{
+	if( ok && ModelFilesAfter( files ) )
+	{
+		document.EndChange();
+	}
+	else
+	{
+		document.CancelChange();
+	}
+	Status( message );
+	modelViewRebuild = 3;
+	return ok;
+}
+
+static bool SetModelMadeIn( const char* modelName, Import::madeIn_t madeIn, float customScale )
+{
+	const idStr name = modelName;
+	idStr message;
+	idList<modelFile_t> files;
+	document.BeginChange( "Model size" );
+	ModelFilesBefore( name, files );
+	const bool ok = Import::SetMadeIn( name, madeIn, customScale, message );
+	common->Printf( "%s\n", message.c_str() );
+	Help::Event( "model.size" );
+	return FinishModelSetting( files, ok, message );
+}
+
+static bool SetModelTurn( const char* modelName, float degrees )
+{
+	const idStr name = modelName;
+	idStr message;
+	idList<modelFile_t> files;
+	document.BeginChange( "Turn the model" );
+	ModelFilesBefore( name, files );
+	const bool ok = Import::SetTurn( name, degrees, message );
+	common->Printf( "%s\n", message.c_str() );
+	return FinishModelSetting( files, ok, message );
+}
+
 // the Model card, for things showing a model file
 // make a model's thing a ragdoll, or a plain model again
 static bool SetRagdoll( idMapEntity* ent, const Import::model_t* m, bool on )
 {
 	idStr message;
 	const idStr name = m->name;
+	document.BeginChange( on ? "Make ragdoll" : "Not a ragdoll" );
+	idList<modelFile_t> files;
+	ModelFilesBefore( name, files );
 	if( on && !Import::MakeRagdoll( name, message ) )
 	{
+		document.CancelChange();
 		Status( message );
 		return false;
 	}
 	m = Import::FindByName( name );		// MakeRagdoll may have updated the model list
 	if( m == NULL )
 	{
+		document.CancelChange();
 		return false;
 	}
-	document.BeginChange( on ? "Make ragdoll" : "Not a ragdoll" );
+	ModelFilesAfter( files );
 	if( on )
 	{
 		ent->epairs.Set( "classname", Import::RagdollClass( m->name ) );
@@ -9292,19 +9763,12 @@ static void DrawModelCard( idMapEntity* ent )
 		{
 			if( ImGui::Selectable( Import::MadeInLabel( ( Import::madeIn_t )i ), m->madeIn == i ) )
 			{
-				idStr message;
-				Import::SetMadeIn( m->name, ( Import::madeIn_t )i, 0.0f, message );
-				Status( message );
-				modelViewRebuild = 3;
-				Help::Event( "model.size" );
+				SetModelMadeIn( m->name, ( Import::madeIn_t )i, 0.0f );
 			}
 		}
 		if( ImGui::Selectable( Import::MadeInLabel( Import::MADE_IN_CUSTOM ), m->madeIn == Import::MADE_IN_CUSTOM ) )
 		{
-			idStr message;
-			Import::SetMadeIn( m->name, Import::MADE_IN_CUSTOM, Import::MadeInScale( m->madeIn, m->customScale ), message );
-			Status( message );
-			modelViewRebuild = 3;
+			SetModelMadeIn( m->name, Import::MADE_IN_CUSTOM, Import::MadeInScale( m->madeIn, m->customScale ) );
 		}
 		ImGui::EndCombo();
 	}
@@ -9323,11 +9787,7 @@ static void DrawModelCard( idMapEntity* ent )
 		ImGui::DragFloat( "##customscale", &customScale, 0.05f, 0.001f, 10000.0f, "%.3f units per model unit" );
 		if( ImGui::IsItemDeactivatedAfterEdit() )
 		{
-			idStr message;
-			Import::SetMadeIn( m->name, Import::MADE_IN_CUSTOM, customScale, message );
-			Status( message );
-			modelViewRebuild = 3;
-			Help::Event( "model.size" );
+			SetModelMadeIn( m->name, Import::MADE_IN_CUSTOM, customScale );
 		}
 	}
 
@@ -9335,19 +9795,13 @@ static void DrawModelCard( idMapEntity* ent )
 	UI::FieldLabel( "Turn" );
 	if( ImGui::Button( ICON_TURN_LEFT "##modelturnleft" ) )
 	{
-		idStr message;
-		Import::SetTurn( m->name, m->turn + 90.0f, message );
-		Status( message );
-		modelViewRebuild = 3;
+		SetModelTurn( m->name, m->turn + 90.0f );
 	}
 	UI::Tip( "Turn the model itself a quarter left (every copy). To turn just this one, use Facing above." );
 	ImGui::SameLine();
 	if( ImGui::Button( ICON_TURN_RIGHT "##modelturnright" ) )
 	{
-		idStr message;
-		Import::SetTurn( m->name, m->turn - 90.0f, message );
-		Status( message );
-		modelViewRebuild = 3;
+		SetModelTurn( m->name, m->turn - 90.0f );
 	}
 	UI::Tip( "Turn the model itself a quarter right (every copy)" );
 	ImGui::SameLine();
@@ -9607,9 +10061,7 @@ static void EditorImportSize_f( const idCmdArgs& args )
 	{
 		madeIn = Import::MADE_IN_INCHES;
 	}
-	Import::SetMadeIn( args.Argv( 1 ), madeIn, madeIn == Import::MADE_IN_CUSTOM ? atof( what ) : 0.0f, message );
-	modelViewRebuild = 3;
-	common->Printf( "%s\n", message.c_str() );
+	SetModelMadeIn( args.Argv( 1 ), madeIn, madeIn == Import::MADE_IN_CUSTOM ? atof( what ) : 0.0f );
 }
 
 static void EditorImportTurn_f( const idCmdArgs& args )
@@ -9619,10 +10071,7 @@ static void EditorImportTurn_f( const idCmdArgs& args )
 		common->Printf( "usage: editorImportTurn <model> <degrees>\n" );
 		return;
 	}
-	idStr message;
-	Import::SetTurn( args.Argv( 1 ), atof( args.Argv( 2 ) ), message );
-	modelViewRebuild = 3;
-	common->Printf( "%s\n", message.c_str() );
+	SetModelTurn( args.Argv( 1 ), atof( args.Argv( 2 ) ) );
 }
 
 static void EditorReimport_f( const idCmdArgs& args )
@@ -10959,6 +11408,23 @@ static void HandleShapeDrag()
 -------------------------------------------------------------------------------
 */
 
+// a big level goes into the view a part at a time: how far it has got
+static void DrawLoadingBanner( const ImGuiDockNode* central )
+{
+	if( !view.IsLoading() )
+	{
+		return;
+	}
+	const ImVec2 at( central->Pos.x + central->Size.x * 0.5f, central->Pos.y + central->Size.y * 0.5f );
+	if( BeginOverlay( "##loading_banner", at, ImVec2( 0.5f, 0.5f ), 10.0f * UI::Scale() ) )
+	{
+		ImGui::Text( ICON_MAP_FILE "  Opening %s", Levels::Name( document.Name() ).c_str() );
+		ImGui::ProgressBar( view.LoadingProgress(), ImVec2( 300.0f * UI::Scale(), 8.0f * UI::Scale() ), "" );
+		ImGui::TextDisabled( "%s", view.LoadingStage() );
+	}
+	EndOverlay();
+}
+
 static void DrawViewOverlay()
 {
 	ImGuiDockNode* central = ( dockspaceId != 0 ) ? ImGui::DockBuilderGetCentralNode( dockspaceId ) : NULL;
@@ -10971,6 +11437,7 @@ static void DrawViewOverlay()
 	DrawContextBar();
 	DrawPieceEditBanner( central );
 	DrawLiveBanner( central );
+	DrawLoadingBanner( central );
 	DrawProblemMarkers( central );
 	Help::DrawLessonStrip( ImVec2( central->Pos.x + central->Size.x, central->Pos.y ) );
 }
@@ -12436,16 +12903,21 @@ static void WorstOf( idList<int>& list, int index, int severity )
 	}
 }
 
+static void ClearProblems()
+{
+	problems.Clear();
+	entityProblem.Clear();
+	entityProblemOwn.Clear();
+	worldProblem.Clear();
+	problemErrors = problemWarnings = problemNotes = 0;
+	problemsLevel.Clear();
+}
+
 static void RefreshProblems( bool force )
 {
 	if( !document.IsOpen() )
 	{
-		problems.Clear();
-		entityProblem.Clear();
-		entityProblemOwn.Clear();
-		worldProblem.Clear();
-		problemErrors = problemWarnings = problemNotes = 0;
-		problemsLevel.Clear();
+		ClearProblems();
 		return;
 	}
 	const int now = Sys_Milliseconds();
@@ -12515,6 +12987,11 @@ static void RefreshProblems( bool force )
 	Assets::Check( problems, false );
 	// the level's script: the last check's error, cards running functions it lacks (decision record 0009)
 	Script::AddProblems( map, problems );
+	// where the player goes from here
+	if( !isPiece )
+	{
+		Levels::AddProblems( map, document.Name(), problems );
+	}
 	// the GUIs it uses: the HUD and its Screens (decision record 0010, 3.9f2)
 	GuiCheck::AddLevelProblems( map, problems );
 	// the heavy places found the last time this level was played
@@ -12684,6 +13161,8 @@ static idStr FixLabel( const Problems::problem_t& p )
 {
 	switch( p.fix )
 	{
+		case Problems::FIX_ADD_TO_GAME:
+			return ICON_PLUS "  Add to the game";
 		case Problems::FIX_ADD_START:
 			return ICON_PLUS "  Add a player start";
 		case Problems::FIX_MODEL_NAME:
@@ -12823,6 +13302,8 @@ static bool ApplyFix( const Problems::problem_t problem )		// a copy: fixing cha
 	idMapEntity* ent = ProblemEntityValid( problem ) ? map->GetEntity( problem.where.entity ) : NULL;
 	switch( problem.fix )
 	{
+		case Problems::FIX_ADD_TO_GAME:
+			return Levels::Add( document.Name() );
 		case Problems::FIX_ADD_START:
 			PlaceThing( "info_player_start" );
 			break;
@@ -14576,6 +15057,10 @@ static void EditorRule_f( const idCmdArgs& args )
 	if( Rules::DoArg( d.kind ) != Rules::ARG_NONE && args.Argc() > at && idStr::Icmp( args.Argv( at ), "after" ) != 0 && idStr::Icmp( args.Argv( at ), "times" ) != 0 )
 	{
 		d.arg = args.Argv( at++ );
+		if( d.kind == Rules::DO_LEVEL && d.arg.Icmp( "next" ) == 0 )
+		{
+			d.arg = Rules::NEXT_LEVEL;	// the console would split it at the *
+		}
 	}
 	while( args.Argc() > at + 1 )
 	{
@@ -14943,6 +15428,8 @@ static void EditorScriptStep_f( const idCmdArgs& args )
 	Script::DebugStep( idStr::Icmp( how, "into" ) == 0 ? 1 : ( idStr::Icmp( how, "over" ) == 0 ? 2 : ( idStr::Icmp( how, "out" ) == 0 ? 3 : 0 ) ) );
 }
 
+static int awaitFrames = 0;
+
 // editorScriptAwait [seconds]: holds the commands after it until a script stops (for tests: how many
 // frames that takes depends on how fast they're drawn)
 static void EditorScriptAwait_f( const idCmdArgs& args )
@@ -14959,6 +15446,39 @@ static void EditorScriptAwait_f( const idCmdArgs& args )
 		return;
 	}
 	cmdSystem->BufferCommandText( CMD_EXEC_INSERT, va( "wait 1\neditorScriptAwait 0 %d\n", until ) );
+}
+
+// editorAwait view|stopped|<level> [seconds]: holds the commands after it until a big level is all in the
+// view, Play has stopped, or that level is being played with the player in (for tests, as above)
+static void EditorAwait_f( const idCmdArgs& args )
+{
+	const idStr what = args.Argv( 1 );
+	const int now = Sys_Milliseconds();
+	const int until = args.Argc() > 3 ? atoi( args.Argv( 3 ) ) : now + 1000 * ( args.Argc() > 2 ? atoi( args.Argv( 2 ) ) : 60 );
+	bool done = false;
+	if( what == "view" )
+	{
+		done = !view.IsLoading() && awaitFrames > 0;	// a level just opened starts going in at the next frame
+	}
+	else if( what == "stopped" )
+	{
+		done = !IsPlaying();
+	}
+	else
+	{
+		done = session != NULL && session->GetState() == idSession::INGAME && !playReloading && game != NULL && game->IsInGame() && gameEdit->PlayerIsValid() && heavyLevel.Icmp( what ) == 0;
+	}
+	awaitFrames = done ? 0 : awaitFrames + 1;
+	if( done )
+	{
+		return;
+	}
+	if( now >= until )
+	{
+		common->Printf( "await: no %s in time\n", what.c_str() );
+		return;
+	}
+	cmdSystem->BufferCommandText( CMD_EXEC_INSERT, va( "wait 2\neditorAwait %s 0 %d\n", what.c_str(), until ) );
 }
 
 // editorScriptWatch <name>: a name's value as the stopped script sees it (or a $thing)
@@ -15178,9 +15698,12 @@ static void RegisterProblemCommands()
 	cmdSystem->AddCommand( "editorScriptSave", EditorScriptSave_f, CMD_FL_SYSTEM, "saves the Script panel's files and checks the level's script" );
 	cmdSystem->AddCommand( "editorScriptBreak", EditorScriptBreak_f, CMD_FL_SYSTEM, "a breakpoint on or off: line [file]" );
 	cmdSystem->AddCommand( "editorScriptDebug", EditorScriptDebug_f, CMD_FL_SYSTEM, "prints where a stopped script is, its call stack and values" );
+	cmdSystem->AddCommand( "editorAwait", EditorAwait_f, CMD_FL_SYSTEM, "holds the commands after it until the view is ready, Play has stopped or a level is being played: editorAwait view|stopped|<level> [seconds]" );
 	cmdSystem->AddCommand( "editorScriptAwait", EditorScriptAwait_f, CMD_FL_SYSTEM, "holds the commands after it until a script or a GUI event stops at a breakpoint, or some seconds pass" );
 	Find::Init( CollectFind, Status );
 	cmdSystem->AddCommand( "editorAutosave", EditorAutosave_f, CMD_FL_SYSTEM, "copies unsaved work into the autosave folder now, and lists what could be brought back" );
+	cmdSystem->AddCommand( "editorNextLevel", EditorNextLevel_f, CMD_FL_SYSTEM, "opens a level and takes the game being played on to it: editorNextLevel <level>" );
+	Levels::RegisterCommands();
 	cmdSystem->AddCommand( "editorRecover", EditorRecover_f, CMD_FL_SYSTEM, "brings back a file's unsaved work: editorRecover maps/<level>.map" );
 	cmdSystem->AddCommand( "editorScriptStep", EditorScriptStep_f, CMD_FL_SYSTEM, "lets a stopped script go: run, into, over or out" );
 	cmdSystem->AddCommand( "editorScriptWatch", EditorScriptWatch_f, CMD_FL_SYSTEM, "prints a name's value as the stopped script sees it" );
@@ -15247,6 +15770,8 @@ static const findCommand_t findCommands[] =
 	{ "File", ICON_SAVE, "Save as", "copy rename level map", "", "level", []( const char* ) { openSaveAsPopup = true; }, false },
 	{ "File", ICON_BUILD, "Build", "compile dmap bake make playable", "Ctrl+B", "level", []( const char* ) { BuildDocument(); }, false },
 	{ "File", ICON_PLAY, "Play", "test run try start game", "F5", "level", []( const char* ) { PlayDocument(); }, true },
+	{ "File", ICON_PLAY, "Play the whole game", "test first level start campaign order", "", "", []( const char* ) { PlayWholeGame(); }, false },
+	{ "File", ICON_MAP_FILE, "Level order", "levels game campaign next sequence list", "", "", []( const char* ) { showContentBrowser = true; ImGui::SetWindowFocus( WINDOW_CONTENT_BROWSER ); }, false },
 	{ "File", ICON_PROJECT, "New project", "game create mod start", "", "", []( const char* ) { openNewProjectPopup = true; }, false },
 	{ "File", ICON_OPEN, "Open project", "game mod load switch", "", "", []( const char* ) { openProjectPopup = true; }, false },
 	{ "File", ICON_OPEN, "Bring in a model", "import blender mesh glb gltf fbx obj", "", "level", []( const char* ) { modelImportRequest = true; }, false },
@@ -16021,7 +16546,15 @@ void Draw( unsigned int mainDockSpaceId )
 	}
 	ModelsUpdate();
 	MaterialsUpdate();
-	RefreshProblems( false );
+	if( !view.IsLoading() )
+	{
+		RefreshProblems( false );
+	}
+	else if( problemsLevel.Icmp( document.Name() ) != 0 )
+	{
+		// the last level's are gone; this one's come when it's all in the view
+		ClearProblems();
+	}
 	document.afterChange = PieceAfterChange;
 	document.filesRestored = PieceFilesRestored;
 	prefabFileWritten = PieceFileWritten;

@@ -75,6 +75,7 @@ viewLight_t* R_SetLightDefViewLight( idRenderLightLocal* light )
 	// add to the view light chain
 	viewLight_t* vLight = ( viewLight_t* )R_ClearedFrameAlloc( sizeof( *vLight ), FRAME_ALLOC_VIEW_LIGHT );
 	vLight->lightDef = light;
+	vLight->noSpecular = light->parms.noSpecular;
 
 	// the scissorRect will be expanded as the light bounds is accepted into visible portal chains
 	// and the scissor will be reduced in R_AddSingleLight based on the screen space projection
@@ -108,6 +109,7 @@ viewEntity_t* R_SetEntityDefViewEntity( idRenderEntityLocal* def )
 
 	viewEntity_t* vModel = ( viewEntity_t* )R_ClearedFrameAlloc( sizeof( *vModel ), FRAME_ALLOC_VIEW_ENTITY );
 	vModel->entityDef = def;
+	vModel->xrayIndex = def->parms.xrayIndex;
 
 	// the scissorRect will be expanded as the model bounds is accepted into visible portal chains
 	// It will remain clear if the model is only needed for shadows.

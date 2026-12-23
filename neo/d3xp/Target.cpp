@@ -35,6 +35,8 @@ Invisible entities that affect other entities or the world when activated.
 #pragma hdrstop
 
 #include "Game_local.h"
+#include "framework/LevelOrder.h"
+#include "framework/GameMenu.h"
 
 /*
 ===============================================================================
@@ -205,6 +207,28 @@ void idTarget_EndLevel::Event_Activate( idEntity* activator )
 		return;
 	}
 
+	// Daedalus: on to the next level in the game's list, whatever it is now
+	if( spawnArgs.GetBool( LevelOrder::NEXT_KEY ) )
+	{
+		idStr next;
+		const bool listed = LevelOrder::Next( gameLocal.GetMapFileName(), next );
+		if( !listed )
+		{
+			next = spawnArgs.GetString( "nextMap" );	// what was next when the level was saved
+		}
+		if( next.Length() > 0 )
+		{
+			gameLocal.Printf( "Next level: %s\n", next.c_str() );
+			gameLocal.sessionCommand = "map " + next;
+		}
+		else
+		{
+			gameLocal.Printf( listed ? "That was the last level: the game is over\n" : "This level isn't in the game's list, so nothing comes next\n" );
+			gameLocal.sessionCommand = "gameOver";
+		}
+		return;
+	}
+
 	idPlayer* player = gameLocal.GetLocalPlayer();
 
 	const bool isTutorialMap = ( idStr::FindText( gameLocal.GetMapFileName(), "mars_city1" ) >= 0 ) ||
@@ -295,6 +319,12 @@ void idTarget_EndLevel::Event_Activate( idEntity* activator )
 					break;
 				}
 			}
+		}
+		if( !GameMenu::GameHasMenus() )
+		{
+			// no BFG Edition menus to show the ending in: back to the game's own menu
+			gameLocal.sessionCommand = "gameOver";
+			return;
 		}
 		gameLocal.Shell_SetGameComplete();
 		return;

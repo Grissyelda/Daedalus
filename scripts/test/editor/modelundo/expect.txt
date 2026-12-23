@@ -1,0 +1,17 @@
+# as it came: 1.85 m tall, facing as made
+Meters, turn 0, 1 materials, 0 pictures, 1 meshes, skinned, bounds -31.1 -7.5 -1.6 .. 31.1 1.6 71.3
+Centimeters, turn 90, 1 materials, 0 pictures, 1 meshes, skinned, bounds -0.0 -0.3 -0.0 .. 0.1 0.3 0.7
+Editor: undo put models/imported/figure/figure.import back
+# back a step at a time (the size alone after one redo)
+Editor: redo put models/imported/figure/figure.import back
+Centimeters, turn 0, 1 materials, 0 pictures, 1 meshes, skinned, bounds -0.3 -0.1 -0.0 .. 0.3 0.0 0.7
+ragdoll figure: 13 bodies, 12 joints
+# the ragdoll's files go with the change that made them, and come back with it
+Editor: undo removed af/imported_figure.af
+Editor: undo removed def/imported_figure.def
+Editor: redo put af/imported_figure.af back
+Editor: redo put def/imported_figure.def back
+!Couldn't make a ragdoll
+!Couldn't bring in
+!signal caught
+!Sys_Error

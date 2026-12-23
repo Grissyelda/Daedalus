@@ -83,6 +83,14 @@ public:
 		builtRevision = -1;
 	}
 
+	// a big level that was just opened goes in a part each frame, so the editor can show how far it is
+	bool			IsLoading() const
+	{
+		return loading != LOAD_DONE;
+	}
+	float			LoadingProgress() const;	// 0 to 1
+	const char*		LoadingStage() const;
+
 	// render the 3D view (fills the screen behind the editor panels)
 	void			Draw( const Document& doc );
 
@@ -180,7 +188,28 @@ private:
 	float			gridBuiltZ = 0.0f;
 	// focus: 0 all, 1 in the piece, 2 outside it; prims: only these primitives (NULL for all)
 	idRenderModel* 	BuildBrushModel( const idMapEntity* ent, int entityNum, int focus = 0, const idList<int>* prims = NULL, int chunk = -1 );
-	void			BuildLevelChunks( const idMapEntity* ent );
+	void			SortLevelChunks( const idMapEntity* ent );
+	void			BuildLevelChunk( const idMapEntity* ent, int chunk );
+	void			BuildEntity( const idMapFile* map, int entity );
+	void			LoadAreas( const Document& doc );
+	void			AllocInteractions();
+	void			LoadSome( const Document& doc );
+
+	enum loading_t
+	{
+		LOAD_DONE,
+		LOAD_START,			// nothing in yet: a frame to say so
+		LOAD_PARTS			// the level's brushes, then its lights and things
+	};
+	loading_t				loading = LOAD_DONE;
+	idList<int>				loadOrder;		// the entities still to go in, lights first
+	int						loadChunk = 0;
+	int						loadEntity = 0;
+	int						loadFrames = 0;
+	int						loadStartTime = 0;
+	int						loadLastTime = 0;
+	int						loadLongest = 0;	// the longest frame while it went in
+	idList<idList<int>>		chunkPrims;		// the level's brushes and curves, by the cube they're in
 
 	// the level's own brushes, in pieces of space, so a light only lights (and shadows) what's near it
 	idList<idRenderModel*>	chunkModels;

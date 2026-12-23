@@ -73,6 +73,11 @@ void	DrawOffscreen();
 // an error the game stopped on (common->Error): a script's goes to the Script panel and Problems
 void	NoteGameError( const char* message );
 
+// the game being played wants to go on to another level: true when the editor sees to it
+bool	GoingToLevel( const char* map );
+// it was played past its last level
+void	GameOver();
+
 // for the GUI panel (3.9b): Play running or paused; a Screen showing gui put in the level (at the
 // middle of the view, or on the surface at point facing normal); a thing's When/Do cards
 bool	IsPlayingLevel();
@@ -99,6 +104,11 @@ inline void	Draw( unsigned int ) {}
 inline void	DrawWorld() {}
 inline void	DrawOffscreen() {}
 inline void	NoteGameError( const char* ) {}
+inline bool	GoingToLevel( const char* )
+{
+	return false;
+}
+inline void	GameOver() {}
 
 #endif
 

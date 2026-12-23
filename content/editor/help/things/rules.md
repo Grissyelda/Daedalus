@@ -29,7 +29,7 @@ Click **Do...** and pick what to do. If it's done to a thing, click that thing i
 - **Hurt the player** a little, a lot, or to death.
 - **Give the player** health, armor, or a [key](things/pickups) by its name.
 - **Save a checkpoint**, so dying starts from here.
-- **Go to level**: ends this level and starts another.
+- **Go to level**: ends this level and starts another. **The next level** is whichever comes after this one in [your game](basics/levels-and-projects); after the last one, the game is over.
 
 Under each line, drag **at once** to wait some seconds first, and **every time** to do it only the 2nd, 3rd... time. Click a name to go to that thing; the cross takes the line away.
 

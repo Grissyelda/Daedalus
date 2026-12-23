@@ -161,6 +161,7 @@ public:
 	virtual					~idRenderWorldLocal();
 
 	virtual	bool			InitFromMap( const char* mapName );
+	bool					ReadStructure( const char* fileName );		// for structureOnly
 	virtual void			ResetLocalRenderModels();				// Fixes a crash when switching between expansion packs in Doom3:BFG
 
 	virtual	qhandle_t		AddEntityDef( const renderEntity_t* re );

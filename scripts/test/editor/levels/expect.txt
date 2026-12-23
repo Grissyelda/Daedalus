@@ -1,0 +1,26 @@
+rule zone_a: Go to level: the next one after 0.5 s
+# not in the game's list yet: said, and fixed with one click
+unlisted: problem: warning next_not_in_game [zone_a]
+listed: problems: 0 errors, 0 warnings
+levels: 1 testmaps/lv_two, 2 testmaps/lv_three, 3 testmaps/lv_one
+levels: 1 testmaps/lv_one, 2 testmaps/lv_two, 3 testmaps/lv_three
+levels: 1 testmaps/lv_one (The Harbour), 2 testmaps/lv_two (Down Below), 3 testmaps/lv_three
+Editor: undo put def/daedalus_levels.def back
+levels: 1 testmaps/lv_one (The Harbour), 2 testmaps/lv_two, 3 testmaps/lv_three
+Editor: redo put def/daedalus_levels.def back
+levels: 1 testmaps/lv_one (The Harbour), 2 testmaps/lv_two (Down Below), 3 testmaps/gone
+gone: problem: warning missing_level []
+nowhere: problem: warning missing_level [zone_a]
+# played from the first; the second was never built, so it's built with the game paused, opened, and gone on to
+Editor: playing testmaps/lv_one
+Next level: testmaps/lv_two
+Editor: building testmaps/lv_two
+Editor: playing on to testmaps/lv_two
+INTWO
+two: problems: 0 errors, 0 warnings
+That was the last level: the game is over
+Editor: the game was played to its end
+STOPPED
+!await: no
+!signal caught
+!Sys_Error

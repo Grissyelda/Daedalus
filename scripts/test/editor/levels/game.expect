@@ -1,0 +1,6 @@
+# as the game, with no editor: on to the next level with the player's things, then the end
+Next level: testmaps/lv_two
+That was the last level: the game is over
+Game menu: open
+!signal caught
+!Sys_Error

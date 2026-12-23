@@ -260,6 +260,7 @@ public:
 
 	// called after undo or redo put files back (caches of them are stale)
 	void				( *filesRestored )();
+	idStrList			restoredFiles;			// for filesRestored: the files undo or redo just put back (or took away)
 
 	// old name -> new name of every entity the last Duplicate copied (for the afterChange hook)
 	idDict				duplicateRenames;

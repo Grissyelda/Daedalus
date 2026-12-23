@@ -565,7 +565,11 @@ void idCommonLocal::ProcessGameReturn( const gameReturn_t& ret )
 
 		if( !idStr::Icmp( args.Argv( 0 ), "map" ) )
 		{
-			MoveToNewMap( args.Argv( 1 ), false );
+			// Daedalus: playing from the editor, it opens the next level too (and builds it if it has to)
+			if( !DaedalusEditor::GoingToLevel( args.Argv( 1 ) ) )
+			{
+				MoveToNewMap( args.Argv( 1 ), false );
+			}
 		}
 		else if( !idStr::Icmp( args.Argv( 0 ), "devmap" ) )
 		{
@@ -581,6 +585,12 @@ void idCommonLocal::ProcessGameReturn( const gameReturn_t& ret )
 		else if( !idStr::Icmp( args.Argv( 0 ), "disconnect" ) )
 		{
 			cmdSystem->BufferCommandText( CMD_EXEC_INSERT, "stoprecording ; disconnect" );
+		}
+		else if( !idStr::Icmp( args.Argv( 0 ), "gameOver" ) )
+		{
+			// Daedalus: the last level is done. The editor carries on; a game goes back to its menu
+			DaedalusEditor::GameOver();
+			cmdSystem->BufferCommandText( CMD_EXEC_INSERT, "disconnect ; gameMenu over\n" );
 		}
 		else if( !idStr::Icmp( args.Argv( 0 ), "endOfDemo" ) )
 		{

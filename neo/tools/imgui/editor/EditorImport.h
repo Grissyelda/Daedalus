@@ -95,6 +95,11 @@ bool			Reimport( const char* name, idStr& message );
 bool			SetMadeIn( const char* name, madeIn_t madeIn, float customScale, idStr& message );
 bool			SetTurn( const char* name, float degrees, idStr& message );
 
+// a model's settings are kept in these files (project paths); the undo step of a change to them has
+// their text. When undo puts any back, FilesRestored brings those models in again to match: true if any did
+void			SettingsFiles( const char* name, idStrList& paths );
+bool			FilesRestored( const idStrList& paths );
+
 // everything brought in so far (read from models/imported when the editor starts)
 const idList<model_t>& Models();
 void			Refresh();

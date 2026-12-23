@@ -705,6 +705,14 @@ int idDeclFile::LoadAndParse()
 	// load the text
 	common->DPrintf( "...loading '%s'\n", fileName.c_str() );
 	length = fileSystem->ReadFile( fileName, ( void** )&buffer, &timestamp );
+	if( length == -1 && decls != NULL )
+	{
+		// Daedalus: a file that was there and has gone (deleted outside the editor, or by undo)
+		// took the whole editor down. It's read as an empty one: what it defined becomes defaults
+		common->Printf( "%s is gone: what it defined is too\n", fileName.c_str() );
+		buffer = ( char* )Mem_ClearedAlloc( 1, TAG_DECL );
+		length = 0;
+	}
 	if( length == -1 )
 	{
 		common->FatalError( "couldn't load %s", fileName.c_str() );

@@ -61,6 +61,7 @@ static const char* TRIGGER_MATERIAL = "editor/triggersurface";
 
 idCVar editor_toolSurfaces( "editor_toolSurfaces", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "show surfaces that are invisible in the game (caulk, clip, portals, triggers) in the editor view" );
 idCVar editor_triggerSurfaces( "editor_triggerSurfaces", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "show trigger zones (surfaces that notice the player, invisible in the game) in see-through amber in the editor view" );
+idCVar editor_loadInParts( "editor_loadInParts", "1", CVAR_SYSTEM | CVAR_BOOL | CVAR_NOCHEAT, "a big level goes into the view a part each frame, with a bar showing how far it is" );
 idCVar editor_useAreas( "editor_useAreas", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_NOCHEAT, "the editor view uses the areas and portals of the level's last build (its .proc) to draw only what the camera can see, as the game does" );
 idCVar editor_lightDistance( "editor_lightDistance", "2048", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NOCHEAT, "for a level with no build, the editor view leaves out lights whose reach is further than this from the camera (0 shows every light); with a build, its areas and portals decide", 0.0f, 100000.0f );
 idCVar editor_lookSensitivity( "editor_lookSensitivity", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NOCHEAT, "how fast the editor camera turns with the mouse", 0.1f, 10.0f );
@@ -396,9 +397,9 @@ idRenderModel* View::BuildBrushModel( const idMapEntity* ent, int entityNum, int
 */
 static const float LEVEL_CHUNK_SIZE = 1024.0f;
 
-void View::BuildLevelChunks( const idMapEntity* ent )
+void View::SortLevelChunks( const idMapEntity* ent )
 {
-	idList<idList<int>> chunkPrims;
+	chunkPrims.Clear();
 	idList<int> chunkCells;
 	idHashIndex cellHash;
 	for( int p = 0; p < ent->GetNumPrimitives(); p++ )
@@ -430,26 +431,135 @@ void View::BuildLevelChunks( const idMapEntity* ent )
 		}
 		chunkPrims[chunk].Append( p );
 	}
+}
 
-	for( int c = 0; c < chunkPrims.Num(); c++ )
+void View::BuildLevelChunk( const idMapEntity* ent, int chunk )
+{
+	idRenderModel* model = BuildBrushModel( ent, 0, 0, &chunkPrims[chunk], chunk );
+	if( model == NULL )
 	{
-		idRenderModel* model = BuildBrushModel( ent, 0, 0, &chunkPrims[c], c );
-		if( model == NULL )
+		return;
+	}
+	renderEntity_t re;
+	memset( &re, 0, sizeof( re ) );
+	re.hModel = model;
+	re.axis = mat3_identity;
+	re.bounds = model->Bounds();
+	re.entityNum = 0;
+	re.shaderParms[ SHADERPARM_RED ] = 1.0f;
+	re.shaderParms[ SHADERPARM_GREEN ] = 1.0f;
+	re.shaderParms[ SHADERPARM_BLUE ] = 1.0f;
+	re.shaderParms[ SHADERPARM_ALPHA ] = 1.0f;
+	chunkModels.Append( model );
+	chunkDefs.Append( world->AddEntityDef( &re ) );
+}
+
+/*
+	Opening DOOM 3's mars_city1 took ten seconds in one frame: 1.4 for its areas, 3 for its
+	models, the rest for their pictures and its lights. Big levels go in a part each frame.
+*/
+static const int LOAD_BIG_ENTITIES = 400;		// this many things, or
+static const int LOAD_BIG_PROC = 2 << 20;		// this many bytes of built level, make a level big
+static const int LOAD_FRAME_MS = 60;			// how long a frame goes on adding things
+
+float View::LoadingProgress() const
+{
+	if( loading == LOAD_DONE )
+	{
+		return 1.0f;
+	}
+	const int total = chunkPrims.Num() + loadOrder.Num();
+	return loading == LOAD_START || total == 0 ? 0.02f : 0.1f + 0.9f * ( loadChunk + loadEntity ) / ( float )total;
+}
+
+const char* View::LoadingStage() const
+{
+	if( loading == LOAD_START )
+	{
+		return "Reading its rooms";
+	}
+	return loadChunk < chunkPrims.Num() ? va( "Walls and floors: %d of %d parts", loadChunk, chunkPrims.Num() ) : va( "Lights and things: %d of %d", loadEntity, loadOrder.Num() );
+}
+
+// start from an empty world: this also frees the light/entity interaction table.
+// With the level's last build, the world takes its areas and portals (not its geometry, the
+// view draws its own brushes), so lights and models are culled by area as in the game; a big
+// level has hundreds of lights. Reloading the same build is cheap: only the defs are freed.
+void View::LoadAreas( const Document& doc )
+{
+	static_cast<idRenderWorldLocal*>( world )->structureOnly = true;
+	const idStr procName = va( "maps/%s", doc.Name() );
+	if( !editor_useAreas.GetBool() || doc.Name()[0] == '\0' || fileSystem->GetFileLength( procName + ".proc" ) <= 0 || !world->InitFromMap( procName ) )
+	{
+		world->InitFromMap( NULL );
+	}
+}
+
+// Lights look up their interactions in a table that GenerateAllInteractions() normally
+// creates at map load. That call uploads geometry and can't run in the middle of a frame,
+// so allocate the (empty) table here and let interactions be created as lights need them,
+// as they are for moving entities in the game.
+void View::AllocInteractions()
+{
+	idRenderWorldLocal* rw = static_cast<idRenderWorldLocal*>( world );
+	if( rw->interactionTable == NULL )
+	{
+		rw->interactionTableWidth = Max( rw->entityDefs.Num(), loadOrder.Num() + chunkPrims.Num() ) + 100;
+		rw->interactionTableHeight = Max( rw->lightDefs.Num(), loadOrder.Num() ) + 100;
+		const int size = rw->interactionTableWidth * rw->interactionTableHeight * sizeof( *rw->interactionTable );
+		rw->interactionTable = ( idInteraction** )R_ClearedStaticAlloc( size );
+	}
+}
+
+void View::LoadSome( const Document& doc )
+{
+	const idMapFile* map = doc.Map();
+	loadFrames++;
+	loadLongest = Max( loadLongest, Sys_Milliseconds() - loadLastTime );
+	loadLastTime = Sys_Milliseconds();
+	if( loading == LOAD_START )
+	{
+		if( loadFrames < 3 )
 		{
-			continue;
+			return;		// what's drawn now is on screen a frame later
 		}
-		renderEntity_t re;
-		memset( &re, 0, sizeof( re ) );
-		re.hModel = model;
-		re.axis = mat3_identity;
-		re.bounds = model->Bounds();
-		re.entityNum = 0;
-		re.shaderParms[ SHADERPARM_RED ] = 1.0f;
-		re.shaderParms[ SHADERPARM_GREEN ] = 1.0f;
-		re.shaderParms[ SHADERPARM_BLUE ] = 1.0f;
-		re.shaderParms[ SHADERPARM_ALPHA ] = 1.0f;
-		chunkModels.Append( model );
-		chunkDefs.Append( world->AddEntityDef( &re ) );
+		LoadAreas( doc );
+		SortLevelChunks( map->GetEntity( 0 ) );
+		loadOrder.Clear();
+		for( int pass = 0; pass < 2; pass++ )
+		{
+			for( int i = 1; i < map->GetNumEntities(); i++ )
+			{
+				const bool light = idStr::Icmp( map->GetEntity( i )->epairs.GetString( "classname" ), "light" ) == 0;
+				if( light == ( pass == 0 ) )
+				{
+					loadOrder.Append( i );
+				}
+			}
+		}
+		AllocInteractions();
+		loading = LOAD_PARTS;
+		return;
+	}
+	const int start = Sys_Milliseconds();
+	while( Sys_Milliseconds() - start < LOAD_FRAME_MS )
+	{
+		if( loadChunk < chunkPrims.Num() )
+		{
+			BuildLevelChunk( map->GetEntity( 0 ), loadChunk++ );
+		}
+		else if( loadEntity < loadOrder.Num() )
+		{
+			BuildEntity( map, loadOrder[loadEntity++] );
+		}
+		else
+		{
+			loading = LOAD_DONE;
+			common->Printf( "Editor: %s is all in the view (%d frames, %.1f s, the longest %.1f s)\n", doc.Name(), loadFrames, ( Sys_Milliseconds() - loadStartTime ) * 0.001f, loadLongest * 0.001f );
+			loadOrder.Clear();
+			chunkPrims.Clear();
+			return;
+		}
 	}
 }
 
@@ -468,8 +578,14 @@ void View::Sync( const Document& doc )
 	}
 	if( doc.Map() == builtMap && doc.Revision() == builtRevision && focus == builtFocus && editor_toolSurfaces.GetBool() == builtToolSurfaces && editor_triggerSurfaces.GetBool() == builtTriggerSurfaces )
 	{
+		if( loading != LOAD_DONE )
+		{
+			LoadSome( doc );
+		}
 		return;
 	}
+	// a change while a big level is still going in starts that again
+	const bool opened = doc.Map() != builtMap || loading != LOAD_DONE;
 	builtFocus = focus;
 	builtToolSurfaces = editor_toolSurfaces.GetBool();
 	builtTriggerSurfaces = editor_triggerSurfaces.GetBool();
@@ -479,162 +595,159 @@ void View::Sync( const Document& doc )
 	builtMap = doc.Map();
 	builtRevision = doc.Revision();
 
-	// start from an empty world each time: this also frees the light/entity interaction table.
-	// With the level's last build, the world takes its areas and portals (not its geometry, the
-	// view draws its own brushes), so lights and models are culled by area as in the game; a big
-	// level has hundreds of lights. Reloading the same build is cheap: only the defs are freed.
-	static_cast<idRenderWorldLocal*>( world )->structureOnly = true;
-	const idStr procName = va( "maps/%s", doc.Name() );
-	if( editor_useAreas.GetBool() && doc.Name()[0] != '\0' && fileSystem->GetFileLength( procName + ".proc" ) > 0 )
-	{
-		if( !world->InitFromMap( procName ) )
-		{
-			world->InitFromMap( NULL );
-		}
-	}
-	else
-	{
-		world->InitFromMap( NULL );
-	}
-
+	loading = LOAD_DONE;
+	loadOrder.Clear();
+	chunkPrims.Clear();
+	loadChunk = loadEntity = loadFrames = 0;
 	const idMapFile* map = doc.Map();
 	if( map == NULL )
 	{
+		LoadAreas( doc );
 		return;
 	}
 
 	built.SetNum( map->GetNumEntities() );
+	if( opened && focusOwners.Num() == 0 && editor_loadInParts.GetBool() && map->GetNumEntities() > 0
+			&& ( map->GetNumEntities() >= LOAD_BIG_ENTITIES || fileSystem->GetFileLength( va( "maps/%s.proc", doc.Name() ) ) >= LOAD_BIG_PROC ) )
+	{
+		world->InitFromMap( NULL );
+		loading = LOAD_START;
+		loadStartTime = loadLastTime = Sys_Milliseconds();
+		loadLongest = 0;
+		return;
+	}
+
+	LoadAreas( doc );
 	for( int i = 0; i < map->GetNumEntities(); i++ )
 	{
-		const idMapEntity* ent = map->GetEntity( i );
-		Built& b = built[i];
+		BuildEntity( map, i );
+	}
+	AllocInteractions();
+	chunkPrims.Clear();
+}
 
-		// while a piece is edited in place, everything outside it is a ghost
-		const bool focusing = focusOwners.Num() > 0;
-		const bool ghost = focusing && i > 0 && !InFocus( ent->epairs );
-		if( i == 0 && !focusing && ent->GetNumPrimitives() > 0 )
+// a thing's brushes, light or model in the view
+void View::BuildEntity( const idMapFile* map, int i )
+{
+	const idMapEntity* ent = map->GetEntity( i );
+	Built& b = built[i];
+
+	// while a piece is edited in place, everything outside it is a ghost
+	const bool focusing = focusOwners.Num() > 0;
+	const bool ghost = focusing && i > 0 && !InFocus( ent->epairs );
+	if( i == 0 && !focusing && ent->GetNumPrimitives() > 0 )
+	{
+		SortLevelChunks( ent );
+		for( int c = 0; c < chunkPrims.Num(); c++ )
 		{
-			BuildLevelChunks( ent );
-			continue;
+			BuildLevelChunk( ent, c );
 		}
-		if( ent->GetNumPrimitives() > 0 )
+		return;
+	}
+	if( ent->GetNumPrimitives() > 0 )
+	{
+		b.model = BuildBrushModel( ent, i, ( focusing && i == 0 ) ? 1 : 0 );
+		if( b.model != NULL )
 		{
-			b.model = BuildBrushModel( ent, i, ( focusing && i == 0 ) ? 1 : 0 );
-			if( b.model != NULL )
+			renderEntity_t re;
+			memset( &re, 0, sizeof( re ) );
+			re.hModel = b.model;
+			re.axis = mat3_identity;
+			re.bounds = b.model->Bounds();
+			re.entityNum = i;
+			re.shaderParms[ SHADERPARM_RED ] = 1.0f;
+			re.shaderParms[ SHADERPARM_GREEN ] = 1.0f;
+			re.shaderParms[ SHADERPARM_BLUE ] = 1.0f;
+			re.shaderParms[ SHADERPARM_ALPHA ] = 1.0f;
+			if( ghost )
+			{
+				re.customShader = declManager->FindMaterial( "editor/ghost" );
+			}
+			b.entityDef = world->AddEntityDef( &re );
+		}
+		if( focusing && i == 0 )
+		{
+			b.ghostModel = BuildBrushModel( ent, i, 2 );
+			if( b.ghostModel != NULL )
 			{
 				renderEntity_t re;
 				memset( &re, 0, sizeof( re ) );
-				re.hModel = b.model;
+				re.hModel = b.ghostModel;
 				re.axis = mat3_identity;
-				re.bounds = b.model->Bounds();
+				re.bounds = b.ghostModel->Bounds();
 				re.entityNum = i;
 				re.shaderParms[ SHADERPARM_RED ] = 1.0f;
 				re.shaderParms[ SHADERPARM_GREEN ] = 1.0f;
 				re.shaderParms[ SHADERPARM_BLUE ] = 1.0f;
 				re.shaderParms[ SHADERPARM_ALPHA ] = 1.0f;
-				if( ghost )
-				{
-					re.customShader = declManager->FindMaterial( "editor/ghost" );
-				}
-				b.entityDef = world->AddEntityDef( &re );
-			}
-			if( focusing && i == 0 )
-			{
-				b.ghostModel = BuildBrushModel( ent, i, 2 );
-				if( b.ghostModel != NULL )
-				{
-					renderEntity_t re;
-					memset( &re, 0, sizeof( re ) );
-					re.hModel = b.ghostModel;
-					re.axis = mat3_identity;
-					re.bounds = b.ghostModel->Bounds();
-					re.entityNum = i;
-					re.shaderParms[ SHADERPARM_RED ] = 1.0f;
-					re.shaderParms[ SHADERPARM_GREEN ] = 1.0f;
-					re.shaderParms[ SHADERPARM_BLUE ] = 1.0f;
-					re.shaderParms[ SHADERPARM_ALPHA ] = 1.0f;
-					re.customShader = declManager->FindMaterial( "editor/ghost" );
-					b.ghostDef = world->AddEntityDef( &re );
-				}
-			}
-			continue;
-		}
-
-		idDict args;
-		MergedArgs( ent, args );
-		const idDeclEntityDef* def = EntityDefFor( ent );
-		const idStr spawnClass = args.GetString( "spawnclass" );
-
-		if( spawnClass == "idLight" || idStr::Icmp( ent->epairs.GetString( "classname" ), "light" ) == 0 )
-		{
-			renderLight_t rl;
-			memset( &rl, 0, sizeof( rl ) );
-			gameEdit->ParseSpawnArgsToRenderLight( &args, &rl );
-			b.lightDef = world->AddLightDef( &rl );
-			b.isLight = true;
-			b.light = rl;
-			b.lightReach = rl.pointLight ? rl.lightRadius.Length() : ( rl.target.Length() + rl.right.Length() + rl.up.Length() + rl.end.Length() );
-		}
-		else if( args.GetString( "model" )[0] != '\0' && args.GetString( "model" )[0] != '*' )
-		{
-			renderEntity_t re;
-			memset( &re, 0, sizeof( re ) );
-			gameEdit->ParseSpawnArgsToRenderEntity( &args, &re, def );
-			if( re.hModel != NULL && re.joints == NULL && re.hModel->NumJoints() > 0 && re.hModel->GetDefaultPose() != NULL )
-			{
-				// an animated model (DOOM 3's characters, machines) draws nothing without a pose,
-				// and the renderer warned about it every frame: show the pose it was modelled in
-				const int numJoints = re.hModel->NumJoints();
-				b.joints = ( idJointMat* )Mem_Alloc16( SIMD_ROUND_JOINTS( numJoints ) * sizeof( idJointMat ), TAG_JOINTMAT );
-				SIMDProcessor->ConvertJointQuatsToJointMats( b.joints, re.hModel->GetDefaultPose(), numJoints );
-				// a glTF model keeps each joint's pose relative to its parent (an md5 model's are
-				// already in the model's space), so put them together as the game's animator does
-				idStr ext;
-				idStr( re.hModel->Name() ).ExtractFileExtension( ext );
-				if( ( ext.Icmp( "glb" ) == 0 || ext.Icmp( "gltf" ) == 0 ) && re.hModel->GetJoints() != NULL )
-				{
-					const idMD5Joint* modelJoints = re.hModel->GetJoints();
-					idList<int> parents;
-					parents.SetNum( numJoints );
-					for( int j = 0; j < numJoints; j++ )
-					{
-						parents[j] = modelJoints[j].parent != NULL ? ( int )( modelJoints[j].parent - modelJoints ) : -1;
-					}
-					for( int j = 1; j < numJoints; j++ )
-					{
-						if( parents[j] >= 0 && parents[j] < j )
-						{
-							b.joints[j] *= b.joints[parents[j]];
-						}
-					}
-				}
-				re.numJoints = numJoints;
-				re.joints = b.joints;
-				re.bounds = re.hModel->Bounds( &re );
-			}
-			if( re.hModel != NULL )
-			{
-				re.entityNum = i;
-				if( ghost )
-				{
-					re.customShader = declManager->FindMaterial( "editor/ghost" );
-				}
-				b.entityDef = world->AddEntityDef( &re );
+				re.customShader = declManager->FindMaterial( "editor/ghost" );
+				b.ghostDef = world->AddEntityDef( &re );
 			}
 		}
+		return;
 	}
 
-	// Lights look up their interactions in a table that GenerateAllInteractions() normally
-	// creates at map load. That call uploads geometry and can't run in the middle of a frame,
-	// so allocate the (empty) table here and let interactions be created as lights need them,
-	// as they are for moving entities in the game.
-	idRenderWorldLocal* rw = static_cast<idRenderWorldLocal*>( world );
-	if( rw->interactionTable == NULL )
+	idDict args;
+	MergedArgs( ent, args );
+	const idDeclEntityDef* def = EntityDefFor( ent );
+	const idStr spawnClass = args.GetString( "spawnclass" );
+
+	if( spawnClass == "idLight" || idStr::Icmp( ent->epairs.GetString( "classname" ), "light" ) == 0 )
 	{
-		rw->interactionTableWidth = rw->entityDefs.Num() + 100;
-		rw->interactionTableHeight = rw->lightDefs.Num() + 100;
-		const int size = rw->interactionTableWidth * rw->interactionTableHeight * sizeof( *rw->interactionTable );
-		rw->interactionTable = ( idInteraction** )R_ClearedStaticAlloc( size );
+		renderLight_t rl;
+		memset( &rl, 0, sizeof( rl ) );
+		gameEdit->ParseSpawnArgsToRenderLight( &args, &rl );
+		b.lightDef = world->AddLightDef( &rl );
+		b.isLight = true;
+		b.light = rl;
+		b.lightReach = rl.pointLight ? rl.lightRadius.Length() : ( rl.target.Length() + rl.right.Length() + rl.up.Length() + rl.end.Length() );
+	}
+	else if( args.GetString( "model" )[0] != '\0' && args.GetString( "model" )[0] != '*' )
+	{
+		renderEntity_t re;
+		memset( &re, 0, sizeof( re ) );
+		gameEdit->ParseSpawnArgsToRenderEntity( &args, &re, def );
+		if( re.hModel != NULL && re.joints == NULL && re.hModel->NumJoints() > 0 && re.hModel->GetDefaultPose() != NULL )
+		{
+			// an animated model (DOOM 3's characters, machines) draws nothing without a pose,
+			// and the renderer warned about it every frame: show the pose it was modelled in
+			const int numJoints = re.hModel->NumJoints();
+			b.joints = ( idJointMat* )Mem_Alloc16( SIMD_ROUND_JOINTS( numJoints ) * sizeof( idJointMat ), TAG_JOINTMAT );
+			SIMDProcessor->ConvertJointQuatsToJointMats( b.joints, re.hModel->GetDefaultPose(), numJoints );
+			// a glTF model keeps each joint's pose relative to its parent (an md5 model's are
+			// already in the model's space), so put them together as the game's animator does
+			idStr ext;
+			idStr( re.hModel->Name() ).ExtractFileExtension( ext );
+			if( ( ext.Icmp( "glb" ) == 0 || ext.Icmp( "gltf" ) == 0 ) && re.hModel->GetJoints() != NULL )
+			{
+				const idMD5Joint* modelJoints = re.hModel->GetJoints();
+				idList<int> parents;
+				parents.SetNum( numJoints );
+				for( int j = 0; j < numJoints; j++ )
+				{
+					parents[j] = modelJoints[j].parent != NULL ? ( int )( modelJoints[j].parent - modelJoints ) : -1;
+				}
+				for( int j = 1; j < numJoints; j++ )
+				{
+					if( parents[j] >= 0 && parents[j] < j )
+					{
+						b.joints[j] *= b.joints[parents[j]];
+					}
+				}
+			}
+			re.numJoints = numJoints;
+			re.joints = b.joints;
+			re.bounds = re.hModel->Bounds( &re );
+		}
+		if( re.hModel != NULL )
+		{
+			re.entityNum = i;
+			if( ghost )
+			{
+				re.customShader = declManager->FindMaterial( "editor/ghost" );
+			}
+			b.entityDef = world->AddEntityDef( &re );
+		}
 	}
 }
 
