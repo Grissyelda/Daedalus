@@ -14949,13 +14949,13 @@ static void EditorScriptAwait_f( const idCmdArgs& args )
 {
 	const int now = Sys_Milliseconds();
 	const int until = args.Argc() > 2 ? atoi( args.Argv( 2 ) ) : now + 1000 * ( args.Argc() > 1 ? atoi( args.Argv( 1 ) ) : 30 );
-	if( Script::DebugHeld() )
+	if( Script::DebugHeld() || Gui::DebugStopText()[0] != '\0' )
 	{
 		return;
 	}
 	if( now >= until )
 	{
-		common->Printf( "debug: no script stopped in time\n" );
+		common->Printf( "debug: nothing stopped in time\n" );
 		return;
 	}
 	cmdSystem->BufferCommandText( CMD_EXEC_INSERT, va( "wait 1\neditorScriptAwait 0 %d\n", until ) );
@@ -15178,7 +15178,7 @@ static void RegisterProblemCommands()
 	cmdSystem->AddCommand( "editorScriptSave", EditorScriptSave_f, CMD_FL_SYSTEM, "saves the Script panel's files and checks the level's script" );
 	cmdSystem->AddCommand( "editorScriptBreak", EditorScriptBreak_f, CMD_FL_SYSTEM, "a breakpoint on or off: line [file]" );
 	cmdSystem->AddCommand( "editorScriptDebug", EditorScriptDebug_f, CMD_FL_SYSTEM, "prints where a stopped script is, its call stack and values" );
-	cmdSystem->AddCommand( "editorScriptAwait", EditorScriptAwait_f, CMD_FL_SYSTEM, "holds the commands after it until a script stops, or some seconds pass" );
+	cmdSystem->AddCommand( "editorScriptAwait", EditorScriptAwait_f, CMD_FL_SYSTEM, "holds the commands after it until a script or a GUI event stops at a breakpoint, or some seconds pass" );
 	Find::Init( CollectFind, Status );
 	cmdSystem->AddCommand( "editorAutosave", EditorAutosave_f, CMD_FL_SYSTEM, "copies unsaved work into the autosave folder now, and lists what could be brought back" );
 	cmdSystem->AddCommand( "editorRecover", EditorRecover_f, CMD_FL_SYSTEM, "brings back a file's unsaved work: editorRecover maps/<level>.map" );
