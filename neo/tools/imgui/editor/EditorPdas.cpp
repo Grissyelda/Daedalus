@@ -700,7 +700,8 @@ void AddProblems( const idMapFile* map, idList<Problems::problem_t>& out )
 			p = Problems::problem_t();
 			p.code = "log_no_sound";
 			p.subject = c.logs[i].id;
-			p.text = va( "The audio log '%s' has %s.", c.logs[i].name.c_str(), c.logs[i].sound.IsEmpty() ? "no sound yet" : va( "the sound %s, which isn't there", c.logs[i].sound.c_str() ) );
+			const idStr lacks = c.logs[i].sound.IsEmpty() ? idStr( "no sound yet" ) : idStr( va( "the sound %s, which isn't there", c.logs[i].sound.c_str() ) );
+			p.text = va( "The audio log '%s' has %s.", c.logs[i].name.c_str(), lacks.c_str() );
 			p.next = "Pick its sound in Content > PDAs. Drop a .wav or .ogg on the editor to bring one in.";
 		}
 	}
