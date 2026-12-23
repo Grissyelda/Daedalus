@@ -1003,3 +1003,143 @@ void idCameraAnim::Event_SetCallback()
 		idThread::ReturnInt( false );
 	}
 }
+
+/*
+===============================================================================
+
+  idCutscene (Daedalus)
+
+===============================================================================
+*/
+
+CLASS_DECLARATION( idCamera, idCutscene )
+EVENT( EV_Activate,				idCutscene::Event_Activate )
+END_CLASS
+
+void idCutscene::Save( idSaveGame* savefile ) const
+{
+	savefile->WriteInt( starttime );
+	savefile->WriteBool( running );
+	savefile->WriteBool( played );
+}
+
+void idCutscene::Restore( idRestoreGame* savefile )
+{
+	savefile->ReadInt( starttime );
+	savefile->ReadBool( running );
+	savefile->ReadBool( played );
+	// the views are in its settings, which the saved game has
+	CameraPath::Read( spawnArgs, views );
+	for( int i = 0; i < views.Num(); i++ )
+	{
+		views[i] = CameraPath::ToWorld( views[i], GetPhysics()->GetOrigin(), GetPhysics()->GetAxis() );
+	}
+}
+
+void idCutscene::Spawn()
+{
+	starttime = 0;
+	running = false;
+	played = false;
+	cinematic = true;		// it goes on while things wait for it
+	CameraPath::Read( spawnArgs, views );
+	for( int i = 0; i < views.Num(); i++ )
+	{
+		views[i] = CameraPath::ToWorld( views[i], GetPhysics()->GetOrigin(), GetPhysics()->GetAxis() );
+	}
+}
+
+int idCutscene::Length() const
+{
+	const int length = SEC2MS( spawnArgs.GetFloat( "length" ) );
+	return views.Num() > 0 ? Max( length, views[views.Num() - 1].time ) : length;
+}
+
+void idCutscene::Event_Activate( idEntity* activator )
+{
+	if( running || ( played && spawnArgs.GetBool( "once", "1" ) ) )
+	{
+		return;
+	}
+	// one at a time: this one takes over from any other
+	if( views.Num() > 0 && gameLocal.GetCamera() != NULL )
+	{
+		gameLocal.GetCamera()->Stop();
+	}
+	played = true;
+	running = true;
+	starttime = gameLocal.time;
+	gameLocal.PlayLog( GetName(), "the cutscene starts (%.1f s)", MS2SEC( Length() ) );
+	BecomeActive( TH_THINK );
+	if( views.Num() > 0 )
+	{
+		gameLocal.SetCamera( this );
+		// the camera shows from this very frame
+		idPlayer* player = gameLocal.GetLocalPlayer();
+		if( player != NULL && player->GetRenderView()->time[TIME_GROUP2] == gameLocal.fast.time )
+		{
+			player->CalculateRenderView();
+		}
+	}
+	ActivateTargets( activator );
+}
+
+void idCutscene::Think()
+{
+	if( running && gameLocal.time >= starttime + Length() )
+	{
+		Stop();
+	}
+}
+
+void idCutscene::Stop()
+{
+	if( !running )
+	{
+		return;
+	}
+	running = false;
+	BecomeInactive( TH_THINK );
+	gameLocal.PlayLog( GetName(), "the cutscene is over" );
+	if( gameLocal.GetCamera() == this )
+	{
+		gameLocal.SetCamera( NULL );
+	}
+}
+
+void idCutscene::GetViewParms( renderView_t* view )
+{
+	if( view == NULL || views.Num() == 0 )
+	{
+		return;
+	}
+	const int now = gameLocal.time - starttime;
+	const CameraPath::key_t& first = views[0];
+	const CameraPath::key_t& last = views[views.Num() - 1];
+	CameraPath::key_t at;
+	idPlayer* player = gameLocal.GetLocalPlayer();
+	const bool fromPlayer = spawnArgs.GetBool( "from_player" ) && now < first.time;
+	const bool toPlayer = spawnArgs.GetBool( "to_player" ) && now > last.time;
+	if( player != NULL && ( fromPlayer || toPlayer ) )
+	{
+		// between the player's eyes, wherever they are now, and the view at that end
+		CameraPath::key_t eyes;
+		eyes.origin = player->GetEyePosition();
+		eyes.angles = player->viewAngles;
+		eyes.fov = player->DefaultFov();
+		idList<CameraPath::key_t> way;
+		way.Append( fromPlayer ? eyes : last );
+		way.Append( fromPlayer ? first : eyes );
+		way[0].time = fromPlayer ? 0 : last.time;
+		way[1].time = fromPlayer ? first.time : Length();
+		way[1].ease = CameraPath::EASE_INOUT;
+		CameraPath::At( way, now, at );
+	}
+	else
+	{
+		CameraPath::At( views, now, at );
+	}
+	view->vieworg = at.origin;
+	view->viewaxis = at.angles.ToMat3();
+	gameLocal.CalcFov( at.fov, view->fov_x, view->fov_y );
+}

@@ -13,9 +13,12 @@ _default
 	}
 }
 
+// drawn over the view in any colour: fades, bars, the words' background
 _white
 {
 	{
+		blend	blend
+		colored
 		map		_white
 	}
 }

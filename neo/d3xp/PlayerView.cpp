@@ -806,6 +806,36 @@ void idPlayerView::RenderPlayerView( idMenuHandler_HUD* hudManager )
 		SingleView( view, hudManager );
 	}
 	ScreenFade();
+	CutsceneBars();
+}
+
+/*
+===================
+idPlayerView::CutsceneBars
+
+Daedalus: black bars above and below, for a picture 2.39 times as wide as it's high
+===================
+*/
+void idPlayerView::CutsceneBars()
+{
+	const idCamera* camera = gameLocal.GetCamera();
+	if( camera == NULL || !camera->spawnArgs.GetBool( "bars" ) )
+	{
+		return;
+	}
+	const float w = renderSystem->GetVirtualWidth();
+	const float h = renderSystem->GetVirtualHeight();
+	const float shown = ( float )renderSystem->GetWidth() / Max( 1, renderSystem->GetHeight() ) / 2.39f;		// the share of the height
+	if( shown >= 1.0f )
+	{
+		return;
+	}
+	const float bar = h * ( 1.0f - shown ) * 0.5f;
+	const idMaterial* white = declManager->FindMaterial( "_white" );
+	renderSystem->SetColor4( 0.0f, 0.0f, 0.0f, 1.0f );
+	renderSystem->DrawStretchPic( 0.0f, 0.0f, w, bar, 0.0f, 0.0f, 1.0f, 1.0f, white );
+	renderSystem->DrawStretchPic( 0.0f, h - bar, w, bar, 0.0f, 0.0f, 1.0f, 1.0f, white );
+	renderSystem->SetColor4( 1.0f, 1.0f, 1.0f, 1.0f );
 }
 
 /*

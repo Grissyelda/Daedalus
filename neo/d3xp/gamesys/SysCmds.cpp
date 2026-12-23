@@ -2774,6 +2774,15 @@ void Cmd_ShowAfEditor_f( const idCmdArgs& args )
 }
 // SP end
 
+// Daedalus: what Escape does during a cutscene
+static void Cmd_SkipCutscene_f( const idCmdArgs& args )
+{
+	if( gameLocal.CheckInCinematic() )
+	{
+		gameLocal.SkipCinematicScene();
+	}
+}
+
 /*
 =================
 idGameLocal::InitConsoleCommands
@@ -2785,6 +2794,7 @@ so it can perform tab completion
 void idGameLocal::InitConsoleCommands()
 {
 	cmdSystem->AddCommand( "pda",					idGuiPda::Command_f,		CMD_FL_GAME,				"opens or puts away the PDA; for tests: pda pick <list> <row>, pda do <commands>, pda key <key>, pda show <values>" );
+	cmdSystem->AddCommand( "skipCutscene", Cmd_SkipCutscene_f, CMD_FL_GAME, "skips the cutscene that's on, as Escape does" );
 	cmdSystem->AddCommand( "game_memory",			idClass::DisplayInfo_f,		CMD_FL_GAME,				"displays game class info" );
 	cmdSystem->AddCommand( "listClasses",			idClass::ListClasses_f,		CMD_FL_GAME,				"lists game classes" );
 	cmdSystem->AddCommand( "listThreads",			idThread::ListThreads_f,	CMD_FL_GAME | CMD_FL_CHEAT,	"lists script threads" );

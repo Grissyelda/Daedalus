@@ -2770,7 +2770,7 @@ void idGameLocal::RunFrame( idUserCmdMgr& cmdMgr, gameReturn_t& ret )
 				num = 0;
 				for( ent = activeEntities.Next(); ent != NULL; ent = ent->activeNode.Next() )
 				{
-					if( g_cinematic.GetBool() && inCinematic && !ent->cinematic )
+					if( inCinematic && WaitsForCinematic( ent ) )
 					{
 						ent->GetPhysics()->UpdateTime( time );
 						continue;
@@ -2794,7 +2794,7 @@ void idGameLocal::RunFrame( idUserCmdMgr& cmdMgr, gameReturn_t& ret )
 					num = 0;
 					for( ent = activeEntities.Next(); ent != NULL; ent = ent->activeNode.Next() )
 					{
-						if( g_cinematic.GetBool() && !ent->cinematic )
+						if( WaitsForCinematic( ent ) )
 						{
 							ent->GetPhysics()->UpdateTime( time );
 							continue;
@@ -5126,6 +5126,22 @@ void idGameLocal::SetCamera( idCamera* cam )
 			}
 		}
 	}
+}
+
+/*
+=============
+idGameLocal::WaitsForCinematic
+
+Daedalus: a cutscene can let the world go on ("world_goes"), and then only characters wait
+=============
+*/
+bool idGameLocal::WaitsForCinematic( const idEntity* ent ) const
+{
+	if( !g_cinematic.GetBool() || ent->cinematic )
+	{
+		return false;
+	}
+	return camera == NULL || !camera->spawnArgs.GetBool( "world_goes" ) || ent->IsType( idAI::Type );
 }
 
 /*

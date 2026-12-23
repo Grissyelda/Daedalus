@@ -507,6 +507,7 @@ public:
 
 	void					SetCamera( idCamera* cam );
 	idCamera* 				GetCamera() const;
+	bool					WaitsForCinematic( const idEntity* ent ) const;	// Daedalus
 	bool			        SkipCinematic();
 	void					CalcFov( float base_fov, float& fov_x, float& fov_y ) const;
 

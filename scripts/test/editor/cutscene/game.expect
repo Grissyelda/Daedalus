@@ -1,0 +1,8 @@
+# as the game, saved and loaded in the middle of the cutscene, then skipped
+cut_a: the cutscene starts (3.0 s)
+LOADED
+cut_a: Give an objective: Hide
+cut_a: the cutscene is over
+SKIPPED
+!signal caught
+!Sys_Error

@@ -4568,7 +4568,11 @@ void idDoor::Event_Activate( idEntity* activator )
 		}
 	}
 
-	ActivateTargets( activator );
+	// Daedalus: as in Use, a mover with a rule for the other end waits until it's there
+	if( !spawnArgs.GetBool( "targets_on_arrival" ) )
+	{
+		ActivateTargets( activator );
+	}
 
 	renderEntity.shaderParms[ SHADERPARM_MODE ] = 1;
 	UpdateVisuals();

@@ -1,0 +1,69 @@
+/*
+===========================================================================
+
+Daedalus GPL Source Code
+Copyright (C) 2026 Daedalus contributors
+
+This file is part of Daedalus, which is based on RBDOOM-3-BFG and the
+Doom 3 BFG Edition GPL Source Code.
+
+Daedalus is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+Daedalus is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
+
+===========================================================================
+*/
+
+#ifndef __EDITOR_CUTSCENE_H__
+#define __EDITOR_CUTSCENE_H__
+
+/*
+===============================================================================
+
+	The Cutscene panel (3.11): a cutscene's camera and what happens during it, over time.
+
+	A cutscene is a thing in the level (daedalus_cutscene). Its camera is a list of views
+	(framework/CameraPath.h). What happens is its When/Do card, "When it starts": each
+	line's wait is its place in time, so the panel and the card are the same rules seen
+	two ways. The view shows what the camera sees as the time moves.
+
+===============================================================================
+*/
+
+namespace DaedalusEditor
+{
+namespace Cutscene
+{
+
+extern const char* const CLASS_NAME;
+
+bool				IsCutscene( const idMapEntity* ent );
+
+// the panel, and what it draws in the view: the camera's way and its views
+void				Draw( const char* title, bool* open );
+void				DrawInView( void ( *line )( const idVec3& a, const idVec3& b, unsigned int color, float thickness ) );
+// the Inspector's card; true when its button to open the panel was pressed
+bool				DrawCard( idMapEntity* ent );
+
+// a new Do on this thing starts at the panel's time; 0 for anything but the cutscene in the panel
+float				TimeForNewDo( const idMapEntity* ent );
+
+// the panel is gone, or a level was opened: the view is the editor's own again
+void				Leave();
+
+void				AddProblems( const idMapFile* map, idList<Problems::problem_t>& out );
+void				RegisterCommands();
+
+} // namespace Cutscene
+} // namespace DaedalusEditor
+
+#endif

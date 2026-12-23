@@ -57,6 +57,7 @@ public:
 	float			yaw = 0.0f;
 	float			pitch = 0.0f;
 	float			speed = 384.0f;		// units per second
+	float			roll = 0.0f;		// only a cutscene's camera leans
 	float			fov = 90.0f;
 
 	idMat3			Axis() const;

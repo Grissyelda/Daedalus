@@ -191,6 +191,30 @@ entityDef trigger_count
 	"count"					"3"
 }
 
+// a cutscene (3.11): its camera's views are made in the Cutscene panel, and what happens is its When/Do card
+entityDef daedalus_cutscene
+{
+	"editor_label"				"Cutscene"
+	"editor_color"				"0.2 0.8 0.6"
+	"editor_mins"				"-8 -8 -8"
+	"editor_maxs"				"8 8 8"
+	"editor_logic"				"1"
+	"editor_usage"				"The player watches while its camera moves and things happen, at the times you give them. It starts when something sets it off."
+	"editor_var length"			"Seconds. It lasts at least until its last view."
+	"editor_var once"			"Only the first time it's set off, when set to 1."
+	"editor_var bars"			"Black bars above and below, when set to 1."
+	"editor_var from_player"	"The time before the first view moves there from the player's eyes, when set to 1."
+	"editor_var to_player"		"The time after the last view moves back to the player's eyes, when set to 1."
+	"editor_var world_goes"		"Doors, movers and the rest go on during it, when set to 1. Otherwise only things with cinematic set do."
+	"editor_var ignore_enemies"	"Monsters that are fighting wait, when set to 1. When set to 0 they're taken away, as DOOM 3 does."
+
+	"spawnclass"				"idCutscene"
+	"once"						"1"
+	"bars"						"1"
+	"world_goes"				"1"
+	"ignore_enemies"			"1"
+}
+
 // pickups of our own (models from scripts/content/make_pickups.py): health, armor and keys
 entityDef daedalus_health
 {

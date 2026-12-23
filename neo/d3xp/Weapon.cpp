@@ -497,14 +497,17 @@ void idWeapon::Restore( idRestoreGame* savefile )
 	savefile->ReadInt( animDoneTime );
 	savefile->ReadBool( isLinked );
 
-	// Re-link script fields
-	WEAPON_ATTACK.LinkTo(	scriptObject, "WEAPON_ATTACK" );
-	WEAPON_RELOAD.LinkTo(	scriptObject, "WEAPON_RELOAD" );
-	WEAPON_NETRELOAD.LinkTo(	scriptObject, "WEAPON_NETRELOAD" );
-	WEAPON_NETENDRELOAD.LinkTo(	scriptObject, "WEAPON_NETENDRELOAD" );
-	WEAPON_NETFIRING.LinkTo(	scriptObject, "WEAPON_NETFIRING" );
-	WEAPON_RAISEWEAPON.LinkTo(	scriptObject, "WEAPON_RAISEWEAPON" );
-	WEAPON_LOWERWEAPON.LinkTo(	scriptObject, "WEAPON_LOWERWEAPON" );
+	// Re-link script fields (Daedalus: a player with no weapon has none)
+	if( isLinked )
+	{
+		WEAPON_ATTACK.LinkTo(	scriptObject, "WEAPON_ATTACK" );
+		WEAPON_RELOAD.LinkTo(	scriptObject, "WEAPON_RELOAD" );
+		WEAPON_NETRELOAD.LinkTo(	scriptObject, "WEAPON_NETRELOAD" );
+		WEAPON_NETENDRELOAD.LinkTo(	scriptObject, "WEAPON_NETENDRELOAD" );
+		WEAPON_NETFIRING.LinkTo(	scriptObject, "WEAPON_NETFIRING" );
+		WEAPON_RAISEWEAPON.LinkTo(	scriptObject, "WEAPON_RAISEWEAPON" );
+		WEAPON_LOWERWEAPON.LinkTo(	scriptObject, "WEAPON_LOWERWEAPON" );
+	}
 
 	savefile->ReadObject( reinterpret_cast<idClass*&>( owner ) );
 	worldModel.Restore( savefile );

@@ -137,4 +137,51 @@ private:
 	bool					LoadBinaryCamAnim( idFile* file, const ID_TIME_T sourceTimeStamp );
 };
 
+/*
+===============================================================================
+
+Daedalus: a cutscene made in the Cutscene panel. Setting it off shows its camera path
+(framework/CameraPath.h) and sets off its targets, whose waits place them in time; when
+it's over the player gets their view back.
+
+"length"		seconds; it lasts at least as long as its camera
+"once"			only the first time
+"from_player"	the time before the first view goes from the player's eyes to it
+"to_player"		the time after the last view goes back to the player's eyes
+"bars"			black bars, as in a film
+"world_goes"	doors, movers and the rest go on; characters that aren't in it wait
+
+===============================================================================
+*/
+
+#include "../framework/CameraPath.h"
+
+class idCutscene : public idCamera
+{
+public:
+	CLASS_PROTOTYPE( idCutscene );
+
+	void					Save( idSaveGame* savefile ) const;
+	void					Restore( idRestoreGame* savefile );
+
+	void					Spawn();
+	virtual void			Think();
+	virtual void			GetViewParms( renderView_t* view );
+	virtual void			Stop();
+
+	bool					Running() const
+	{
+		return running;
+	}
+
+private:
+	void					Event_Activate( idEntity* activator );
+	int						Length() const;		// ms
+
+	idList<CameraPath::key_t>	views;			// in the level's space, not the cutscene's own
+	int						starttime = 0;
+	bool					running = false;
+	bool					played = false;
+};
+
 #endif /* !__GAME_CAMERA_H__ */

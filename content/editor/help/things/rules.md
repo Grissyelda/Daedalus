@@ -14,6 +14,7 @@ Things that notice something have a **When / Do** card. The When is what they no
 | [Mover](things/movers) | it gets to the other end |
 | Door | it opens |
 | [Pickups](things/pickups) | it's picked up |
+| [Cutscene](panels/cutscene) | it starts |
 | Monsters, breakables (DOOM 3's) | it dies, is destroyed |
 
 ## Adding a line

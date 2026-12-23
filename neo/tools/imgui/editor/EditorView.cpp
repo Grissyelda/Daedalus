@@ -76,7 +76,7 @@ idCVar editor_lookSensitivity( "editor_lookSensitivity", "1", CVAR_SYSTEM | CVAR
 
 idMat3 EditorCamera::Axis() const
 {
-	return idAngles( pitch, yaw, 0.0f ).ToMat3();
+	return idAngles( pitch, yaw, roll ).ToMat3();
 }
 
 void EditorCamera::Focus( const idBounds& bounds )

@@ -445,6 +445,7 @@ public:
 private:
 	void				SingleView( const renderView_t* view, idMenuHandler_HUD* hudManager );
 	void				ScreenFade();
+	void				CutsceneBars();
 
 	screenBlob_t* 		GetScreenBlob();
 

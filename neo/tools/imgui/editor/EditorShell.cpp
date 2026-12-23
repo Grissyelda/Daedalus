@@ -39,6 +39,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorRules.h"
 #include "EditorLevels.h"
 #include "EditorPdas.h"
+#include "EditorCutscene.h"
 #include "EditorGraph.h"
 #include "EditorGraphView.h"
 #include "EditorScript.h"
@@ -259,6 +260,7 @@ static const char* WINDOW_PERFORMANCE		= ICON_SPARKLES "  Performance###Performa
 static const char* WINDOW_GRAPH			= ICON_MODE_LOGIC "  Graph###Graph";
 static const char* WINDOW_SCRIPT		= ICON_ADVANCED "  Script###Script";
 static const char* WINDOW_GUI			= ICON_GRID "  GUI###GUI";
+static const char* WINDOW_CUTSCENE		= ICON_EYE "  Cutscene###Cutscene";
 
 static void OpenGraph( const char* owner );
 
@@ -694,6 +696,7 @@ static bool		showPerformance = false;
 static bool		showGraph = false;
 static bool		showScriptPanel = false;
 static bool		showGuiPanel = false;
+static bool		showCutscene = false;
 static void		OpenScriptPanel( const char* path, int line );
 static void		EditorGuiPanel_f( const idCmdArgs& args );
 static bool		focusPerformance = false;
@@ -1493,6 +1496,7 @@ static void OpenMap( const char* mapName )
 	if( document.Load( mapName ) )
 	{
 		Problems::ForgetFiles();	// look for the level's pictures and models afresh
+		Cutscene::Leave();
 		view.leakPath.Clear();
 		const idMapFile* map = document.Map();
 		for( int i = 0; i < map->GetNumEntities(); i++ )
@@ -3993,6 +3997,7 @@ static void FinishLinkPick( const Selection& hit )
 		d.kind = ( Rules::doKind_t )linkRuleKind;
 		d.thing = targetName;
 		d.arg = Rules::DoDefaultArg( d.kind );
+		d.after = Cutscene::TimeForNewDo( source );
 		linkRuleKind = -1;
 		idList<Rules::do_t> dos;
 		Rules::Read( source, dos );
@@ -5163,6 +5168,7 @@ static void DrawRules( idMapEntity* ent, const char* when )
 					Rules::do_t d;
 					d.kind = kind;
 					d.arg = Rules::DoDefaultArg( kind );
+					d.after = Cutscene::TimeForNewDo( ent );
 					document.BeginChange( "Add rule" );
 					EnsureName( ent );
 					Rules::Add( ent, d );
@@ -5682,6 +5688,11 @@ static void DrawEntityInspector( idMapEntity* ent )
 	if( def != NULL && idStr::Icmp( def->dict.GetString( "spawnclass" ), "idTrigger_Count" ) == 0 )
 	{
 		DrawCounterCard( ent, def );
+	}
+	if( Cutscene::IsCutscene( ent ) && Cutscene::DrawCard( ent ) )
+	{
+		showCutscene = true;
+		ImGui::SetWindowFocus( WINDOW_CUTSCENE );
 	}
 	if( !isWorld )
 	{
@@ -8606,6 +8617,7 @@ static void PlaceThing( const char* classname )
 		const idVec3 lift = idStr::Icmp( classname, "light" ) == 0 ? idVec3( 0, 0, 64 ) : vec3_origin;
 		document.AddEntity( classname, PlacementPoint() + lift );
 	}
+	Help::Event( va( "thing.made:%s", classname ) );
 }
 
 /*
@@ -10905,6 +10917,11 @@ static void DrawLogicTiles()
 		{
 			PlaceThing( def->GetName() );
 			Status( va( "Added a %s.", label ) );
+			if( idStr::Icmp( def->GetName(), Cutscene::CLASS_NAME ) == 0 )
+			{
+				showCutscene = true;		// where its camera is made
+				ImGui::SetWindowFocus( WINDOW_CUTSCENE );
+			}
 		}
 	}
 
@@ -11936,6 +11953,7 @@ static void HandleViewport()
 		EndCornerDrag( true );
 		DrawGizmo();
 	}
+	Cutscene::DrawInView( DrawScreenLine );
 	DrawViewOverlay();
 	HandleShapeDrag();
 
@@ -13217,6 +13235,7 @@ static void RefreshProblems( bool force )
 		Levels::AddProblems( map, document.Name(), problems );
 		Pdas::AddProblems( map, problems );
 	}
+	Cutscene::AddProblems( map, problems );
 	// the GUIs it uses: the HUD and its Screens (decision record 0010, 3.9f2)
 	GuiCheck::AddLevelProblems( map, problems );
 	// the heavy places found the last time this level was played
@@ -14405,6 +14424,24 @@ static void DrawGuiPanel()
 		}
 	}
 	Gui::Draw( WINDOW_GUI, &showGuiPanel );
+}
+
+// the Cutscene panel: the first time, it docks with the Content browser, wide enough for its times
+static void DrawCutscenePanel()
+{
+	if( ImGui::FindWindowByName( WINDOW_CUTSCENE ) == NULL )
+	{
+		ImGuiWindow* content = ImGui::FindWindowByName( WINDOW_CONTENT_BROWSER );
+		if( content != NULL && content->DockId != 0 )
+		{
+			ImGui::SetNextWindowDockID( content->DockId, ImGuiCond_FirstUseEver );
+		}
+		else
+		{
+			ImGui::SetNextWindowSize( ImVec2( 1000.0f, 320.0f ), ImGuiCond_FirstUseEver );
+		}
+	}
+	Cutscene::Draw( WINDOW_CUTSCENE, &showCutscene );
 }
 
 // editorGuiPanel: shows the GUI panel (for tests; editorGui opens a file in it)
@@ -15930,6 +15967,7 @@ static void RegisterProblemCommands()
 	cmdSystem->AddCommand( "editorNextLevel", EditorNextLevel_f, CMD_FL_SYSTEM, "opens a level and takes the game being played on to it: editorNextLevel <level>" );
 	Levels::RegisterCommands();
 	Pdas::RegisterCommands();
+	Cutscene::RegisterCommands();
 	cmdSystem->AddCommand( "editorRecover", EditorRecover_f, CMD_FL_SYSTEM, "brings back a file's unsaved work: editorRecover maps/<level>.map" );
 	cmdSystem->AddCommand( "editorScriptStep", EditorScriptStep_f, CMD_FL_SYSTEM, "lets a stopped script go: run, into, over or out" );
 	cmdSystem->AddCommand( "editorScriptWatch", EditorScriptWatch_f, CMD_FL_SYSTEM, "prints a name's value as the stopped script sees it" );
@@ -16040,6 +16078,7 @@ static const findCommand_t findCommands[] =
 	{ "Panel", ICON_MODE_LOGIC, "Graph", "nodes visual scripting blueprint", "", "", []( const char* ) { ShowPanel( WINDOW_GRAPH, showGraph ); }, false },
 	{ "Panel", ICON_ADVANCED, "Script", "code program debugger breakpoint", "", "", []( const char* ) { ShowPanel( WINDOW_SCRIPT, showScriptPanel ); }, false },
 	{ "Panel", ICON_GRID, "GUI", "hud menu screen interface ui button health bar", "", "", []( const char* ) { ShowGuiPanel(); }, false },
+	{ "Panel", ICON_EYE, "Cutscene", "camera film movie cinematic timeline sequencer record", "", "", []( const char* ) { ShowPanel( WINDOW_CUTSCENE, showCutscene ); }, false },
 	{ "Panel", ICON_MATERIAL, "Material", "texture shiny rough colour surface look", "", "", []( const char* ) { ShowPanel( WINDOW_MATERIAL, showMaterialPanel ); }, false },
 	{ "Panel", ICON_PLAY, "Your games", "doom 3 quake prey steam gog bfg mod library", "", "", []( const char* ) { OpenGames(); }, false },
 
@@ -16501,6 +16540,7 @@ void DrawMainMenuBar()
 		ImGui::MenuItem( WINDOW_GRAPH, NULL, &showGraph );
 		ImGui::MenuItem( WINDOW_SCRIPT, NULL, &showScriptPanel );
 		ImGui::MenuItem( WINDOW_GUI, NULL, &showGuiPanel );
+		ImGui::MenuItem( WINDOW_CUTSCENE, NULL, &showCutscene );
 		ImGui::MenuItem( WINDOW_MATERIAL, NULL, &showMaterialPanel );
 		ImGui::MenuItem( WINDOW_GAMES, NULL, &showGames );
 		{
@@ -16957,6 +16997,10 @@ void Draw( unsigned int mainDockSpaceId )
 	if( showGuiPanel )
 	{
 		DrawGuiPanel();
+	}
+	if( showCutscene )
+	{
+		DrawCutscenePanel();
 	}
 	if( showMaterialPanel )
 	{

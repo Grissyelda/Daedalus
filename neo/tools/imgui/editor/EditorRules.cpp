@@ -177,6 +177,10 @@ idStr WhenWords( const idDict& args )
 		}
 		return args.GetBool( "anyTouch" ) ? "When something walks in" : "When the player walks in";
 	}
+	if( idStr::Icmp( spawnclass, "idCutscene" ) == 0 )
+	{
+		return "When it starts";
+	}
 	if( args.GetBool( "targets_on_arrival" ) )
 	{
 		return "When it gets to the other end";

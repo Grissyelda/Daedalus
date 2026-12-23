@@ -1,0 +1,35 @@
+# what's missing, said
+empty: problem: warning cutscene_no_views [cut_a]
+empty: problem: note cutscene_not_started [cut_a]
+# views added: a whole move starts and ends gently, and flows through what's between
+cutscene view 2: 1000 300 100 64 0 90 0 90 inout
+cutscene view 2: 1000 300 100 64 0 90 0 90 in
+cutscene view 3: 3000 300 300 64 10 180 0 90 out
+cutscene at 500 ms: camera at 192.6 100 64, angles 0 36.2 0, lens 90.0
+cutscene at 1000 ms: camera at 300 100 64, angles 0 90 0, lens 90.0
+cutscene at 9000 ms: camera at 300 300 64, angles 10 180 0, lens 90.0
+# a cut stays at the view before until its time
+cutscene at 900 ms: camera at 100 100 64, angles 0 0 0, lens 90.0
+cutscene view 3: 2500 300 300 64 10 180 0 90 out
+# its When/Do lines, in time
+cutscene at 1.50 s: Show words: "Somebody is coming"
+cutscene at 2.00 s: Give an objective: Hide
+rules cut_a: When it starts
+# the thing moved, and its camera with it
+cutscene view 3: 3000 300 300 96 10 180 0 90 out
+# recorded: 91 samples come down to 7 views, after a cut
+cutscene cut_a: recorded 7 views from 91
+cutscene view 4: 4000 200 200 64 0 0 0 90 step
+cutscene cut_a: 10 views, 6.97 s, 2 lines
+made: problems: 0 errors, 0 warnings, 0 notes
+lesson step 3 done: The second view
+# in the game
+Play log: 0.0 s cut_a: the cutscene starts (3.0 s)
+Play log: 1.5 s cut_a: Show words: 'Somebody is coming'
+Play log: 2.0 s lift_a: Show words: 'The lift is up'
+Play log: 3.0 s cut_a: the cutscene is over
+AGAIN
+# set off, a mover's own rule waits until it's at the other end
+!Play log: 0.0 s lift_a: Show words
+!signal caught
+!Sys_Error
