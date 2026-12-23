@@ -17,3 +17,7 @@ Editor: saved maps/testmaps/import_test.map
 !Couldn't bring in
 !signal caught
 !Sys_Error
+# read again once, not twice: a single surface
+ 0:    24    12 models/imported/wooden_crate
+! 1:    24    12 models/imported/wooden_crate
+! 1:    24    12 crate wood

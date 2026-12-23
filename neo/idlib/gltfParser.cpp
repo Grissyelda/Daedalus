@@ -2117,16 +2117,9 @@ bool GLTF_Parser::Load( idStr filename )
 		return true;
 	}
 
-	common->SetRefreshOnPrint( true );
-	// Daedalus: switch it off again on every way out; left on, the next warning
-	// redraws the screen from inside the renderer and the frame fails
-	struct refreshOff_t
-	{
-		~refreshOff_t()
-		{
-			common->SetRefreshOnPrint( false );
-		}
-	} refreshOff;
+	// Daedalus: reading doesn't redraw the screen for its messages (SetRefreshOnPrint) any more. A model
+	// being read again is empty for a moment; the view drawn then loaded it a second time from inside the
+	// first, so it ended up with every surface twice
 	if( filename.CheckExtension( ".glb" ) )
 	{
 		if( !loadGLB( filename ) )
@@ -2171,7 +2164,6 @@ bool GLTF_Parser::Load( idStr filename )
 
 	parser.Reset();
 	parser.FreeSource();
-	common->SetRefreshOnPrint( false );
 
 	//fix up node hierarchy
 	auto& nodeList = currentAsset->NodeList();
