@@ -644,7 +644,7 @@ static idStr FreeFile( const char* name )
 
 static bool IsWorldKind( int kind )
 {
-	return kind != GuiKit::KIND_HUD;
+	return kind != GuiKit::KIND_HUD && kind != GuiKit::KIND_PDA;
 }
 
 bool IsLevelHud()
@@ -671,6 +671,34 @@ bool UseAsLevelHud()
 	document.EndChange();
 	common->Printf( "gui: %s is the level's HUD\n", doc.path.c_str() );
 	Help::Event( "gui.hud" );
+	return true;
+}
+
+// a GUI with the list of PDAs in it is one the game can open as the PDA
+static bool IsPda()
+{
+	return doc.text.Find( "\"listPDA\"", false ) >= 0;
+}
+
+static bool IsLevelPda()
+{
+	return open && document.IsOpen() && document.Map()->GetNumEntities() > 0 && doc.path.Icmp( document.Map()->GetEntity( 0 )->epairs.GetString( "pda_gui" ) ) == 0;
+}
+
+bool UseAsLevelPda()
+{
+	if( !open || !document.IsOpen() || document.Map()->GetNumEntities() == 0 )
+	{
+		return false;
+	}
+	if( IsDirty() )
+	{
+		Save();
+	}
+	document.BeginChange( "Level PDA" );
+	document.Map()->GetEntity( 0 )->epairs.Set( "pda_gui", doc.path );
+	document.EndChange();
+	common->Printf( "gui: %s is the level's PDA\n", doc.path.c_str() );
 	return true;
 }
 
@@ -719,7 +747,7 @@ bool New( int kind, const char* name, int how )
 	Help::Event( va( "gui.new:%s", GuiKit::KindName( ( GuiKit::kind_t )kind ) ) );
 	if( how == 1 && document.IsOpen() )
 	{
-		IsWorldKind( kind ) ? PutOnWall( NULL, NULL ) : UseAsLevelHud();
+		IsWorldKind( kind ) ? PutOnWall( NULL, NULL ) : kind == GuiKit::KIND_PDA ? UseAsLevelPda() : UseAsLevelHud();
 	}
 	return true;
 }
@@ -1267,6 +1295,18 @@ static void DrawToolbar()
 		{
 			ImGui::TextColored( UI::Accent(), ICON_PLAYER "  The level's HUD" );
 		}
+		else if( IsLevelPda() )
+		{
+			ImGui::TextColored( UI::Accent(), ICON_BOOK "  The level's PDA" );
+		}
+		else if( IsPda() )
+		{
+			if( ImGui::Button( ICON_BOOK "  Use as the level's PDA" ) )
+			{
+				UseAsLevelPda();
+			}
+			UI::Tip( "Tab opens it in Play. One called pda is every level's" );
+		}
 		else
 		{
 			if( ImGui::Button( ICON_PLAYER "  Use as the level's HUD" ) )
@@ -1795,6 +1835,43 @@ static const gameValue_t gameValues[] =
 	{ "player_powerup", "A power-up's on (1 or 0)", 0, 1 },
 	{ "player_poweruptime", "Power-up's time left", 0, 30 },
 	{ "message", "A message", 0, 0 },
+	{ "pda_name", "PDA: whose it is", 0, 0 },
+	{ "pda_title", "PDA: their job", 0, 0 },
+	{ "pda_id", "PDA: their number", 0, 0 },
+	{ "pda_icon", "PDA: their picture", 0, 0 },
+	{ "pda_location", "PDA: where they work, or where the player is", 0, 0 },
+	{ "pda_personal", "PDA: the player's own (1 or 0)", 0, 1 },
+	{ "pda_none", "PDA: none yet (1 or 0)", 0, 1 },
+	{ "pda_emails", "PDA: how many messages", 0, 20 },
+	{ "pda_videos", "PDA: how many videos", 0, 20 },
+	{ "audioLogCount", "PDA: how many audio logs", 0, 20 },
+	{ "pda_playing", "PDA: playing (1 a log, 2 a video)", 0, 2 },
+	{ "PDASecurityClearance", "PDA: clearance", 0, 0 },
+	{ "PDAEmailTitle", "Message: subject", 0, 0 },
+	{ "PDAEmailText", "Message: its words", 0, 0 },
+	{ "PDAEmailFrom", "Message: who from", 0, 0 },
+	{ "PDAEmailTo", "Message: who to", 0, 0 },
+	{ "PDAEmailDate", "Message: date", 0, 0 },
+	{ "PDAAudioTitle", "Audio log: name", 0, 0 },
+	{ "PDAAudioInfo", "Audio log: its words", 0, 0 },
+	{ "PDAVideoTitle", "Video: name", 0, 0 },
+	{ "PDAVideoInfo", "Video: its words", 0, 0 },
+	{ "PDAVideoIcon", "Video: its still", 0, 0 },
+	{ "PDAVideoVid", "Video: the moving picture", 0, 0 },
+	{ "missionobjective", "The mission", 0, 0 },
+	{ "objective1", "Objective 1 (1 or 0)", 0, 1 },
+	{ "objectivetitle1", "Objective 1", 0, 0 },
+	{ "objectivetext1", "Objective 1: more about it", 0, 0 },
+	{ "objectiveshot1", "Objective 1: its picture", 0, 0 },
+	{ "objectivetitle2", "Objective 2", 0, 0 },
+	{ "objectivetext2", "Objective 2: more about it", 0, 0 },
+	{ "objectivetitle3", "Objective 3", 0, 0 },
+	{ "objectivetext3", "Objective 3: more about it", 0, 0 },
+	{ "inv_count", "How many things they carry", 0, 16 },
+	{ "inv_name_0", "Carried: the first thing", 0, 0 },
+	{ "inv_name_1", "Carried: the second thing", 0, 0 },
+	{ "inv_name_2", "Carried: the third thing", 0, 0 },
+	{ "inv_name_3", "Carried: the fourth thing", 0, 0 },
 	{ NULL, NULL, 0, 0 }
 };
 
@@ -6023,6 +6100,10 @@ static void EditorGuiNew_f( const idCmdArgs& args )
 	if( kind == GuiKit::KIND_HUD )
 	{
 		UseAsLevelHud();
+	}
+	else if( kind == GuiKit::KIND_PDA )
+	{
+		UseAsLevelPda();
 	}
 	else if( args.Argc() >= 10 )
 	{

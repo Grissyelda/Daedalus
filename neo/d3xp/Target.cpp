@@ -836,6 +836,26 @@ idTarget_GiveEmail
 ===============================================================================
 */
 
+// Daedalus: words for a game whose HUD wouldn't say it; the key that opens the PDA goes with them
+static void Announce( idPlayer* player, const char* what, const char* name )
+{
+	if( g_playLog.GetBool() )
+	{
+		gameLocal.Printf( "pda: %s: %s\n", what, name );
+	}
+	if( player->hud != NULL || player->guiHud.Active() )
+	{
+		return;
+	}
+	idStr text = va( "%s: %s", what, idStr::Cmpn( name, STRTABLE_ID, STRTABLE_ID_LENGTH ) == 0 ? idLocalization::GetString( name ) : name );
+	const char* key = idKeyInput::KeysFromBinding( "_impulse19" );
+	if( player->guiPda.Active() && key[0] != '\0' )
+	{
+		text += va( "  (%s)", key );
+	}
+	soundSystem->ShowMessage( text, SEC2MS( 4.0f ) );
+}
+
 CLASS_DECLARATION( idTarget, idTarget_GiveEmail )
 EVENT( EV_Activate,	idTarget_GiveEmail::Event_Activate )
 END_CLASS
@@ -848,10 +868,28 @@ idTarget_GiveEmail::Event_Activate
 void idTarget_GiveEmail::Event_Activate( idEntity* activator )
 {
 	idPlayer* player = gameLocal.GetLocalPlayer();
+	if( spawnArgs.GetBool( "give_pda" ) )
+	{
+		player->NeedPDA();		// Daedalus: a message can be the first thing the player gets
+	}
 	const idDeclPDA* pda = player->GetPDA();
 	if( pda )
 	{
-		player->GiveEmail( static_cast<const idDeclEmail*>( declManager->FindType( DECL_EMAIL, spawnArgs.GetString( "email" ), false ) ) );
+		const idDeclEmail* email = static_cast<const idDeclEmail*>( declManager->FindType( DECL_EMAIL, spawnArgs.GetString( "email" ), false ) );
+		if( email == NULL )
+		{
+			gameLocal.Warning( "%s sends the message '%s', which isn't there", name.c_str(), spawnArgs.GetString( "email" ) );
+			return;
+		}
+		if( spawnArgs.GetBool( "give_pda" ) && player->inventory.emails.FindIndex( email ) >= 0 )
+		{
+			return;		// they have it already
+		}
+		player->GiveEmail( email );
+		if( spawnArgs.GetBool( "give_pda" ) )
+		{
+			Announce( player, "New message", email->GetSubject() );
+		}
 	}
 	else
 	{
@@ -1915,6 +1953,49 @@ void idTarget_Message::Event_Activate( idEntity* activator )
 		gameLocal.Printf( "message: %s\n", text );
 	}
 	soundSystem->ShowMessage( text, SEC2MS( seconds ) );
+}
+
+/*
+================
+idTarget_Objective: Daedalus's Give an objective and Objective done
+================
+*/
+CLASS_DECLARATION( idTarget, idTarget_Objective )
+EVENT( EV_Activate,		idTarget_Objective::Event_Activate )
+END_CLASS
+
+void idTarget_Objective::Event_Activate( idEntity* activator )
+{
+	idPlayer* player = gameLocal.GetLocalPlayer();
+	const char* title = spawnArgs.GetString( "title" );
+	if( player == NULL || title[0] == '\0' )
+	{
+		return;
+	}
+	bool has = false;
+	for( int i = 0; i < player->inventory.objectiveNames.Num(); i++ )
+	{
+		has |= player->inventory.objectiveNames[i].title.Icmp( title ) == 0;
+	}
+	if( spawnArgs.GetBool( "done" ) )
+	{
+		// done before it was given: nothing to say
+		if( has )
+		{
+			player->CompleteObjective( title );
+			Announce( player, "Objective done", title );
+		}
+		return;
+	}
+	// each gives its objective once: a zone walked into again doesn't bring back one that's done
+	if( has || spawnArgs.GetBool( "given" ) )
+	{
+		return;
+	}
+	spawnArgs.SetBool( "given", true );		// saved games keep a thing's settings
+	player->NeedPDA();
+	player->GiveObjective( title, spawnArgs.GetString( "text" ), declManager->FindMaterial( spawnArgs.GetString( "screenshot", "_black" ) ) );
+	Announce( player, "New objective", title );
 }
 
 const idEventDef EV_TipOff( "<TipOff>" );

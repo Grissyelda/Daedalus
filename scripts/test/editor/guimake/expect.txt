@@ -10,7 +10,7 @@ gui do 1: Hide Main
 gui do 2: Show MorePage
 gui: Go is a button, 0 Dos
 gui: made guis/test_note.gui from the Readable template
-gui: made guis/test_pda.gui from the PDA page template
+gui: made guis/test_pda.gui from the PDA template
 usage: editorGuiNew
 # a screen on a wall, its button setting things off in the level through a relay
 gui: made guis/door_panel.gui from the Screen template

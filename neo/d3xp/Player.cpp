@@ -2053,6 +2053,7 @@ void idPlayer::Spawn()
 			hud = hudManager->GetHud();
 		}
 		guiHud.Load( this );
+		guiPda.Load( this );
 
 		// load cursor
 		if( spawnArgs.GetString( "cursor", "", temp ) )
@@ -2064,7 +2065,7 @@ void idPlayer::Spawn()
 			cursor->Activate( true, gameLocal.time );
 		}
 
-		if( pdaMenu != NULL )
+		if( pdaMenu != NULL && !guiPda.Active() )
 		{
 			pdaMenu->Initialize( "pda", common->SW() );
 		}
@@ -2631,8 +2632,9 @@ void idPlayer::Restore( idRestoreGame* savefile )
 		hud = hudManager->GetHud();
 	}
 	guiHud.Load( this );
+	guiPda.Load( this );
 
-	if( pdaMenu != NULL )
+	if( pdaMenu != NULL && !guiPda.Active() )
 	{
 		pdaMenu->Initialize( "pda", common->SW() );
 	}
@@ -4761,6 +4763,7 @@ void idPlayer::GiveObjective( const char* title, const char* text, const idMater
 	info.title = title;
 	info.text = text;
 	info.screenshot = screenshot;
+	guiPda.Changed( this );
 
 	StartSound( "snd_objectiveup", SND_CHANNEL_ANY, 0, false, NULL );
 
@@ -4789,6 +4792,7 @@ void idPlayer::CompleteObjective( const char* title )
 			break;
 		}
 	}
+	guiPda.Changed( this );
 
 	StartSound( "snd_objectiveup", SND_CHANNEL_ANY, 0, false, NULL );
 
@@ -4863,6 +4867,7 @@ void idPlayer::GiveEmail( const idDeclEmail* email )
 
 	inventory.emails.AddUnique( email );
 	GetPDA()->AddEmail( email );
+	guiPda.Changed( this );
 
 	// TODO_SPARTY: hook up new email notification in new hud
 	guiHud.Event( "emailPickup" );
@@ -4949,8 +4954,30 @@ void idPlayer::GivePDA( const idDeclPDA* pda, const char* securityItem )
 			{
 				TogglePDA();
 			}
+			guiPda.Event( "showPDATip" );
 			//ShowTip( spawnArgs.GetString( "text_infoTitle" ), spawnArgs.GetString( "text_firstPDA" ), true );
 		}
+	}
+}
+
+/*
+===============
+idPlayer::NeedPDA
+
+Daedalus: the player's own PDA, for a message or an objective that comes before they've found one
+===============
+*/
+void idPlayer::NeedPDA()
+{
+	if( inventory.pdas.Num() > 0 )
+	{
+		return;
+	}
+	const idDeclPDA* pda = static_cast<const idDeclPDA*>( declManager->FindType( DECL_PDA, spawnArgs.GetString( "pda_name", "personal" ) ) );
+	if( pda != NULL )
+	{
+		inventory.pdas.Append( pda );
+		pda->RemoveAddedEmailsAndVideos();
 	}
 }
 
@@ -7656,6 +7683,22 @@ void idPlayer::TogglePDA()
 		return;
 	}
 
+	// Daedalus: the PDA as a .gui
+	if( guiPda.Active() )
+	{
+		objectiveSystemOpen = !objectiveSystemOpen;
+		if( objectiveSystemOpen )
+		{
+			guiHud.PdaSeen();
+			guiPda.Open( this );
+		}
+		else
+		{
+			guiPda.Close( this );
+		}
+		return;
+	}
+
 	if( pdaMenu != NULL )
 	{
 		objectiveSystemOpen = !objectiveSystemOpen;
@@ -7879,6 +7922,10 @@ void idPlayer::PerformImpulse( int impulse )
 					else if( weapon_pda >= 0 )
 					{
 						SelectWeapon( weapon_pda, true );
+					}
+					else if( guiPda.Active() )
+					{
+						TogglePDA();	// Daedalus: a player with no PDA to hold up
 					}
 #if !defined(ID_RETAIL) && !defined(ID_RETAIL_INTERNAL)
 				}
@@ -8996,6 +9043,11 @@ bool idPlayer::HandleGuiEvents( const sysEvent_t* ev )
 {
 
 	bool handled = false;
+
+	if( objectiveSystemOpen && guiPda.Active() )
+	{
+		return guiPda.HandleEvent( this, ev );
+	}
 
 	if( hudManager != NULL && hudManager->IsActive() )
 	{

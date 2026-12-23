@@ -78,3 +78,36 @@ daedalus/pickup_key
 		blue		parm2 * 0.3
 	}
 }
+
+daedalus/pickup_dark
+{
+	qer_editorimage	_white
+	bumpmap			_flat
+	{
+		blend		diffusemap
+		map			_white
+		red			0.12
+		green		0.15
+		blue		0.17
+	}
+}
+
+daedalus/pickup_screen
+{
+	qer_editorimage	_white
+	bumpmap			_flat
+	{
+		blend		diffusemap
+		map			_white
+		red			0.1
+		green		0.4
+		blue		0.32
+	}
+	{
+		blend		add
+		map			_white
+		red			0.12
+		green		0.6
+		blue		0.45
+	}
+}

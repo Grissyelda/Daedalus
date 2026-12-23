@@ -1,0 +1,40 @@
+# written, deleted with what's on it, and brought back
+pdas: made kim_vale_1
+pdas: made kim_vale_1_message_2
+pdas: 1 PDAs, 3 messages (1 to send), 1 audio logs, 0 videos
+pdas: 0 PDAs, 1 messages (1 to send), 0 audio logs, 0 videos
+Editor: undo put newpdas/daedalus_pdas.pda back
+unnamed: problem: warning missing_pda [pda_a]
+silent: problem: warning log_no_sound []
+written: problems: 0 errors, 0 warnings, 0 notes
+wrong: problem: warning missing_message [zone_a]
+wrong: problem: warning objective_not_given [zone_a]
+rule zone_a: Send a message: Welcome aboard, from Control [rule1] builds into target_give_email zone_a_rule1
+rule zone_a: Give an objective: Reach the dock after 0.2 s
+rule zone_a: Objective done: Turn the power on after 0.6 s
+gui: made guis/own_pda.gui from the PDA template
+gui: guis/own_pda.gui is the level's PDA
+gui: 0 problems
+# in the game: the level's own PDA screen, a message and an objective before any PDA was found
+pda: the level's PDA is guis/own_pda.gui
+pda: New message: Welcome aboard
+pda: New objective: Reach the dock
+pda: Objective done: Turn the power on
+pda: Your PDA, 1 messages, 0 audio logs, 0 videos
+pda: PDAEmailText = Find the {dock}, and mind the 'step'.
+pda: objectivetitle1 = Reach the dock
+pda: objectivetext1 = It's past the lifts.
+pda: objective2 = 0
+# the one picked up
+pda: Kim Vale, 2 messages, 1 audio logs, 0 videos
+pda: pda_location = Loading dock
+pda: PDASecurityClearance = Dock clearance
+pda: listPDAEmail_item_1 = Home | Dinner |
+pda: PDAEmailText = Are you coming home?
+pda: playing the log Last night
+pda: pda_playing = 1
+pda: pda_playing = 0
+pda: closed
+!Couldn't load model
+!signal caught
+!Sys_Error

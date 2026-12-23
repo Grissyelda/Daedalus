@@ -15,5 +15,6 @@ entityDef player
 	"editor_usage"			"The default first-person player."
 
 	"spawnclass"			"idPlayer"
+	"pda_name"				"daedalus_personal"	// newpdas/daedalus_personal.pda
 	"scriptobject"			"player"		// see script/player.script
 }

@@ -1,0 +1,1 @@
++set g_playLog 1 +map testmaps/pda_test +wait 150 +pda +wait 5 +pda show PDAEmailTitle objectivetitle1 +pda key ESCAPE

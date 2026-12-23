@@ -1,0 +1,7 @@
+# as the game, with no editor
+pda: New message: Welcome aboard
+pda: PDAEmailTitle = Welcome aboard
+pda: objectivetitle1 = Reach the dock
+pda: closed
+!signal caught
+!Sys_Error

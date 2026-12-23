@@ -1,0 +1,603 @@
+// daedalus gui 1
+// The player's PDA: their own and the ones they've found, with messages, audio logs, videos,
+// objectives and what they carry. A game with no guis/pda.gui of its own uses this one; the GUI
+// panel's PDA kind starts from it. The names (listPDA, PDAEmailText and the rest) are DOOM 3's.
+windowDef Desktop
+{
+	rect		0, 0, 640, 480
+	backcolor	0.03, 0.04, 0.05, 1
+	menugui		1
+
+	// whose it is
+	windowDef Header
+	{
+		rect		24, 20, 592, 52
+		anchor		"left right top"
+		corners		8
+		backcolor	0.08, 0.11, 0.13, 1
+
+		windowDef Name
+		{
+			rect		16, 6, 360, 24
+			anchor		"left right top"
+			text		"gui::pda_name"
+			forecolor	0.92, 0.95, 0.97, 1
+			textscale	0.38
+			noevents	1
+		}
+		windowDef Post
+		{
+			rect		16, 28, 360, 20
+			anchor		"left right top"
+			text		"gui::pda_title"
+			forecolor	0.6, 0.68, 0.74, 1
+			textscale	0.26
+			noevents	1
+		}
+		windowDef Place
+		{
+			rect		384, 8, 192, 20
+			anchor		"right top"
+			text		"gui::pda_location"
+			forecolor	0.6, 0.68, 0.74, 1
+			textscale	0.26
+			textalign	2
+			noevents	1
+		}
+		windowDef Clearance
+		{
+			rect		384, 28, 192, 20
+			anchor		"right top"
+			text		"gui::PDASecurityClearance"
+			forecolor	0.2, 0.83, 0.6, 1
+			textscale	0.26
+			textalign	2
+			noevents	1
+		}
+	}
+
+	// the PDAs: the player's own, then the newest found
+	windowDef PdaTitle
+	{
+		rect		28, 82, 150, 20
+		text		"PDAs"
+		forecolor	0.6, 0.68, 0.74, 1
+		textscale	0.26
+		noevents	1
+	}
+	listDef PdaList
+	{
+		rect		24, 104, 160, 316
+		anchor		"left top bottom"
+		corners		8
+		backcolor	0.08, 0.11, 0.13, 1
+		bordercolor	0.12, 0.42, 0.33, 1
+		forecolor	0.88, 0.92, 0.95, 1
+		hovercolor	0.45, 0.92, 0.75, 1
+		textscale	0.28
+		listName	"listPDA"
+		onAction
+		{
+			set "cmd" "stoppdaaudio ; stoppdavideo ; updatepda" ;
+		}
+	}
+
+	// the pages
+	windowDef Tabs
+	{
+		rect		196, 78, 420, 24
+		anchor		"left right top"
+		layout		"row"
+		gap			8
+
+		windowDef TabMessages
+		{
+			rect		0, 0, 90, 24
+			corners		6
+			backcolor	0.12, 0.42, 0.33, 1
+			forecolor	0.92, 0.95, 0.97, 1
+			text		"Messages"
+			textscale	0.26
+			textalign	1
+			textaligny	1
+			statetime	100
+			state hover
+			{
+				forecolor	0.45, 0.92, 0.75, 1
+			}
+			onAction
+			{
+				set "Messages::visible" "1" ;
+				set "Logs::visible" "0" ;
+				set "Videos::visible" "0" ;
+				set "Objectives::visible" "0" ;
+				set "TabMessages::backcolor" "0.12 0.42 0.33 1" ;
+				set "TabLogs::backcolor" "0.08 0.11 0.13 1" ;
+				set "TabVideos::backcolor" "0.08 0.11 0.13 1" ;
+				set "TabObjectives::backcolor" "0.08 0.11 0.13 1" ;
+			}
+		}
+		windowDef TabLogs
+		{
+			rect		0, 0, 90, 24
+			corners		6
+			backcolor	0.08, 0.11, 0.13, 1
+			forecolor	0.92, 0.95, 0.97, 1
+			text		"Audio logs"
+			textscale	0.26
+			textalign	1
+			textaligny	1
+			statetime	100
+			state hover
+			{
+				forecolor	0.45, 0.92, 0.75, 1
+			}
+			onAction
+			{
+				set "Messages::visible" "0" ;
+				set "Logs::visible" "1" ;
+				set "Videos::visible" "0" ;
+				set "Objectives::visible" "0" ;
+				set "TabMessages::backcolor" "0.08 0.11 0.13 1" ;
+				set "TabLogs::backcolor" "0.12 0.42 0.33 1" ;
+				set "TabVideos::backcolor" "0.08 0.11 0.13 1" ;
+				set "TabObjectives::backcolor" "0.08 0.11 0.13 1" ;
+			}
+		}
+		windowDef TabVideos
+		{
+			rect		0, 0, 90, 24
+			corners		6
+			backcolor	0.08, 0.11, 0.13, 1
+			forecolor	0.92, 0.95, 0.97, 1
+			text		"Videos"
+			textscale	0.26
+			textalign	1
+			textaligny	1
+			statetime	100
+			state hover
+			{
+				forecolor	0.45, 0.92, 0.75, 1
+			}
+			onAction
+			{
+				set "Messages::visible" "0" ;
+				set "Logs::visible" "0" ;
+				set "Videos::visible" "1" ;
+				set "Objectives::visible" "0" ;
+				set "TabMessages::backcolor" "0.08 0.11 0.13 1" ;
+				set "TabLogs::backcolor" "0.08 0.11 0.13 1" ;
+				set "TabVideos::backcolor" "0.12 0.42 0.33 1" ;
+				set "TabObjectives::backcolor" "0.08 0.11 0.13 1" ;
+			}
+		}
+		windowDef TabObjectives
+		{
+			rect		0, 0, 90, 24
+			corners		6
+			backcolor	0.08, 0.11, 0.13, 1
+			forecolor	0.92, 0.95, 0.97, 1
+			text		"Objectives"
+			textscale	0.26
+			textalign	1
+			textaligny	1
+			statetime	100
+			state hover
+			{
+				forecolor	0.45, 0.92, 0.75, 1
+			}
+			onAction
+			{
+				set "Messages::visible" "0" ;
+				set "Logs::visible" "0" ;
+				set "Videos::visible" "0" ;
+				set "Objectives::visible" "1" ;
+				set "TabMessages::backcolor" "0.08 0.11 0.13 1" ;
+				set "TabLogs::backcolor" "0.08 0.11 0.13 1" ;
+				set "TabVideos::backcolor" "0.08 0.11 0.13 1" ;
+				set "TabObjectives::backcolor" "0.12 0.42 0.33 1" ;
+			}
+		}
+	}
+
+	windowDef Messages
+	{
+		rect		196, 104, 420, 316
+		anchor		"left right top bottom"
+		corners		8
+		backcolor	0.08, 0.11, 0.13, 1
+		visible		1
+
+		listDef MessageList
+		{
+			rect		4, 4, 412, 96
+			anchor		"left right top"
+			bordercolor	0.12, 0.42, 0.33, 1
+			forecolor	0.88, 0.92, 0.95, 1
+			hovercolor	0.45, 0.92, 0.75, 1
+			textscale	0.26
+			listName	"listPDAEmail"
+			tabstops	"4, 130, 320"
+			onAction
+			{
+				set "cmd" "updatepda2" ;
+			}
+		}
+		windowDef NoMessages
+		{
+			rect		12, 12, 396, 24
+			anchor		"left right top"
+			visible		( "gui::pda_emails" == 0 )
+			text		"No messages."
+			forecolor	0.6, 0.68, 0.74, 1
+			textscale	0.28
+			noevents	1
+		}
+		windowDef MessageLine
+		{
+			rect		12, 104, 396, 1
+			anchor		"left right top"
+			backcolor	0.25, 0.32, 0.36, 1
+			noevents	1
+		}
+		windowDef MessageTitle
+		{
+			rect		12, 110, 396, 26
+			anchor		"left right top"
+			text		"gui::PDAEmailTitle"
+			forecolor	0.2, 0.83, 0.6, 1
+			textscale	0.36
+			noevents	1
+		}
+		editDef MessageText
+		{
+			rect		8, 140, 404, 168
+			anchor		"left right top bottom"
+			text		"gui::PDAEmailText"
+			forecolor	0.88, 0.92, 0.95, 1
+			textscale	0.3
+			wrap		1
+			readonly	1
+		}
+	}
+
+	windowDef Logs
+	{
+		rect		196, 104, 420, 316
+		anchor		"left right top bottom"
+		corners		8
+		backcolor	0.08, 0.11, 0.13, 1
+		visible		0
+
+		listDef LogList
+		{
+			rect		4, 4, 412, 96
+			anchor		"left right top"
+			bordercolor	0.12, 0.42, 0.33, 1
+			forecolor	0.88, 0.92, 0.95, 1
+			hovercolor	0.45, 0.92, 0.75, 1
+			textscale	0.28
+			listName	"listPDAAudio"
+			onAction
+			{
+				set "cmd" "stoppdaaudio ; updatepda2" ;
+			}
+		}
+		windowDef NoLogs
+		{
+			rect		12, 12, 396, 24
+			anchor		"left right top"
+			visible		( "gui::audioLogCount" == 0 )
+			text		"No audio logs."
+			forecolor	0.6, 0.68, 0.74, 1
+			textscale	0.28
+			noevents	1
+		}
+		windowDef LogInfo
+		{
+			rect		12, 110, 396, 140
+			anchor		"left right top"
+			text		"gui::PDAAudioInfo"
+			forecolor	0.88, 0.92, 0.95, 1
+			textscale	0.3
+			noevents	1
+		}
+		windowDef LogPlay
+		{
+			rect		12, 272, 96, 32
+			anchor		"left bottom"
+			corners		8
+			visible		( "gui::audioLogCount" > 0 )
+			backcolor	0.2, 0.83, 0.6, 1
+			forecolor	0.04, 0.06, 0.07, 1
+			text		"Play"
+			textscale	0.3
+			textalign	1
+			textaligny	3
+			statetime	100
+			state hover
+			{
+				backcolor	0.45, 0.92, 0.75, 1
+			}
+			onAction
+			{
+				set "cmd" "playpdaaudio" ;
+			}
+		}
+		windowDef LogStop
+		{
+			rect		116, 272, 96, 32
+			anchor		"left bottom"
+			corners		8
+			visible		( "gui::pda_playing" == 1 )
+			backcolor	0.2, 0.27, 0.31, 1
+			forecolor	0.92, 0.95, 0.97, 1
+			text		"Stop"
+			textscale	0.3
+			textalign	1
+			textaligny	3
+			onAction
+			{
+				set "cmd" "stoppdaaudio" ;
+			}
+		}
+	}
+
+	windowDef Videos
+	{
+		rect		196, 104, 420, 316
+		anchor		"left right top bottom"
+		corners		8
+		backcolor	0.08, 0.11, 0.13, 1
+		visible		0
+
+		listDef VideoList
+		{
+			rect		4, 4, 160, 260
+			anchor		"left top bottom"
+			bordercolor	0.12, 0.42, 0.33, 1
+			forecolor	0.88, 0.92, 0.95, 1
+			hovercolor	0.45, 0.92, 0.75, 1
+			textscale	0.26
+			listName	"listPDAVideo"
+			onAction
+			{
+				set "cmd" "stoppdavideo ; updatepda2" ;
+			}
+		}
+		windowDef NoVideos
+		{
+			rect		12, 12, 396, 48
+			anchor		"left right top"
+			visible		( "gui::pda_videos" == 0 )
+			text		"No videos here. The ones you find are on your own PDA."
+			forecolor	0.6, 0.68, 0.74, 1
+			textscale	0.28
+			noevents	1
+		}
+		windowDef VideoStill
+		{
+			rect		172, 10, 236, 177
+			anchor		"right top"
+			visible		( "gui::pda_videos" > 0 && "gui::pda_playing" != 2 )
+			background	"gui::PDAVideoIcon"
+			matcolor	1, 1, 1, 1
+			noevents	1
+		}
+		windowDef VideoPicture
+		{
+			rect		172, 10, 236, 177
+			anchor		"right top"
+			visible		( "gui::pda_playing" == 2 )
+			background	"gui::PDAVideoVid"
+			matcolor	1, 1, 1, 1
+			noevents	1
+		}
+		windowDef VideoInfo
+		{
+			rect		172, 194, 236, 72
+			anchor		"right top"
+			text		"gui::PDAVideoInfo"
+			forecolor	0.88, 0.92, 0.95, 1
+			textscale	0.26
+			noevents	1
+		}
+		windowDef VideoPlay
+		{
+			rect		12, 272, 96, 32
+			anchor		"left bottom"
+			corners		8
+			visible		( "gui::pda_videos" > 0 )
+			backcolor	0.2, 0.83, 0.6, 1
+			forecolor	0.04, 0.06, 0.07, 1
+			text		"Play"
+			textscale	0.3
+			textalign	1
+			textaligny	3
+			statetime	100
+			state hover
+			{
+				backcolor	0.45, 0.92, 0.75, 1
+			}
+			onAction
+			{
+				set "cmd" "updatepda2 ; playpdavideo" ;
+			}
+		}
+		windowDef VideoStop
+		{
+			rect		116, 272, 96, 32
+			anchor		"left bottom"
+			corners		8
+			visible		( "gui::pda_playing" == 2 )
+			backcolor	0.2, 0.27, 0.31, 1
+			forecolor	0.92, 0.95, 0.97, 1
+			text		"Stop"
+			textscale	0.3
+			textalign	1
+			textaligny	3
+			onAction
+			{
+				set "cmd" "stoppdavideo" ;
+			}
+		}
+	}
+
+	windowDef Objectives
+	{
+		rect		196, 104, 420, 316
+		anchor		"left right top bottom"
+		corners		8
+		backcolor	0.08, 0.11, 0.13, 1
+		visible		0
+
+		windowDef NoObjectives
+		{
+			rect		12, 12, 396, 24
+			anchor		"left right top"
+			visible		( "gui::objective1" == 0 )
+			text		"Nothing to do right now."
+			forecolor	0.6, 0.68, 0.74, 1
+			textscale	0.28
+			noevents	1
+		}
+		windowDef Title1
+		{
+			rect		12, 8, 396, 24
+			anchor		"left right top"
+			text		"gui::objectivetitle1"
+			forecolor	0.2, 0.83, 0.6, 1
+			textscale	0.32
+			noevents	1
+		}
+		windowDef Text1
+		{
+			rect		12, 32, 396, 44
+			anchor		"left right top"
+			text		"gui::objectivetext1"
+			forecolor	0.88, 0.92, 0.95, 1
+			textscale	0.26
+			noevents	1
+		}
+		windowDef Title2
+		{
+			rect		12, 78, 396, 24
+			anchor		"left right top"
+			text		"gui::objectivetitle2"
+			forecolor	0.2, 0.83, 0.6, 1
+			textscale	0.32
+			noevents	1
+		}
+		windowDef Text2
+		{
+			rect		12, 102, 396, 44
+			anchor		"left right top"
+			text		"gui::objectivetext2"
+			forecolor	0.88, 0.92, 0.95, 1
+			textscale	0.26
+			noevents	1
+		}
+		windowDef Title3
+		{
+			rect		12, 148, 396, 24
+			anchor		"left right top"
+			text		"gui::objectivetitle3"
+			forecolor	0.2, 0.83, 0.6, 1
+			textscale	0.32
+			noevents	1
+		}
+		windowDef Text3
+		{
+			rect		12, 172, 396, 44
+			anchor		"left right top"
+			text		"gui::objectivetext3"
+			forecolor	0.88, 0.92, 0.95, 1
+			textscale	0.26
+			noevents	1
+		}
+		windowDef CarryLine
+		{
+			rect		12, 222, 396, 1
+			anchor		"left right bottom"
+			backcolor	0.25, 0.32, 0.36, 1
+			noevents	1
+		}
+		windowDef CarryTitle
+		{
+			rect		12, 228, 396, 20
+			anchor		"left right bottom"
+			text		"You're carrying"
+			forecolor	0.6, 0.68, 0.74, 1
+			textscale	0.26
+			noevents	1
+		}
+		windowDef CarryNothing
+		{
+			rect		12, 250, 396, 24
+			anchor		"left right bottom"
+			visible		( "gui::inv_count" == 0 )
+			text		"Nothing."
+			forecolor	0.88, 0.92, 0.95, 1
+			textscale	0.28
+			noevents	1
+		}
+		windowDef Carry1
+		{
+			rect		12, 250, 190, 24
+			anchor		"left bottom"
+			text		"gui::inv_name_0"
+			forecolor	0.88, 0.92, 0.95, 1
+			textscale	0.28
+			noevents	1
+		}
+		windowDef Carry2
+		{
+			rect		210, 250, 190, 24
+			anchor		"left bottom"
+			text		"gui::inv_name_1"
+			forecolor	0.88, 0.92, 0.95, 1
+			textscale	0.28
+			noevents	1
+		}
+		windowDef Carry3
+		{
+			rect		12, 276, 190, 24
+			anchor		"left bottom"
+			text		"gui::inv_name_2"
+			forecolor	0.88, 0.92, 0.95, 1
+			textscale	0.28
+			noevents	1
+		}
+		windowDef Carry4
+		{
+			rect		210, 276, 190, 24
+			anchor		"left bottom"
+			text		"gui::inv_name_3"
+			forecolor	0.88, 0.92, 0.95, 1
+			textscale	0.28
+			noevents	1
+		}
+	}
+
+	windowDef CloseButton
+	{
+		rect		520, 432, 96, 32
+		anchor		"right bottom"
+		corners		8
+		backcolor	0.2, 0.27, 0.31, 1
+		forecolor	0.92, 0.95, 0.97, 1
+		text		"Put away"
+		textscale	0.28
+		textalign	1
+		textaligny	3
+		statetime	100
+		state hover
+		{
+			backcolor	0.3, 0.4, 0.45, 1
+		}
+		onAction
+		{
+			set "cmd" "close" ;
+		}
+	}
+}

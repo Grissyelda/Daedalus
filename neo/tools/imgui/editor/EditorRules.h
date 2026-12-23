@@ -82,6 +82,9 @@ enum doKind_t
 	DO_HURT,			// target_damage on the player
 	DO_GIVE,			// target_give: health, armor or a key
 	DO_CHECKPOINT,		// target_checkpoint
+	DO_OBJECTIVE,		// target_daedalus_objective
+	DO_OBJECTIVE_DONE,	// the same with "done"
+	DO_SEND,			// target_give_email: a message to the PDA (Understand)
 	DO_LEVEL,			// target_endlevel
 	DO_FADE_OUT,		// target_lightfadeout (Understand)
 	DO_FADE_IN,			// target_lightfadein (Understand)
@@ -103,7 +106,10 @@ enum argKind_t
 	ARG_LEVEL,			// a level's name, or NEXT_LEVEL
 	ARG_KEYVAL,			// key;value
 	ARG_FUNCTION,		// a script function
-	ARG_GIVE			// health, armor, or a key's name
+	ARG_GIVE,			// health, armor, or a key's name
+	ARG_MAIL,			// a message (an email in a .pda file)
+	ARG_OBJECTIVE,		// title;what to do
+	ARG_DONE			// an objective's title
 };
 
 struct do_t
@@ -159,6 +165,10 @@ int				Strip( idMapFile* map );
 idMapEntity*	NewHelper( idMapFile* map, const char* classname, const char* name, const idMapEntity* owner );
 idMapEntity*	MakeDo( idMapFile* map, const idMapEntity* owner, const char* name, const do_t& d );
 bool			IsNativeLink( const do_t& d );		// a Set off with no wait or count: a target key
+
+// an objective's value is "title;what to do"
+idStr			ObjectiveTitle( const char* arg );
+idStr			ObjectiveText( const char* arg );
 
 bool			IsRuleKey( const char* key );
 bool			IsHelper( const idMapEntity* ent );

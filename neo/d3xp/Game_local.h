@@ -935,6 +935,7 @@ const int	CINEMATIC_SKIP_DELAY	= SEC2MS( 2.0f );
 #include "Achievements.h"
 #include "AimAssist.h"
 #include "GuiHud.h"
+#include "GuiPda.h"
 #include "Player.h"
 #include "Mover.h"
 #include "Camera.h"

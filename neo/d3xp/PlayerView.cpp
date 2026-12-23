@@ -442,7 +442,11 @@ void idPlayerView::SingleView( const renderView_t* view, idMenuHandler_HUD* hudM
 	// if the objective system is up, don't do normal drawing
 	if( player->objectiveSystemOpen )
 	{
-		if( player->pdaMenu != NULL )
+		if( player->guiPda.Active() )
+		{
+			player->guiPda.Draw( player );
+		}
+		else if( player->pdaMenu != NULL )
 		{
 			player->pdaMenu->Update();
 		}

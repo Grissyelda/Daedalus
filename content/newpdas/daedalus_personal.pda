@@ -1,0 +1,11 @@
+// The PDA Daedalus's own player starts from. A project can have one of its own: set "pda_name" on its player.
+pda daedalus_personal
+{
+	name		"Your PDA"
+	fullname	"You"
+	title		""
+	post		""
+	id			""
+	icon		""
+	security	""
+}

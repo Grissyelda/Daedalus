@@ -90,6 +90,7 @@ idStr IdOnLine( const char* text, const char* mark )
 #include "EditorSounds.h"
 #include "EditorMaterials.h"
 #include "EditorPrefabs.h"
+#include "EditorPdas.h"
 #include "EditorRules.h"
 
 namespace DaedalusEditor
@@ -293,6 +294,17 @@ static void MapUses( const idMapFile* map, idStrList& uses )
 			AddUse( uses, ASSET_MODEL, ragdoll->model );
 		}
 		AddUse( uses, ASSET_SOUND, ent->epairs.GetString( "s_shader" ) );
+
+		if( e == 0 )
+		{
+			// audio logs play on the player's PDA, whatever the level
+			idStrList logs;
+			Pdas::Sounds( logs );
+			for( int i = 0; i < logs.Num(); i++ )
+			{
+				AddUse( uses, ASSET_SOUND, logs[i] );
+			}
+		}
 
 		// what its rules play, and the levels they go to
 		idList<Rules::do_t> dos;

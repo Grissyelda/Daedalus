@@ -6,6 +6,7 @@ Health packs, armor and keys are in **Kits > Pickups**. The player picks one up 
 
 - **Health pack** heals the player; **Armor** takes some of the hurt.
 - **Key**: the player carries it once picked up. Its card sets its **Name** and **Colour**.
+- **PDA**: messages and audio logs somebody left. See [PDAs](things/pdas).
 
 ## Keys and what they open
 

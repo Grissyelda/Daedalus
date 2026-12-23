@@ -46,7 +46,7 @@ namespace GuiKit
 ===============================================================================
 */
 
-static const char* const kindWords[KIND_NUM] = { "HUD", "Menu", "Screen", "Readable", "PDA page" };
+static const char* const kindWords[KIND_NUM] = { "HUD", "Menu", "Screen", "Readable", "PDA" };
 static const char* const kindNames[KIND_NUM] = { "hud", "menu", "screen", "readable", "pda" };
 static const char* const kindHelps[KIND_NUM] =
 {
@@ -54,7 +54,7 @@ static const char* const kindHelps[KIND_NUM] =
 	"A screen with pages: buttons show one page and hide the other. Put it on a wall.",
 	"A screen in the world with a title, words and a button that can set things off.",
 	"A note, sign or poster on a wall: a title and words, nothing to click.",
-	"A page laid out like DOOM 3's PDA: who from, a subject and the message. Shown on a Screen for now.",
+	"What Tab opens: the PDAs the player has found, with messages, audio logs, videos, objectives and what they carry.",
 };
 static const char* const kindIcons[KIND_NUM] = { ICON_PLAYER, ICON_CARDS, ICON_VIEW_3D, ICON_BOOK, ICON_INFO };
 
@@ -190,14 +190,21 @@ idStr KindText( kind_t kind )
 			out += "\twindowDef Body\n\t{\n\t\trect\t\t48, 120, 544, 320\n\t\ttext\t\t\"Whoever finds this: the door code is on the other side of the hangar.\"\n\t\tforecolor\t0.2, 0.15, 0.1, 1\n\t\ttextscale\t0.38\n\t}\n}\n";
 			break;
 		case KIND_PDA:
-			out += "// A PDA page, from Daedalus's PDA template: who it's from, the subject and the message.\n";
-			out += "// It's shown on a Screen until the classic PDA can show .gui pages (audit item A6).\n";
-			out += "windowDef Desktop\n{\n\trect\t\t0, 0, 640, 480\n\tbackcolor\t0.03, 0.06, 0.05, 1\n\tmenugui\t\t0\n\tnoevents\t1\n\n";
-			out += "\twindowDef Header\n\t{\n\t\trect\t\t24, 24, 592, 88\n\t\tbackcolor\t0.1, 0.3, 0.2, 0.8\n\t\tbordersize\t1\n\t\tbordercolor\t0.4, 0.9, 0.6, 0.6\n\n";
-			out += "\t\twindowDef From\n\t\t{\n\t\t\trect\t\t12, 8, 568, 32\n\t\t\ttext\t\t\"From: Security\"\n\t\t\tforecolor\t0.6, 1, 0.75, 1\n\t\t\ttextscale\t0.35\n\t\t}\n";
-			out += "\t\twindowDef Subject\n\t\t{\n\t\t\trect\t\t12, 44, 568, 32\n\t\t\ttext\t\t\"Subject: Lockdown\"\n\t\t\tforecolor\t0.6, 1, 0.75, 1\n\t\t\ttextscale\t0.35\n\t\t}\n\t}\n";
-			out += "\twindowDef Message\n\t{\n\t\trect\t\t36, 128, 568, 320\n\t\ttext\t\t\"Sector 2 is closed until further notice. Report to the security office.\"\n\t\tforecolor\t0.75, 0.95, 0.8, 1\n\t\ttextscale\t0.36\n\t}\n}\n";
+		{
+			// the one the game uses when a project has none of its own
+			char* text = NULL;
+			if( fileSystem->ReadFile( "guis/daedalus/pda.gui", ( void** )&text ) > 0 && text != NULL )
+			{
+				out = text;
+				out.Replace( "\r", "" );
+				fileSystem->FreeFile( text );
+			}
+			else
+			{
+				out += "windowDef Desktop\n{\n\trect\t\t0, 0, 640, 480\n\tmenugui\t\t1\n}\n";
+			}
 			break;
+		}
 		default:
 			break;
 	}

@@ -31,6 +31,14 @@ If you have questions concerning this license or the applicable additional terms
 
 idCVar g_useOldPDAStrings( "g_useOldPDAStrings", "0", CVAR_BOOL, "Read strings from the .pda files rather than from the .lang file" );
 
+// Daedalus: the BFG Edition keeps the words in its .lang files. DOOM 3 and our own projects have them
+// in the .pda file itself, which is used when the .lang file has none (the name used to show instead)
+static idStr PdaText( const idStr& id, const idStr& written )
+{
+	const char* words = g_useOldPDAStrings.GetBool() ? NULL : idLocalization::FindString( id );
+	return words != NULL ? words : written.c_str();
+}
+
 /*
 =================
 idDeclPDA::Size
@@ -95,14 +103,7 @@ bool idDeclPDA::Parse( const char* text, const int textLength, bool allowBinaryV
 		{
 			src.ReadToken( &token );
 
-			if( g_useOldPDAStrings.GetBool() )
-			{
-				pdaName = token;
-			}
-			else
-			{
-				pdaName = idLocalization::GetString( baseStrId + "name" );
-			}
+			pdaName = PdaText( baseStrId + "name", token );
 			continue;
 		}
 
@@ -110,14 +111,7 @@ bool idDeclPDA::Parse( const char* text, const int textLength, bool allowBinaryV
 		{
 			src.ReadToken( &token );
 
-			if( g_useOldPDAStrings.GetBool() )
-			{
-				fullName = token;
-			}
-			else
-			{
-				fullName = idLocalization::GetString( baseStrId + "fullname" );
-			}
+			fullName = PdaText( baseStrId + "fullname", token );
 			continue;
 		}
 
@@ -131,56 +125,28 @@ bool idDeclPDA::Parse( const char* text, const int textLength, bool allowBinaryV
 		if( !token.Icmp( "id" ) )
 		{
 			src.ReadToken( &token );
-			if( g_useOldPDAStrings.GetBool() )
-			{
-				id = token;
-			}
-			else
-			{
-				id = idLocalization::GetString( baseStrId + "id" );
-			}
+			id = PdaText( baseStrId + "id", token );
 			continue;
 		}
 
 		if( !token.Icmp( "post" ) )
 		{
 			src.ReadToken( &token );
-			if( g_useOldPDAStrings.GetBool() )
-			{
-				post = token;
-			}
-			else
-			{
-				post = idLocalization::GetString( baseStrId + "post" );
-			}
+			post = PdaText( baseStrId + "post", token );
 			continue;
 		}
 
 		if( !token.Icmp( "title" ) )
 		{
 			src.ReadToken( &token );
-			if( g_useOldPDAStrings.GetBool() )
-			{
-				title = token;
-			}
-			else
-			{
-				title = idLocalization::GetString( baseStrId + "title" );
-			}
+			title = PdaText( baseStrId + "title", token );
 			continue;
 		}
 
 		if( !token.Icmp( "security" ) )
 		{
 			src.ReadToken( &token );
-			if( g_useOldPDAStrings.GetBool() )
-			{
-				security = token;
-			}
-			else
-			{
-				security = idLocalization::GetString( baseStrId + "security" );
-			}
+			security = PdaText( baseStrId + "security", token );
 			continue;
 		}
 
@@ -238,6 +204,13 @@ idDeclPDA::FreeData
 */
 void idDeclPDA::FreeData()
 {
+	pdaName.Clear();
+	fullName.Clear();
+	icon.Clear();
+	id.Clear();
+	post.Clear();
+	title.Clear();
+	security.Clear();
 	videos.Clear();
 	audios.Clear();
 	emails.Clear();
@@ -344,56 +317,28 @@ bool idDeclEmail::Parse( const char* _text, const int textLength, bool allowBina
 		if( !token.Icmp( "subject" ) )
 		{
 			src.ReadToken( &token );
-			if( g_useOldPDAStrings.GetBool() )
-			{
-				subject = token;
-			}
-			else
-			{
-				subject = idLocalization::GetString( baseStrId + "subject" );
-			}
+			subject = PdaText( baseStrId + "subject", token );
 			continue;
 		}
 
 		if( !token.Icmp( "to" ) )
 		{
 			src.ReadToken( &token );
-			if( g_useOldPDAStrings.GetBool() )
-			{
-				to = token;
-			}
-			else
-			{
-				to = idLocalization::GetString( baseStrId + "to" );
-			}
+			to = PdaText( baseStrId + "to", token );
 			continue;
 		}
 
 		if( !token.Icmp( "from" ) )
 		{
 			src.ReadToken( &token );
-			if( g_useOldPDAStrings.GetBool() )
-			{
-				from = token;
-			}
-			else
-			{
-				from = idLocalization::GetString( baseStrId + "from" );
-			}
+			from = PdaText( baseStrId + "from", token );
 			continue;
 		}
 
 		if( !token.Icmp( "date" ) )
 		{
 			src.ReadToken( &token );
-			if( g_useOldPDAStrings.GetBool() )
-			{
-				date = token;
-			}
-			else
-			{
-				date = idLocalization::GetString( baseStrId + "date" );
-			}
+			date = PdaText( baseStrId + "date", token );
 			continue;
 		}
 
@@ -409,10 +354,7 @@ bool idDeclEmail::Parse( const char* _text, const int textLength, bool allowBina
 			{
 				text += token;
 			}
-			if( !g_useOldPDAStrings.GetBool() )
-			{
-				text = idLocalization::GetString( baseStrId + "text" );
-			}
+			text = PdaText( baseStrId + "text", text );
 			continue;
 		}
 	}
@@ -449,6 +391,11 @@ idDeclEmail::FreeData
 */
 void idDeclEmail::FreeData()
 {
+	text.Clear();
+	subject.Clear();
+	date.Clear();
+	to.Clear();
+	from.Clear();
 }
 
 /*
@@ -514,14 +461,7 @@ bool idDeclVideo::Parse( const char* text, const int textLength, bool allowBinar
 		if( !token.Icmp( "name" ) )
 		{
 			src.ReadToken( &token );
-			if( g_useOldPDAStrings.GetBool() )
-			{
-				videoName = token;
-			}
-			else
-			{
-				videoName = idLocalization::GetString( baseStrId + "name" );
-			}
+			videoName = PdaText( baseStrId + "name", token );
 			continue;
 		}
 
@@ -542,14 +482,7 @@ bool idDeclVideo::Parse( const char* text, const int textLength, bool allowBinar
 		if( !token.Icmp( "info" ) )
 		{
 			src.ReadToken( &token );
-			if( g_useOldPDAStrings.GetBool() )
-			{
-				info = token;
-			}
-			else
-			{
-				info = idLocalization::GetString( baseStrId + "info" );
-			}
+			info = PdaText( baseStrId + "info", token );
 			continue;
 		}
 
@@ -592,6 +525,11 @@ idDeclVideo::FreeData
 */
 void idDeclVideo::FreeData()
 {
+	videoName.Clear();
+	info.Clear();
+	preview = NULL;
+	video = NULL;
+	audio = NULL;
 }
 
 /*
@@ -657,14 +595,7 @@ bool idDeclAudio::Parse( const char* text, const int textLength, bool allowBinar
 		if( !token.Icmp( "name" ) )
 		{
 			src.ReadToken( &token );
-			if( g_useOldPDAStrings.GetBool() )
-			{
-				audioName = token;
-			}
-			else
-			{
-				audioName = idLocalization::GetString( baseStrId + "name" );
-			}
+			audioName = PdaText( baseStrId + "name", token );
 			continue;
 		}
 
@@ -678,14 +609,7 @@ bool idDeclAudio::Parse( const char* text, const int textLength, bool allowBinar
 		if( !token.Icmp( "info" ) )
 		{
 			src.ReadToken( &token );
-			if( g_useOldPDAStrings.GetBool() )
-			{
-				info = token;
-			}
-			else
-			{
-				info = idLocalization::GetString( baseStrId + "info" );
-			}
+			info = PdaText( baseStrId + "info", token );
 			continue;
 		}
 	}
@@ -720,4 +644,7 @@ idDeclAudio::FreeData
 */
 void idDeclAudio::FreeData()
 {
+	audioName.Clear();
+	info.Clear();
+	audio = NULL;
 }

@@ -526,6 +526,8 @@ public:
 	// Daedalus: the HUD as a .gui (the level's, or DOOM 3's own), drawn in place of the Flash one
 	idGuiHud				guiHud;
 	friend class			idGuiHud;
+	idGuiPda				guiPda;
+	friend class			idGuiPda;
 
 	void					WeaponFireFeedback( const idDict* weaponDef );
 
@@ -628,6 +630,7 @@ public:
 	void					PerformImpulse( int impulse );
 	void					Spectate( bool spectate, bool force = false );
 	void					TogglePDA();
+	void					NeedPDA();			// Daedalus: gives the player their own, if they have none
 	void					RouteGuiMouse( idUserInterface* gui );
 	void					UpdateHud();
 	const idDeclPDA* 		GetPDA() const;

@@ -689,6 +689,7 @@ set(GAMED3XP_INCLUDES
 	d3xp/Game_local.h
 	d3xp/Grabber.h
 	d3xp/GuiHud.h
+	d3xp/GuiPda.h
 	d3xp/IK.h
 	d3xp/Item.h
 	d3xp/Leaderboards.h
@@ -727,6 +728,7 @@ set(GAMED3XP_SOURCES
 	d3xp/Game_network.cpp
 	d3xp/Grabber.cpp
 	d3xp/GuiHud.cpp
+	d3xp/GuiPda.cpp
 	d3xp/IK.cpp
 	d3xp/Item.cpp
 	d3xp/Leaderboards.cpp

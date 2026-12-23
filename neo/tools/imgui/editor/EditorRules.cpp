@@ -31,6 +31,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorRules.h"
 #include "EditorDocument.h"
 #include "EditorLevels.h"
+#include "EditorPdas.h"
 #include "EditorView.h"		// IsLinkKey
 
 namespace DaedalusEditor
@@ -63,6 +64,9 @@ static const doInfo_t doInfo[DO_NUM] =
 	{ "hurt",		"Hurt the player",		"Hurts the player a little, a lot, or to death",												"target_damage",			0, false,	ARG_AMOUNT,		"little" },
 	{ "give",		"Give the player",		"Gives the player health, armor, or a key by its name",										"target_give",				0, false,	ARG_GIVE,		"health" },
 	{ "checkpoint",	"Save a checkpoint",	"Saves the game here, so dying starts from this point",										"target_checkpoint",		0, false,	ARG_NONE,		"" },
+	{ "objective",	"Give an objective",	"Tells the player what to do. It stays on their PDA (Tab) until an Objective done",				"target_daedalus_objective",	0, false,	ARG_OBJECTIVE,	"" },
+	{ "done",		"Objective done",		"Crosses off an objective a Give an objective gave",												"target_daedalus_objective",	0, false,	ARG_DONE,		"" },
+	{ "send",		"Send a message",		"Puts a message on the player's PDA, from Content > PDAs",										"target_give_email",		1, false,	ARG_MAIL,		"" },
 	{ "level",		"Go to level",			"Ends this level and starts another",															"target_endlevel",			0, false,	ARG_LEVEL,		"*next" },
 	{ "fadeout",	"Fade out",				"Fades a light out over a second",																"target_lightfadeout",		1, true,	ARG_NONE,		"" },
 	{ "fadein",		"Fade in",				"Fades a light in over a second",																"target_lightfadein",		1, true,	ARG_NONE,		"" },
@@ -105,6 +109,24 @@ bool DoNeedsThing( doKind_t kind )
 argKind_t DoArg( doKind_t kind )
 {
 	return doInfo[kind].arg;
+}
+
+idStr ObjectiveTitle( const char* arg )
+{
+	const idStr all = arg;
+	const int semi = all.Find( ';' );
+	idStr title = semi >= 0 ? all.Left( semi ) : all;
+	title.StripTrailing( ' ' );
+	return title;
+}
+
+idStr ObjectiveText( const char* arg )
+{
+	const idStr all = arg;
+	const int semi = all.Find( ';' );
+	idStr text = semi >= 0 ? all.Right( all.Length() - semi - 1 ) : idStr();
+	text.StripLeading( ' ' );
+	return text;
 }
 
 const char* const NEXT_LEVEL = "*next";		// no level can have a * in its name
@@ -465,6 +487,15 @@ idStr Sentence( const do_t& d )
 			text += d.arg;
 			text += "\"";
 			break;
+		case ARG_MAIL:
+			text += ": ";
+			text += d.arg.Length() > 0 ? Pdas::MessageWords( d.arg ).c_str() : "(none picked)";
+			break;
+		case ARG_OBJECTIVE:
+		case ARG_DONE:
+			text += ": ";
+			text += d.arg.Length() > 0 ? ObjectiveTitle( d.arg ).c_str() : "(none yet)";
+			break;
 		case ARG_AMOUNT:
 			text += " ";
 			text += AmountWords( d.arg );
@@ -670,6 +701,18 @@ idMapEntity* MakeDo( idMapFile* map, const idMapEntity* owner, const char* base,
 			break;
 		case DO_MESSAGE:
 			action->epairs.Set( "text", d.arg );
+			break;
+		case DO_OBJECTIVE:
+			action->epairs.Set( "title", ObjectiveTitle( d.arg ) );
+			action->epairs.Set( "text", ObjectiveText( d.arg ) );
+			break;
+		case DO_OBJECTIVE_DONE:
+			action->epairs.Set( "title", d.arg );
+			action->epairs.SetBool( "done", true );
+			break;
+		case DO_SEND:
+			action->epairs.Set( "email", d.arg );
+			action->epairs.SetBool( "give_pda", true );	// a player with no PDA yet gets their own
 			break;
 		case DO_TELEPORT:
 		{

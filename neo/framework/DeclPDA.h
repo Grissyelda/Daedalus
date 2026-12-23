@@ -217,15 +217,15 @@ public:
 	}
 	virtual const idDeclVideo* GetVideoByIndex( int index ) const
 	{
-		return ( index < 0 || index > videos.Num() ? NULL : videos[index] );
+		return ( index < 0 || index >= videos.Num() ? NULL : videos[index] );
 	}
 	virtual const idDeclAudio* GetAudioByIndex( int index ) const
 	{
-		return ( index < 0 || index > audios.Num() ? NULL : audios[index] );
+		return ( index < 0 || index >= audios.Num() ? NULL : audios[index] );
 	}
 	virtual const idDeclEmail* GetEmailByIndex( int index ) const
 	{
-		return ( index < 0 || index > emails.Num() ? NULL : emails[index] );
+		return ( index < 0 || index >= emails.Num() ? NULL : emails[index] );
 	}
 
 	virtual void			SetSecurity( const char* sec ) const;

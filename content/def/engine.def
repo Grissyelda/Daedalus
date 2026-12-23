@@ -242,6 +242,22 @@ entityDef daedalus_key
 	"spin"					"1"
 }
 
+entityDef daedalus_pda
+{
+	"editor_label"			"PDA"
+	"editor_color"			"0.3 0.7 0.95"
+	"editor_mins"			"-8 -8 0"
+	"editor_maxs"			"8 8 10"
+	"editor_usage"			"A PDA somebody left: the player reads its messages and plays its audio logs once it's picked up."
+	"editor_var pda_name"	"Whose it is, from Content > PDAs."
+
+	"spawnclass"			"idPDAItem"
+	"model"					"models/daedalus/pda.obj"
+	"inv_name"				"PDA"
+	"inv_pda"				"1"
+	"spin"					"1"
+}
+
 // plays a sound shader where it stands (a game's own speaker definition wins over this one)
 entityDef speaker
 {
@@ -346,6 +362,24 @@ entityDef target_message
 	"editor_maxs"			"8 8 8"
 	"spawnclass"			"idTarget_Message"
 	"seconds"				"4"
+}
+
+// a message to the player's PDA ("email", from a .pda file)
+entityDef target_give_email
+{
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"spawnclass"			"idTarget_GiveEmail"
+}
+
+// an objective for the player, or one that's done ("done" "1")
+entityDef target_daedalus_objective
+{
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"spawnclass"			"idTarget_Objective"
 }
 
 entityDef target_damage

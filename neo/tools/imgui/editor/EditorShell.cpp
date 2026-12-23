@@ -38,6 +38,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorSounds.h"
 #include "EditorRules.h"
 #include "EditorLevels.h"
+#include "EditorPdas.h"
 #include "EditorGraph.h"
 #include "EditorGraphView.h"
 #include "EditorScript.h"
@@ -4466,6 +4467,83 @@ static bool DrawNeedsKey( idMapEntity* ent, const char* label, const char* tip )
 	return changed;
 }
 
+// a Do's card asked for the PDAs tab
+static bool openPdaTab = false;
+
+// the titles of the objectives rules in this level give
+static void LevelObjectives( idStrList& titles )
+{
+	const idMapFile* map = document.Map();
+	idList<Rules::do_t> dos;
+	for( int e = 0; map != NULL && e < map->GetNumEntities(); e++ )
+	{
+		Rules::Read( map->GetEntity( e ), dos );
+		for( int i = 0; i < dos.Num(); i++ )
+		{
+			if( dos[i].kind == Rules::DO_OBJECTIVE && dos[i].arg.Length() > 0 )
+			{
+				titles.AddUnique( Rules::ObjectiveTitle( dos[i].arg ) );
+			}
+		}
+	}
+}
+
+// whose PDA a pickup is
+static void DrawPdaCard( idMapEntity* ent )
+{
+	if( UI::BeginCard( "pda", ICON_BOOK, "PDA", "The player picks it up and reads its messages and plays its audio logs. Write them in Content > PDAs." ) )
+	{
+		const idStr pda = ent->epairs.GetString( "pda_name" );
+		UI::FieldLabel( "Whose" );
+		ImGui::SetNextItemWidth( -FLT_MIN );
+		if( ImGui::BeginCombo( "##pda", pda.Length() > 0 ? Pdas::PdaWords( pda ).c_str() : "Pick one", ImGuiComboFlags_HeightLarge ) )
+		{
+			idStr picked;
+			const idList<Pdas::pda_t> pdas = Pdas::All().pdas;
+			for( int i = 0; i < pdas.Num(); i++ )
+			{
+				if( ImGui::Selectable( va( "%s##%s", pdas[i].name.c_str(), pdas[i].id.c_str() ), pdas[i].id.Icmp( pda ) == 0 ) )
+				{
+					picked = pdas[i].id;
+				}
+			}
+			ImGui::Separator();
+			if( ImGui::Selectable( ICON_PLUS "  A new one" ) )
+			{
+				picked = Pdas::AddPda( "Somebody" );
+				Pdas::Select( picked );
+				openPdaTab = true;
+			}
+			if( UI::Depth() >= 1 && ImGui::TreeNode( "The game's" ) )
+			{
+				for( int i = 0; i < declManager->GetNumDecls( DECL_PDA ); i++ )
+				{
+					const idDecl* decl = declManager->DeclByIndex( DECL_PDA, i, false );
+					if( decl != NULL && idStr::Icmp( decl->GetFileName(), Pdas::FILE_NAME ) != 0 && ImGui::Selectable( decl->GetName(), pda.Icmp( decl->GetName() ) == 0 ) )
+					{
+						picked = decl->GetName();
+					}
+				}
+				ImGui::TreePop();
+			}
+			ImGui::EndCombo();
+			if( picked.Length() > 0 && picked.Icmp( pda ) != 0 )
+			{
+				document.BeginChange( "Whose PDA" );
+				ent->epairs.Set( "pda_name", picked );
+				document.EndChange();
+			}
+		}
+		if( pda.Length() > 0 && ImGui::Button( ICON_BOOK "  Open it" ) )
+		{
+			Pdas::Select( pda );
+			openPdaTab = true;
+		}
+		UI::Tip( "Its messages and audio logs, in Content > PDAs" );
+	}
+	UI::EndCard();
+}
+
 // the value of one Do: a sound, words, how much, a level, a setting, a function
 static bool DrawDoValue( Rules::do_t& d, int line )
 {
@@ -4705,6 +4783,115 @@ static bool DrawDoValue( Rules::do_t& d, int line )
 				}
 			}
 			ImGui::EndCombo();
+			break;
+		}
+		case Rules::ARG_MAIL:
+		{
+			const bool missing = d.arg.Length() > 0 && !Pdas::MessageExists( d.arg );
+			if( missing )
+			{
+				ImGui::PushStyleColor( ImGuiCol_Text, UI::Warn() );
+			}
+			const bool opened = ImGui::BeginCombo( "##mail", d.arg.Length() > 0 ? Pdas::MessageWords( d.arg ).c_str() : "Pick a message", ImGuiComboFlags_HeightLarge );
+			if( missing )
+			{
+				ImGui::PopStyleColor();
+			}
+			if( !opened )
+			{
+				break;
+			}
+			const idList<Pdas::message_t> messages = Pdas::All().messages;
+			for( int i = 0; i < messages.Num(); i++ )
+			{
+				if( !Pdas::IsInAPda( messages[i].id ) && ImGui::Selectable( va( "%s##%s", Pdas::MessageWords( messages[i].id ).c_str(), messages[i].id.c_str() ), messages[i].id.Icmp( d.arg ) == 0 ) )
+				{
+					d.arg = messages[i].id;
+					changed = true;
+				}
+			}
+			ImGui::Separator();
+			if( ImGui::Selectable( ICON_PLUS "  Write a new one" ) )
+			{
+				d.arg = Pdas::AddMessage( NULL );
+				Pdas::Select( "*send" );
+				openPdaTab = true;
+				changed = d.arg.Length() > 0;
+			}
+			// the game's own (DOOM 3 has a hundred)
+			if( UI::Depth() >= 1 && declManager->GetNumDecls( DECL_EMAIL ) > messages.Num() && ImGui::TreeNode( "The game's" ) )
+			{
+				for( int i = 0; i < declManager->GetNumDecls( DECL_EMAIL ); i++ )
+				{
+					const idDecl* decl = declManager->DeclByIndex( DECL_EMAIL, i, false );
+					if( decl != NULL && idStr::Icmp( decl->GetFileName(), Pdas::FILE_NAME ) != 0 && ImGui::Selectable( decl->GetName(), d.arg.Icmp( decl->GetName() ) == 0 ) )
+					{
+						d.arg = decl->GetName();
+						changed = true;
+					}
+				}
+				ImGui::TreePop();
+			}
+			ImGui::EndCombo();
+			break;
+		}
+		case Rules::ARG_OBJECTIVE:
+		{
+			// what to do in a few words, then more about it
+			static char title[96];
+			static char text[192];
+			static int editing = -1;
+			if( editing != line || !ImGui::IsAnyItemActive() )
+			{
+				idStr::Copynz( title, Rules::ObjectiveTitle( d.arg ), sizeof( title ) );
+				idStr::Copynz( text, Rules::ObjectiveText( d.arg ), sizeof( text ) );
+			}
+			ImGui::InputTextWithHint( "##objective", "Find the red key", title, sizeof( title ) );
+			editing = ImGui::IsItemActive() ? line : editing;
+			bool done = ImGui::IsItemDeactivatedAfterEdit();
+			ImGui::SetNextItemWidth( -FLT_MIN );
+			ImGui::InputTextWithHint( "##objectivetext", "more about it, on the PDA", text, sizeof( text ) );
+			editing = ImGui::IsItemActive() ? line : editing;
+			done |= ImGui::IsItemDeactivatedAfterEdit();
+			if( done )
+			{
+				idStr first = title;
+				first.Replace( ";", "," );
+				d.arg = text[0] != '\0' ? va( "%s;%s", first.c_str(), text ) : first.c_str();
+				changed = true;
+			}
+			break;
+		}
+		case Rules::ARG_DONE:
+		{
+			// the objectives this level's Dos give; one a script gives is typed
+			if( ImGui::BeginCombo( "##done", d.arg.Length() > 0 ? d.arg.c_str() : "Pick an objective" ) )
+			{
+				idStrList titles;
+				LevelObjectives( titles );
+				for( int i = 0; i < titles.Num(); i++ )
+				{
+					if( ImGui::Selectable( titles[i], titles[i].Icmp( d.arg ) == 0 ) )
+					{
+						d.arg = titles[i];
+						changed = true;
+					}
+				}
+				if( titles.Num() == 0 )
+				{
+					ImGui::TextDisabled( "Nothing in this level gives an objective yet." );
+				}
+				static char typed[96];
+				ImGui::SetNextItemWidth( 260.0f * UI::Scale() );
+				if( ImGui::InputTextWithHint( "##otherdone", "or one a script gives", typed, sizeof( typed ), ImGuiInputTextFlags_EnterReturnsTrue ) && typed[0] != '\0' )
+				{
+					d.arg = typed;
+					changed = true;
+					typed[0] = '\0';
+					ImGui::CloseCurrentPopup();
+				}
+				ImGui::EndCombo();
+			}
 			break;
 		}
 		case Rules::ARG_TEXT:
@@ -5505,6 +5692,10 @@ static void DrawEntityInspector( idMapEntity* ent )
 	{
 		DrawModelCard( ent );
 	}
+	if( !isWorld && idStr::Icmp( classname, "daedalus_pda" ) == 0 )
+	{
+		DrawPdaCard( ent );
+	}
 	if( !isWorld && ( idStr::Icmp( classname, "speaker" ) == 0 || ent->epairs.FindKey( "s_shader" ) != NULL ) )
 	{
 		DrawSoundCard( ent );
@@ -6052,8 +6243,25 @@ static void DrawLevelLists()
 	}
 }
 
+static void PlacePda( const char* pda )
+{
+	PlaceThing( "daedalus_pda" );
+	idMapEntity* ent = document.SelectedEntity();
+	if( ent != NULL && idStr::Icmp( ent->epairs.GetString( "classname" ), "daedalus_pda" ) == 0 )
+	{
+		document.BeginChange( "Whose PDA" );
+		ent->epairs.Set( "pda_name", pda );
+		document.EndChange();
+	}
+}
+
 static void DrawContentBrowser()
 {
+	if( openPdaTab )
+	{
+		showContentBrowser = true;
+		ImGui::SetNextWindowFocus();
+	}
 	if( !ImGui::Begin( WINDOW_CONTENT_BROWSER, &showContentBrowser ) )
 	{
 		ImGui::End();
@@ -6240,6 +6448,18 @@ static void DrawContentBrowser()
 		if( ImGui::BeginTabItem( ICON_SHAPE_BOX "  Models" ) )
 		{
 			DrawContentModels();
+			ImGui::EndTabItem();
+		}
+
+		const ImGuiTabItemFlags pdaTab = openPdaTab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+		openPdaTab = false;
+		if( ImGui::BeginTabItem( ICON_BOOK "  PDAs", NULL, pdaTab ) )
+		{
+			const idStr place = Pdas::Draw();
+			if( place.Length() > 0 && document.IsOpen() )
+			{
+				PlacePda( place );
+			}
 			ImGui::EndTabItem();
 		}
 
@@ -8715,6 +8935,10 @@ static void PieceFilesRestored()
 	if( document.restoredFiles.FindIndex( LevelOrder::FILE_NAME ) >= 0 )
 	{
 		Levels::FilesRestored();
+	}
+	if( document.restoredFiles.FindIndex( Pdas::FILE_NAME ) >= 0 )
+	{
+		Pdas::FilesRestored();
 	}
 	if( Import::FilesRestored( document.restoredFiles ) )
 	{
@@ -12991,6 +13215,7 @@ static void RefreshProblems( bool force )
 	if( !isPiece )
 	{
 		Levels::AddProblems( map, document.Name(), problems );
+		Pdas::AddProblems( map, problems );
 	}
 	// the GUIs it uses: the HUD and its Screens (decision record 0010, 3.9f2)
 	GuiCheck::AddLevelProblems( map, problems );
@@ -15704,6 +15929,7 @@ static void RegisterProblemCommands()
 	cmdSystem->AddCommand( "editorAutosave", EditorAutosave_f, CMD_FL_SYSTEM, "copies unsaved work into the autosave folder now, and lists what could be brought back" );
 	cmdSystem->AddCommand( "editorNextLevel", EditorNextLevel_f, CMD_FL_SYSTEM, "opens a level and takes the game being played on to it: editorNextLevel <level>" );
 	Levels::RegisterCommands();
+	Pdas::RegisterCommands();
 	cmdSystem->AddCommand( "editorRecover", EditorRecover_f, CMD_FL_SYSTEM, "brings back a file's unsaved work: editorRecover maps/<level>.map" );
 	cmdSystem->AddCommand( "editorScriptStep", EditorScriptStep_f, CMD_FL_SYSTEM, "lets a stopped script go: run, into, over or out" );
 	cmdSystem->AddCommand( "editorScriptWatch", EditorScriptWatch_f, CMD_FL_SYSTEM, "prints a name's value as the stopped script sees it" );
@@ -15772,6 +15998,7 @@ static const findCommand_t findCommands[] =
 	{ "File", ICON_PLAY, "Play", "test run try start game", "F5", "level", []( const char* ) { PlayDocument(); }, true },
 	{ "File", ICON_PLAY, "Play the whole game", "test first level start campaign order", "", "", []( const char* ) { PlayWholeGame(); }, false },
 	{ "File", ICON_MAP_FILE, "Level order", "levels game campaign next sequence list", "", "", []( const char* ) { showContentBrowser = true; ImGui::SetWindowFocus( WINDOW_CONTENT_BROWSER ); }, false },
+	{ "File", ICON_BOOK, "PDAs", "pda email message mail audio log video story note read objective", "", "", []( const char* ) { openPdaTab = true; showContentBrowser = true; }, false },
 	{ "File", ICON_PROJECT, "New project", "game create mod start", "", "", []( const char* ) { openNewProjectPopup = true; }, false },
 	{ "File", ICON_OPEN, "Open project", "game mod load switch", "", "", []( const char* ) { openProjectPopup = true; }, false },
 	{ "File", ICON_OPEN, "Bring in a model", "import blender mesh glb gltf fbx obj", "", "level", []( const char* ) { modelImportRequest = true; }, false },

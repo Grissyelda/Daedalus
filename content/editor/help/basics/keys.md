@@ -19,6 +19,7 @@
 
 ### Playing
 - `F5` play (or carry on), `Esc` pause, `F10` stop
+- `Tab` in the game: the [PDA](things/pdas)
 
 ### Help
 - `Ctrl+K` [finds anything](basics/find)

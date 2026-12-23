@@ -97,7 +97,16 @@ def key():
     m.write("key")
 
 
+def pda():
+    # a tablet lying tilted enough to see its lit screen: two boxes, the screen a little above the case
+    m = Mesh()
+    m.box("daedalus/pickup_dark", -7, -5, 2, 7, 5, 3.5)
+    m.box("daedalus/pickup_screen", -5.5, -4, 3.5, 5.5, 4, 3.8)
+    m.write("pda")
+
+
 if __name__ == "__main__":
     health()
     armor()
     key()
+    pda()

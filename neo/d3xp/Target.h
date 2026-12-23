@@ -525,6 +525,16 @@ private:
 	void				Event_Activate( idEntity* activator );
 };
 
+// Daedalus: an objective given, or done ("done" "1"), by its title
+class idTarget_Objective : public idTarget
+{
+public:
+	CLASS_PROTOTYPE( idTarget_Objective );
+
+private:
+	void				Event_Activate( idEntity* activator );
+};
+
 class idTarget_Tip : public idTarget
 {
 public:

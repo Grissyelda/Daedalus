@@ -1907,6 +1907,12 @@ bool idCommonLocal::ProcessEvent( const sysEvent_t* event )
 	{
 		if( event->evType == SE_KEY && event->evValue2 == 1 && ( event->evValue == K_ESCAPE || event->evValue == K_JOY9 ) )
 		{
+			// Daedalus: Escape puts an open PDA away first
+			if( game->IsPDAOpen() && !console->Active() && !DaedalusEditor::IsPlayPaused() && MenuEvent( event ) )
+			{
+				return true;
+			}
+
 			// Daedalus: when playing from the editor, Escape pauses and brings the editor back
 			// (edits then go into the running game; Play resumes). While paused, Escape is the editor's.
 			if( cvarSystem->GetCVarBool( "editor" ) && DaedalusEditor::IsPlayPaused() )

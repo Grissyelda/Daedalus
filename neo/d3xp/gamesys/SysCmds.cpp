@@ -2784,6 +2784,7 @@ so it can perform tab completion
 */
 void idGameLocal::InitConsoleCommands()
 {
+	cmdSystem->AddCommand( "pda",					idGuiPda::Command_f,		CMD_FL_GAME,				"opens or puts away the PDA; for tests: pda pick <list> <row>, pda do <commands>, pda key <key>, pda show <values>" );
 	cmdSystem->AddCommand( "game_memory",			idClass::DisplayInfo_f,		CMD_FL_GAME,				"displays game class info" );
 	cmdSystem->AddCommand( "listClasses",			idClass::ListClasses_f,		CMD_FL_GAME,				"lists game classes" );
 	cmdSystem->AddCommand( "listThreads",			idThread::ListThreads_f,	CMD_FL_GAME | CMD_FL_CHEAT,	"lists script threads" );

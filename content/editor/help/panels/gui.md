@@ -11,10 +11,11 @@ The **GUI** panel (in the View menu) is where HUDs, menus and the screens on wal
   - **Menu**: two pages, with buttons that show one and hide the other.
   - **Screen**: a title, some words and a button, for a wall.
   - **Readable**: a note or sign, with a heading and words.
-  - **PDA page**: who it's from, a subject and a message. For now it's shown on a Screen.
-- Give it a name, then **Make it**. With a level open, a HUD becomes the level's HUD, and anything else goes on a **Screen** where the middle of the view points. **Only the file** just makes the `.gui`.
+  - **PDA**: what `Tab` opens in the game, with the [messages, logs and objectives](things/pdas) the player has. It works as it is; change how it looks.
+- Give it a name, then **Make it**. With a level open, a HUD becomes the level's HUD, a PDA the level's PDA, and anything else goes on a **Screen** where the middle of the view points. **Only the file** just makes the `.gui`.
 - **Use as the level's HUD** and **Put on a wall** do the same for any GUI you open.
 - **One HUD for the whole game:** call it `hud`. A level without a HUD of its own uses `guis/hud.gui`, as DOOM 3 does. The game tells it about pickups, tips, objectives and more by the names DOOM 3 uses (`onNamedEvent itemPickup1`, `gui::itemtext1`).
+- **One PDA for the whole game:** call it `pda`. A game with no `guis/pda.gui` uses Daedalus's.
 - A **Screen** is also in the Logic tiles. Pick any Screen, Button or DOOM 3 wall panel, and its **Screen** card has **Edit in the GUI panel**.
 
 ## Stamping widgets
