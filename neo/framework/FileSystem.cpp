@@ -256,6 +256,7 @@ public:
 	static void				Path_f( const idCmdArgs& args );
 	static void				TouchFile_f( const idCmdArgs& args );
 	static void				TouchFileList_f( const idCmdArgs& args );
+	static void				TestFileThreads_f( const idCmdArgs& args );
 	static void				BuildGame_f( const idCmdArgs& args );
 	//static void				FileStats_f( const idCmdArgs &args );
 	static void				WriteResourceFile_f( const idCmdArgs& args );
@@ -359,6 +360,9 @@ idFileSystemLocal::ReadFromBGL
 */
 int idFileSystemLocal::ReadFromBGL( idFile* _resourceFile, void* _buffer, int _offset, int _len )
 {
+	// one handle for the whole archive: moving it and reading have to go together
+	static idSysMutex mutex;
+	idScopedCriticalSection lock( mutex );
 	if( _resourceFile->Tell() != _offset )
 	{
 		_resourceFile->Seek( _offset, FS_SEEK_SET );
@@ -547,6 +551,7 @@ idFileHandle idFileSystemLocal::OpenOSFile( const char* fileName, fsMode_t mode 
 	}
 
 	fp = CreateFileW( wPath, dwAccess, dwShare, NULL, dwCreate, dwFlags, NULL );
+	free( wPath );
 	if( fp == INVALID_HANDLE_VALUE )
 	{
 		return NULL;
@@ -1819,7 +1824,8 @@ idFileSystemLocal::BuildOSPath
 */
 const char* idFileSystemLocal::BuildOSPath( const char* base, const char* game, const char* relativePath )
 {
-	static char OSPath[MAX_STRING_CHARS];
+	// one for each thread: shared, a thread opened (or wrote) the file another had just asked for
+	thread_local char OSPath[MAX_STRING_CHARS];
 	idStr newPath;
 
 	// handle case of this already being an OS path
@@ -2089,7 +2095,7 @@ int idFileSystemLocal::ReadFile( const char* relativePath, void** buffer, ID_TIM
 		// RB: moved here
 		if( buffer == NULL && timestamp != NULL && UsingResourceFiles() )
 		{
-			static idResourceCacheEntry rc;
+			idResourceCacheEntry rc;
 			int size = 0;
 			if( GetResourceCacheEntry( relativePath, rc ) )
 			{
@@ -2902,6 +2908,103 @@ void idFileSystemLocal::TouchFile_f( const idCmdArgs& args )
 
 /*
 ============
+idFileSystemLocal::TestFileThreads_f
+
+The render thread and the game thread both read files while a level loads. What each thread reads has to be
+the file it asked for, whatever the others are opening
+============
+*/
+class idFileThreadTest : public idSysThread
+{
+public:
+	const idStrList*		names = NULL;
+	const idList<uint32>*	sums = NULL;
+	int						first = 0;
+	int						until = 0;
+	int						reads = 0;
+	int						wrong = 0;
+
+	static uint32 Sum( const char* name )
+	{
+		void* data = NULL;
+		const int len = fileSystem->ReadFile( name, &data, NULL );
+		if( data == NULL )
+		{
+			return 0;
+		}
+		const uint32 sum = CRC32_BlockChecksum( data, len );
+		fileSystem->FreeFile( data );
+		return sum;
+	}
+
+	virtual int Run()
+	{
+		for( int i = first; Sys_Milliseconds() < until; i++ )
+		{
+			const int n = i % names->Num();
+			reads++;
+			wrong += Sum( ( *names )[n] ) != ( *sums )[n] ? 1 : 0;
+		}
+		return 0;
+	}
+};
+
+void idFileSystemLocal::TestFileThreads_f( const idCmdArgs& args )
+{
+	if( args.Argc() < 3 )
+	{
+		common->Printf( "usage: testFileThreads <folder> <extension> [threads] [seconds]\n" );
+		return;
+	}
+	idStrList names;
+	idFileList* files = fileSystem->ListFiles( args.Argv( 1 ), args.Argv( 2 ), true, true );
+	for( int i = 0; i < files->GetNumFiles(); i++ )
+	{
+		names.Append( files->GetFile( i ) );
+	}
+	fileSystem->FreeFileList( files );
+	if( names.Num() == 0 )
+	{
+		common->Printf( "testFileThreads: no files\n" );
+		return;
+	}
+	// what each holds, read by one thread
+	idList<uint32> sums;
+	for( int i = 0; i < names.Num(); i++ )
+	{
+		sums.Append( idFileThreadTest::Sum( names[i] ) );
+	}
+	const int count = args.Argc() > 3 ? idMath::ClampInt( 1, 32, atoi( args.Argv( 3 ) ) ) : 8;
+	const int until = Sys_Milliseconds() + 1000 * ( args.Argc() > 4 ? idMath::ClampInt( 1, 60, atoi( args.Argv( 4 ) ) ) : 3 );
+	idList<idFileThreadTest*> threads;
+	for( int i = 0; i < count; i++ )
+	{
+		idFileThreadTest* t = new( TAG_IDFILE ) idFileThreadTest;
+		t->names = &names;
+		t->sums = &sums;
+		t->first = i * names.Num() / count;
+		t->until = until;
+		threads.Append( t );
+	}
+	for( int i = 0; i < count; i++ )
+	{
+		threads[i]->StartThread( va( "FileTest%d", i ), CORE_ANY );
+	}
+	int reads = 0;
+	int wrong = 0;
+	for( int i = 0; i < count; i++ )
+	{
+		threads[i]->WaitForThread();
+		reads += threads[i]->reads;
+		wrong += threads[i]->wrong;
+	}
+	threads.DeleteContents( true );
+	common->Printf( "testFileThreads: %d files, %d threads: %s\n", names.Num(), count, reads >= names.Num() ? "each read" : "too few reads" );
+	common->Printf( "testFileThreads: %d wrong (of %d reads)\n", wrong, reads );
+}
+
+/*
+============
 idFileSystemLocal::TouchFileList_f
 
 Takes a text file and touches every file in it, use one file per line.
@@ -3412,6 +3515,7 @@ void idFileSystemLocal::Startup()
 	cmdSystem->AddCommand( "path", Path_f, CMD_FL_SYSTEM, "lists search paths" );
 	cmdSystem->AddCommand( "touchFile", TouchFile_f, CMD_FL_SYSTEM, "touches a file" );
 	cmdSystem->AddCommand( "touchFileList", TouchFileList_f, CMD_FL_SYSTEM, "touches a list of files" );
+	cmdSystem->AddCommand( "testFileThreads", TestFileThreads_f, CMD_FL_SYSTEM, "reads a folder's files from many threads at once and checks each gets its own: testFileThreads <folder> <extension> [threads] [seconds]" );
 
 	cmdSystem->AddCommand( "buildGame", BuildGame_f, CMD_FL_SYSTEM, "builds game pak files" );
 	cmdSystem->AddCommand( "writeResourceFile", WriteResourceFile_f, CMD_FL_SYSTEM, "writes a .resources file from a supplied manifest" );
@@ -3664,7 +3768,7 @@ idFile* idFileSystemLocal::GetZipFile( const char* fileName, bool memFile )
 		return NULL;
 	}
 
-	static idZipCacheEntry rc;
+	idZipCacheEntry rc;
 	if( GetZipCacheEntry( fileName, rc ) )
 	{
 		if( fs_debugResources.GetBool() )
@@ -3733,7 +3837,7 @@ idFile* idFileSystemLocal::GetResourceFile( const char* fileName, bool memFile )
 		return NULL;
 	}
 
-	static idResourceCacheEntry rc;
+	idResourceCacheEntry rc;
 	if( GetResourceCacheEntry( fileName, rc ) )
 	{
 		if( fs_debugResources.GetBool() )
@@ -3747,12 +3851,17 @@ idFile* idFileSystemLocal::GetResourceFile( const char* fileName, bool memFile )
 		if( file != NULL && ( ( memFile || rc.length <= resourceBufferAvailable ) || rc.length < 8 * 1024 * 1024 ) )
 		{
 			byte* buf = NULL;
-			if( rc.length < resourceBufferAvailable )
 			{
-				buf = resourceBufferPtr;
-				resourceBufferAvailable = 0;
+				// only one file at a time has the shared buffer
+				static idSysMutex mutex;
+				idScopedCriticalSection lock( mutex );
+				if( rc.length < resourceBufferAvailable )
+				{
+					buf = resourceBufferPtr;
+					resourceBufferAvailable = 0;
+				}
 			}
-			else
+			if( buf == NULL )
 			{
 				if( fs_debugResources.GetBool() )
 				{

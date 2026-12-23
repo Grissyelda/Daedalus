@@ -1,0 +1,4 @@
+# 60 loose files and 60 in a .pk4
+testFileThreads: 120 files, 8 threads: each read
+testFileThreads: 0 wrong
+!Sys_Error

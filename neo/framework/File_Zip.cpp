@@ -188,6 +188,10 @@ idZipContainer::ReadFileFromZip
 */
 idFile_InZip* idZipContainer::OpenFile( const idZipCacheEntry& rt, const char* relativePath )
 {
+	// the archive has one handle, moved and then cloned: one thread at a time, or a clone is of another's file
+	static idSysMutex mutex;
+	idScopedCriticalSection lock( mutex );
+
 	// set position in pk4 file to the file (in the zip/pk4) we want a handle on
 	unzSetOffset64( zipFileHandle, rt.offset );
 
