@@ -2569,6 +2569,10 @@ static void ErrorReport( const char* text )
 	char message[ 4096 ];
 	_snprintf( message, sizeof( message ), "Daedalus stopped with an error:\n\n%s\n\nA report was saved to:\n%s\n\nThe log is:\n%s", text, reportPath, logPath );
 	message[ sizeof( message ) - 1 ] = '\0';
+	if( win_background.GetBool() )
+	{
+		return;		// a test on someone's PC: the report is enough, no window over what they're doing
+	}
 	MessageBoxA( NULL, message, "Daedalus error", MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND );
 }
 
@@ -2606,7 +2610,11 @@ static LONG WINAPI CrashHandler( EXCEPTION_POINTERS* ep )
 	char logPath[ MAX_PATH ];
 	CrashLogPath( logPath, sizeof( logPath ) );
 	char message[ 2048 ];
-	_snprintf( message, sizeof( message ), "Daedalus crashed. A report was saved to:\n\n%s\n\nThe log is:\n%s\n\nPlease send them (and the .dmp next to the report) along with what you were doing.", reportPath, logPath );
+	_snprintf( message, sizeof( message ), "Daedalus crashed. If you had unsaved work, it will offer to bring it back the next time you open it.\n\nA report was saved to:\n%s\n\nThe log is:\n%s\n\nPlease send them (and the .dmp next to the report) along with what you were doing.", reportPath, logPath );
+	if( win_background.GetBool() )
+	{
+		TerminateProcess( GetCurrentProcess(), 1 );
+	}
 	MessageBoxA( NULL, message, "Daedalus crashed", MB_OK | MB_ICONERROR | MB_TOPMOST );
 	return EXCEPTION_EXECUTE_HANDLER;
 }

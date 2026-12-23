@@ -2049,6 +2049,10 @@ static int WindowArg( const char* name );
 
 static idWindow* PreviewDesktop()
 {
+	if( preview != NULL && !uiManager->IsKept( preview ) )
+	{
+		preview = NULL;		// a level load freed it; the canvas makes another when it next draws
+	}
 	return preview != NULL ? static_cast<idUserInterfaceLocal*>( preview )->GetDesktop() : NULL;
 }
 
@@ -2356,7 +2360,7 @@ static void EditorGuiPadPress_f( const idCmdArgs& args )
 			key = keys[i];
 		}
 	}
-	if( key < 0 || preview == NULL )
+	if( key < 0 || PreviewDesktop() == NULL )
 	{
 		common->Printf( "usage: editorGuiPadPress <up|down|left|right|a|b|enter|keyup|keydown> (with the GUI panel shown)\n" );
 		return;
@@ -6633,12 +6637,12 @@ static void EditorGuiScreenRect_f( const idCmdArgs& args )
 // editorGuiProbe <window> <key>: the value the game's own GUI code has for it now, in the canvas
 static void EditorGuiProbe_f( const idCmdArgs& args )
 {
-	if( args.Argc() != 3 || preview == NULL || static_cast<idUserInterfaceLocal*>( preview )->GetDesktop() == NULL )
+	if( args.Argc() != 3 || PreviewDesktop() == NULL )
 	{
 		common->Printf( "usage: editorGuiProbe <window> <key> (with the GUI panel shown)\n" );
 		return;
 	}
-	drawWin_t* dw = static_cast<idUserInterfaceLocal*>( preview )->GetDesktop()->FindChildByName( args.Argv( 1 ) );
+	drawWin_t* dw = PreviewDesktop()->FindChildByName( args.Argv( 1 ) );
 	idWinVar* var = dw == NULL ? NULL : dw->win != NULL ? dw->win->GetWinVarByName( args.Argv( 2 ) ) : dw->simp != NULL ? dw->simp->GetWinVarByName( args.Argv( 2 ) ) : NULL;
 	common->Printf( "gui probe %s %s = %s\n", args.Argv( 1 ), args.Argv( 2 ), var != NULL ? var->c_str() : "(none)" );
 }
