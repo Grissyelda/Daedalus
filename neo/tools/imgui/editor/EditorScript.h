@@ -129,6 +129,8 @@ bool		Find( const char* text );
 bool		Undo();
 idStr		Text();
 idStr		CurrentPath();
+// the scripts with unsaved changes, as they are now (for autosave)
+void		Unsaved( idStrList& paths, idStrList& texts );
 
 // script problems for the open level: the last check's error, cards calling a function the script lacks
 void		AddProblems( const idMapFile* map, idList<Problems::problem_t>& out );

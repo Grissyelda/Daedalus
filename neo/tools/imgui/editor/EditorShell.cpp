@@ -33,6 +33,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorPrefabs.h"
 #include "EditorImport.h"
 #include "EditorProblems.h"
+#include "EditorRecover.h"
 #include "EditorMaterials.h"
 #include "EditorSounds.h"
 #include "EditorRules.h"
@@ -14044,6 +14045,174 @@ static void RequestPlayWithErrors( bool fromCamera )
 // a project from an older Daedalus: say what upgrading changes, and do it only when asked
 static void UpgradeProjectNow();
 
+// copies what's unsaved into the autosave folder, now and then (EditorRecover.h)
+static void Autosave( bool force = false )
+{
+	if( !Recover::Due( force ) )
+	{
+		return;
+	}
+	Recover::Begin();
+	if( document.IsOpen() && document.IsDirty() )
+	{
+		static int keptRevision = -1;
+		static idStr keptName;
+		const idStr path = va( "maps/%s.map", document.Name() );
+		if( document.IsChangeOpen() || ( keptRevision == document.Revision() && keptName.Icmp( path ) == 0 ) )
+		{
+			Recover::Still( path );
+		}
+		else
+		{
+			idStr text;
+			document.Snapshot( text );
+			Recover::Keep( path, text );
+			keptRevision = document.Revision();
+			keptName = path;
+		}
+	}
+	if( Gui::IsOpen() && Gui::IsDirty() )
+	{
+		Recover::Keep( Gui::Doc().path, Gui::Doc().text );
+	}
+	idStrList paths, texts;
+	Script::Unsaved( paths, texts );
+	for( int i = 0; i < paths.Num(); i++ )
+	{
+		Recover::Keep( paths[i], texts[i] );
+	}
+	Recover::End();
+}
+
+// one file's unsaved work, back from a crash. A level becomes a change Undo takes away
+static bool BringBack( const char* path )
+{
+	idStr name = path;
+	idStr ext;
+	name.ExtractFileExtension( ext );
+	bool done = false;
+	if( ext.Icmp( "map" ) == 0 )
+	{
+		idStr text;
+		if( !Recover::Read( path, text ) )
+		{
+			return false;
+		}
+		name.StripFileExtension();
+		name = name.c_str() + idStr::Length( "maps/" );
+		if( fileSystem->ReadFile( path, NULL, NULL ) > 0 )
+		{
+			OpenMap( name );
+		}
+		else
+		{
+			if( document.IsDirty() && document.IsOpen() )
+			{
+				document.Save();		// another level that was just brought back
+			}
+			document.New( name );		// never saved: only the copy has it
+		}
+		if( document.IsOpen() && name.Icmp( document.Name() ) == 0 )
+		{
+			document.BeginChange( "Bring back unsaved work" );
+			done = document.Restore( text );
+			if( done )
+			{
+				document.EndChange();
+				Recover::Done( path );
+			}
+			else
+			{
+				document.CancelChange();
+			}
+		}
+	}
+	else
+	{
+		done = Recover::PutBack( path );
+	}
+	common->Printf( done ? "recover: brought back %s (%d things)\n" : "recover: couldn't bring back %s\n", path, document.IsOpen() ? document.Map()->GetNumEntities() : 0 );
+	return done;
+}
+
+static void DrawRecoverDialog()
+{
+	static bool asked = false;
+	if( !asked )
+	{
+		asked = true;
+		if( Recover::Offers().Num() > 0 )
+		{
+			ImGui::OpenPopup( "Bring back what you had?" );
+		}
+	}
+	ImGui::SetNextWindowSize( ImVec2( 520.0f * UI::Scale(), 0.0f ) );
+	if( !ImGui::BeginPopupModal( "Bring back what you had?", NULL, ImGuiWindowFlags_NoResize ) )
+	{
+		return;
+	}
+	const idList<Recover::offer_t> offers = Recover::Offers();
+	if( offers.Num() == 0 )
+	{
+		ImGui::CloseCurrentPopup();
+	}
+	ImGui::TextWrapped( "Daedalus closed before these were saved. It kept a copy of each:" );
+	ImGui::Spacing();
+	for( int i = 0; i < offers.Num(); i++ )
+	{
+		const int m = offers[i].minutes;
+		ImGui::Bullet();
+		ImGui::SameLine();
+		ImGui::TextWrapped( "%s%s", offers[i].path.c_str(), m < 0 ? "  (never saved)" : ( m == 0 ? "  (less than a minute of work)" : va( "  (up to %d minute%s after the last save)", m, m == 1 ? "" : "s" ) ) );
+	}
+	ImGui::Spacing();
+	Hint( "A level comes back unsaved: look first, then save. GUIs and scripts go back into their files. What they replace, or whatever you leave, is kept in the project's autosave/old folder." );
+	ImGui::Spacing();
+	if( UI::ColorButton( ICON_OK "  Bring it back", UI::Good() ) )
+	{
+		ImGui::CloseCurrentPopup();
+		for( int i = 0; i < offers.Num(); i++ )
+		{
+			BringBack( offers[i].path );
+		}
+		Status( "Your unsaved work is back. Save when you're happy with it." );
+	}
+	ImGui::SameLine();
+	if( ImGui::Button( "Leave it" ) )
+	{
+		ImGui::CloseCurrentPopup();
+		for( int i = 0; i < offers.Num(); i++ )
+		{
+			Recover::Done( offers[i].path );
+		}
+	}
+	ImGui::EndPopup();
+}
+
+// editorAutosave: copies what's unsaved now, and says what could be brought back
+static void EditorAutosave_f( const idCmdArgs& args )
+{
+	Autosave( true );
+	const idList<Recover::offer_t>& offers = Recover::Offers( true );
+	for( int i = 0; i < offers.Num(); i++ )
+	{
+		common->Printf( "recover: %s%s\n", offers[i].path.c_str(), offers[i].minutes < 0 ? " (never saved)" : "" );
+	}
+	common->Printf( "recover: %d to bring back\n", offers.Num() );
+}
+
+// editorRecover <path>: brings one back, as the window at the start does, leaving what's open unsaved
+static void EditorRecover_f( const idCmdArgs& args )
+{
+	if( args.Argc() < 2 )
+	{
+		common->Printf( "usage: editorRecover maps/<level>.map\n" );
+		return;
+	}
+	document.Close();		// as a crash would
+	BringBack( args.Args() );
+}
+
 static void DrawUpgradeDialog()
 {
 	static bool asked = false;
@@ -14985,6 +15154,8 @@ static void RegisterProblemCommands()
 	cmdSystem->AddCommand( "editorScriptBreak", EditorScriptBreak_f, CMD_FL_SYSTEM, "a breakpoint on or off: line [file]" );
 	cmdSystem->AddCommand( "editorScriptDebug", EditorScriptDebug_f, CMD_FL_SYSTEM, "prints where a stopped script is, its call stack and values" );
 	cmdSystem->AddCommand( "editorScriptAwait", EditorScriptAwait_f, CMD_FL_SYSTEM, "holds the commands after it until a script stops, or some seconds pass" );
+	cmdSystem->AddCommand( "editorAutosave", EditorAutosave_f, CMD_FL_SYSTEM, "copies unsaved work into the autosave folder now, and lists what could be brought back" );
+	cmdSystem->AddCommand( "editorRecover", EditorRecover_f, CMD_FL_SYSTEM, "brings back a file's unsaved work: editorRecover maps/<level>.map" );
 	cmdSystem->AddCommand( "editorScriptStep", EditorScriptStep_f, CMD_FL_SYSTEM, "lets a stopped script go: run, into, over or out" );
 	cmdSystem->AddCommand( "editorScriptWatch", EditorScriptWatch_f, CMD_FL_SYSTEM, "prints a name's value as the stopped script sees it" );
 	cmdSystem->AddCommand( "editorScriptGameError", EditorScriptGameError_f, CMD_FL_SYSTEM, "as if the game had stopped on this error (for tests)" );
@@ -15530,6 +15701,7 @@ void Draw( unsigned int mainDockSpaceId )
 		PlayLogPoll();
 	}
 	// the script debugger: a script stopped at a breakpoint or a step pauses Play at its line
+	Autosave();
 	Script::SetResume( ResumePlay );
 	if( Script::DebugUpdate( IsPlaying() && inGame && !playReloading ) )
 	{
@@ -15678,6 +15850,7 @@ void Draw( unsigned int mainDockSpaceId )
 	DrawNewMaterialDialog();
 	DrawPlayErrorsDialog();
 	DrawUpgradeDialog();
+	DrawRecoverDialog();
 	UI::DrawHighlights();
 	DrawOpenProjectDialog();
 	DrawMapNameDialog( "Save Map As", openSaveAsPopup, false );

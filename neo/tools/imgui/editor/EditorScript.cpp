@@ -541,6 +541,18 @@ static bool SaveTab( tab_t& tab )
 	return true;
 }
 
+void Unsaved( idStrList& paths, idStrList& texts )
+{
+	for( int i = 0; i < tabs.Num(); i++ )
+	{
+		if( tabs[i]->view.changed && tabs[i]->kind != TAB_RULES )
+		{
+			paths.Append( tabs[i]->path );
+			texts.Append( CodeView::GetText( tabs[i]->view ) );
+		}
+	}
+}
+
 bool AnyUnsaved()
 {
 	for( int i = 0; i < tabs.Num(); i++ )

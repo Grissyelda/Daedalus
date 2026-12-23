@@ -171,6 +171,10 @@ public:
 	bool				SaveAs( const char* mapName );
 	void				Close();
 
+	// the whole level as text, and back (undo; and copies of unsaved work, EditorRecover.h)
+	void				Snapshot( idStr& text ) const;
+	bool				Restore( const idStr& text );
+
 	// wrap every edit in these
 	void				BeginChange( const char* label );
 	void				EndChange();
@@ -303,8 +307,6 @@ private:
 	void				SaveTransformStart();
 	void				ConvertValveSides();
 
-	void				Snapshot( idStr& text ) const;
-	bool				Restore( const idStr& text );
 	void				TrimUndo();
 
 	idMapFile* 			map;

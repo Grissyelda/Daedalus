@@ -617,7 +617,7 @@ bool GameLibrary::MakeModProject( const installedGame_t& game, idStr& project, i
 
 static bool ShareLeftOut( const idStr& rel, idStr& why )
 {
-	static const char* folders[] = { "generated/", "build/", "savegames/", "screenshots/", "import/", "shared/", "demos/", "maps/autosave/", "backups/" };
+	static const char* folders[] = { "generated/", "build/", "savegames/", "screenshots/", "import/", "shared/", "demos/", "maps/autosave/", "autosave/", "backups/" };
 	for( int i = 0; i < sizeof( folders ) / sizeof( folders[0] ); i++ )
 	{
 		if( rel.Icmpn( folders[i], ( int )strlen( folders[i] ) ) == 0 )

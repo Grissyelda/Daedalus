@@ -62,11 +62,16 @@ check() {	# check <log> <expect file>; prints what's missing, returns 1 if anyth
 failed=0
 for name in "${TESTS[@]}"; do
 	dir="$HERE/editor/$name"
+	if [ ! -f "$dir/test.cfg" ] || [ ! -f "$dir/expect.txt" ]; then echo "FAIL $name: there's no such test"; failed=1; continue; fi
 	WORK="$(mktemp -d)"
 	ASSETS="$WORK/assets"
 	export WORK ASSETS REPO
 	mkdir -p "$ASSETS"
 	cp -r "$REPO/content" "$WORK/content"
+	# the shaders are made by a build, not kept in git: a job that tests a build made elsewhere has them beside it
+	if [ ! -d "$WORK/content/renderprogs2" ] && [ -d "$(dirname "$BIN")/content/renderprogs2" ]; then
+		cp -r "$(dirname "$BIN")/content/renderprogs2" "$WORK/content/"
+	fi
 	if [ -f "$dir/setup.sh" ]; then
 		bash "$dir/setup.sh" || { echo "FAIL $name: setup failed"; failed=1; continue; }
 	fi

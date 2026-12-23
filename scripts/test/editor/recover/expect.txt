@@ -1,0 +1,15 @@
+# only the staged copy while nothing is unsaved
+recover: maps/testmaps/recover_new.map (never saved)
+recover: 1 to bring back
+# the lamp is kept, and comes back into the saved level (5 things, 6 with it)
+recover: maps/testmaps/recover_test.map
+recover: 2 to bring back
+Editor: opened testmaps/recover_test (5 entities)
+recover: brought back maps/testmaps/recover_test.map (6 things)
+Editor: opened testmaps/recover_test (6 entities)
+recover: brought back maps/testmaps/recover_new.map (5 things)
+Editor: opened testmaps/recover_new (5 entities)
+!recover: couldn't bring back
+!Unknown command 'editor
+!signal caught
+!Sys_Error
