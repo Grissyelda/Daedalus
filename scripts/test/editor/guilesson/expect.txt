@@ -1,0 +1,15 @@
+# under way, nothing done yet
+lesson lessons/first-hud: Your first HUD, 0 of 8 done
+lesson step 1 to do: Open the GUI panel (gui.open)
+# each step as it's done
+lesson lessons/first-hud: Your first HUD, 7 of 8 done
+lesson step 1 done: Open the GUI panel
+lesson step 2 done: Make a HUD
+lesson step 3 done: Add a bar
+lesson step 4 done: Make it follow the game
+lesson step 5 done: See it low
+lesson step 6 done: On a Steam Deck
+lesson step 7 done: Save it
+lesson step 8 to do: Play
+!signal caught
+!Sys_Error

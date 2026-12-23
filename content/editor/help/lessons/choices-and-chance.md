@@ -1,5 +1,6 @@
 @lesson
 @order 6
+@next lessons/first-hud
 # Choices and chance
 
 A trigger zone that sometimes says "Lucky!" and sometimes not, and counts how often the player has tried. The **Graph** shows a thing's rules as boxes and wires, and lets them choose. See [the Graph](panels/graph) for every box.

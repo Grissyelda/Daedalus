@@ -1535,6 +1535,17 @@ void idWindow::Redraw( float x, float y, bool hud )
 		dc->SetScreenUnits( drawRect.w, drawRect.h );
 		dc->SetOffset( 0.0f, 0.0f );
 	}
+	else if( gui->GetScreen().x > 0.0f && gui->GetScreen().y > 0.0f )
+	{
+		// Daedalus (A6): a classic GUI told what screen it's on keeps its shape, as large as fits, in the
+		// middle (DOOM 3's own HUD on a wide screen)
+		const idVec2 screen = gui->GetScreen();
+		const float safe = hud ? 1.0f - hud_titlesafe.GetFloat() * 2.0f : 1.0f;
+		const float unit = Min( screen.x / forceAspectWidth, screen.y / forceAspectHeight ) * safe;
+		dc->SetSize( VIRTUAL_WIDTH / unit, VIRTUAL_HEIGHT / unit );
+		dc->SetScreenUnits( forceAspectWidth, forceAspectHeight );
+		dc->SetOffset( ( screen.x - forceAspectWidth * unit ) * 0.5f, ( screen.y - forceAspectHeight * unit ) * 0.5f );
+	}
 	else if( hud )
 	{
 		float tileSafeOffset = hud_titlesafe.GetFloat();
@@ -3690,6 +3701,47 @@ void idWindow::PadMap( idList<padLink_t>& out, idStr& start, idStr& focused )
 	}
 }
 
+void idWindow::PadUnreachable( idStrList& out )
+{
+	out.Clear();
+	if( flags & WIN_DESKTOP )
+	{
+		CalcRects( 0, 0 );
+	}
+	idList<idWindow*> list;
+	PadFocusables( list );
+	idWindow* first = PadTarget( list, NULL, 0, NULL );
+	if( first == NULL )
+	{
+		return;
+	}
+	// every way from where it starts, one step at a time
+	idList<idWindow*> reached;
+	reached.Append( first );
+	for( int i = 0; i < reached.Num(); i++ )
+	{
+		for( int d = 0; d < PAD_DIRS; d++ )
+		{
+			if( reached[i]->PadTakes() & ( 1 << d ) )
+			{
+				continue;
+			}
+			idWindow* to = PadTarget( list, reached[i], d, NULL );
+			if( to != NULL && reached.FindIndex( to ) < 0 )
+			{
+				reached.Append( to );
+			}
+		}
+	}
+	for( int i = 0; i < list.Num(); i++ )
+	{
+		if( reached.FindIndex( list[i] ) < 0 )
+		{
+			out.Append( list[i]->name );
+		}
+	}
+}
+
 void idWindow::PadFocus( idWindow* w )
 {
 	if( w->flags & WIN_CANFOCUS )
@@ -4302,11 +4354,24 @@ void idWindow::SnapVars( idStrList& names, idStrList& values )
 	}
 }
 
+static idStr lastPressed;	// 3.9f2: for the play log
+
+idStr idWindow::TakePressed()
+{
+	const idStr pressed = lastPressed;
+	lastPressed.Clear();
+	return pressed;
+}
+
 bool idWindow::RunEvent( idGuiScriptList* list, const char* event )
 {
 	if( list == NULL )
 	{
 		return false;
+	}
+	if( idStr::Icmp( event, "onAction" ) == 0 )
+	{
+		lastPressed = name;
 	}
 	idStr key;
 	if( guiBreaks.Num() > 0 && gui != NULL )

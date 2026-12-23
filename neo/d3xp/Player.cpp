@@ -1049,6 +1049,7 @@ bool idInventory::Give( idPlayer* owner, const idDict& spawnArgs, const char* st
 							{
 								owner->hud->GiveWeapon( owner, i );
 							}
+							owner->guiHud.NewWeapon( i );
 							lastGiveTime = gameLocal.time;
 						}
 
@@ -1610,7 +1611,6 @@ idPlayer::idPlayer():
 	talkCursor				= 0;
 	focusVehicle			= NULL;
 	cursor					= NULL;
-	guiHud					= NULL;
 
 	oldMouseX				= 0;
 	oldMouseY				= 0;
@@ -2052,7 +2052,7 @@ void idPlayer::Spawn()
 			hudManager->ActivateMenu( true );
 			hud = hudManager->GetHud();
 		}
-		LoadGuiHud();
+		guiHud.Load( this );
 
 		// load cursor
 		if( spawnArgs.GetString( "cursor", "", temp ) )
@@ -2630,7 +2630,7 @@ void idPlayer::Restore( idRestoreGame* savefile )
 		hudManager->ActivateMenu( true );
 		hud = hudManager->GetHud();
 	}
-	LoadGuiHud();
+	guiHud.Load( this );
 
 	if( pdaMenu != NULL )
 	{
@@ -3376,6 +3376,7 @@ idPlayer::UpdateHudWeapon
 */
 void idPlayer::UpdateHudWeapon( bool flashWeapon )
 {
+	guiHud.Weapons( this, flashWeapon );
 
 	idMenuScreen_HUD* curDisplay = hud;
 	idPlayer* p = this;
@@ -3564,90 +3565,13 @@ void idPlayer::ClearChatMessage( int index )
 idPlayer::DrawHUD
 ===============
 */
-/*
-===============
-idPlayer::LoadGuiHud
-
-Daedalus: the level can name a .gui HUD ("hud" on its worldspawn). It's drawn
-in place of the Flash HUD, with the values DOOM 3's HUD was given.
-===============
-*/
-void idPlayer::LoadGuiHud()
-{
-	guiHud = NULL;
-	const char* name = gameLocal.world != NULL ? gameLocal.world->spawnArgs.GetString( "hud" ) : "";
-	if( name[0] == '\0' )
-	{
-		return;
-	}
-	guiHud = uiManager->FindGui( name, true, false, true );
-	if( guiHud == NULL )
-	{
-		gameLocal.Warning( "The level's HUD %s can't be read", name );
-		return;
-	}
-	guiHud->Activate( true, gameLocal.time );
-	gameLocal.Printf( "hud: the level's HUD is %s\n", name );
-}
-
-/*
-===============
-idPlayer::DrawGuiHud
-===============
-*/
-void idPlayer::DrawGuiHud()
-{
-	if( guiHud == NULL )
-	{
-		return;
-	}
-	// a Daedalus GUI HUD is as wide as the screen (a classic one stays 640 x 480)
-	guiHud->SetAspect( ( float )renderSystem->GetWidth() / Max( 1, renderSystem->GetHeight() ), renderSystem->GetVirtualWidth(), renderSystem->GetVirtualHeight() );
-	const float maxStamina = pm_stamina.GetFloat();
-	guiHud->SetStateInt( "player_health", health );
-	guiHud->SetStateInt( "player_maxhealth", inventory.maxHealth );
-	guiHud->SetStateInt( "player_armor", inventory.armor );
-	guiHud->SetStateInt( "player_maxarmor", inventory.maxarmor );
-	guiHud->SetStateInt( "player_stamina", maxStamina > 0.0f ? idMath::Ftoi( 100.0f * stamina / maxStamina ) : 0 );
-	guiHud->SetStateInt( "player_nostamina", maxStamina > 0.0f ? 0 : 1 );
-	guiHud->SetStateInt( "player_hr", heartRate );
-	idWeapon* held = weapon.GetEntity();
-	if( held != NULL && held->IsReady() && held->AmmoAvailable() >= 0 )
-	{
-		const int inClip = held->AmmoInClip();
-		const int available = held->AmmoAvailable();
-		const int clipSize = held->ClipSize();
-		guiHud->SetStateString( "player_ammo", clipSize ? va( "%i", inClip ) : "--" );
-		guiHud->SetStateString( "player_clips", clipSize ? va( "%i", available / clipSize ) : "--" );
-		guiHud->SetStateString( "player_totalammo", va( "%i", available - inClip ) );
-		guiHud->SetStateString( "player_allammo", va( "%i/%i", inClip, available - inClip ) );
-		guiHud->SetStateBool( "player_ammo_empty", available == 0 );
-		guiHud->SetStateBool( "player_clip_empty", clipSize ? inClip == 0 : false );
-		guiHud->SetStateBool( "player_clip_low", clipSize ? inClip <= held->LowAmmo() : false );
-	}
-	else
-	{
-		guiHud->SetStateString( "player_ammo", "" );
-		guiHud->SetStateString( "player_clips", "" );
-		guiHud->SetStateString( "player_totalammo", "" );
-		guiHud->SetStateString( "player_allammo", "" );
-		guiHud->SetStateBool( "player_ammo_empty", false );
-		guiHud->SetStateBool( "player_clip_empty", false );
-		guiHud->SetStateBool( "player_clip_low", false );
-	}
-	guiHud->HandleNamedEvent( "updateArmorHealthAir" );
-	guiHud->HandleNamedEvent( "updateAmmo" );
-	guiHud->StateChanged( gameLocal.time );
-	guiHud->Redraw( gameLocal.realClientTime, true );
-}
-
 void idPlayer::DrawHUD( idMenuHandler_HUD* _hudManager )
 {
 	SCOPED_PROFILE_EVENT( "idPlayer::DrawHUD" );
 
-	if( guiHud != NULL && influenceActive == INFLUENCE_NONE && !privateCameraView && !gameLocal.GetCamera() && g_showHud.GetBool() && !spectating )
+	if( guiHud.Active() && influenceActive == INFLUENCE_NONE && !privateCameraView && !gameLocal.GetCamera() && g_showHud.GetBool() && !spectating )
 	{
-		DrawGuiHud();
+		guiHud.Draw( this );
 	}
 
 	if( !weapon.GetEntity() || influenceActive != INFLUENCE_NONE || privateCameraView || gameLocal.GetCamera() || !g_showHud.GetBool() )
@@ -3685,6 +3609,7 @@ void idPlayer::DrawHUD( idMenuHandler_HUD* _hudManager )
 	weapon.GetEntity()->UpdateGUI();
 
 	// weapon targeting crosshair
+	guiHud.DrawCrosshair( this, !GuiActive() && weapon.GetEntity()->ShowCrosshair() && !IsGameStereoRendered() );
 	if( !GuiActive() )
 	{
 		// don't show the 2D crosshair in stereo rendering, use the
@@ -3948,6 +3873,7 @@ void idPlayer::FireWeapon()
 				{
 					hud->UpdateSoulCube( false );
 				}
+				guiHud.Event( "soulCubeNotReady" );
 				SelectWeapon( previousWeapon, false );
 			}
 			if( ( weapon_bloodstone >= 0 ) && ( currentWeapon == weapon_bloodstone ) && inventory.weapons & ( 1 << weapon_bloodstone_active1 ) && weapon.GetEntity()->GetStatus() == WP_READY )
@@ -4783,6 +4709,11 @@ bool idPlayer::GiveInventoryItem( idDict* item, unsigned int giveFlags )
 		{
 			hud->ShowNewItem( itemName, icon );
 		}
+		if( guiHud.Active() )
+		{
+			inventory.pickupItemNames.RemoveIndex( inventory.pickupItemNames.Num() - 1 );
+			guiHud.Pickup( itemName, icon );
+		}
 	}
 
 	// D3XP added to support powercells
@@ -4833,6 +4764,7 @@ void idPlayer::GiveObjective( const char* title, const char* text, const idMater
 
 	StartSound( "snd_objectiveup", SND_CHANNEL_ANY, 0, false, NULL );
 
+	guiHud.Objective( title, text, screenshot );
 	if( hud )
 	{
 		hud->SetupObjective( title, text, screenshot );
@@ -4860,6 +4792,7 @@ void idPlayer::CompleteObjective( const char* title )
 
 	StartSound( "snd_objectiveup", SND_CHANNEL_ANY, 0, false, NULL );
 
+	guiHud.ObjectiveComplete( title );
 	if( hud )
 	{
 		hud->SetupObjectiveComplete( title );
@@ -4893,6 +4826,7 @@ void idPlayer::GiveVideo( const idDeclVideo* video, const char* itemName )
 		inventory.pickupItemNames.Append( itemName );
 	}
 
+	guiHud.Event( "videoPickup" );
 	if( hud )
 	{
 		hud->DownloadVideo();
@@ -4908,6 +4842,7 @@ void idPlayer::GiveSecurity( const char* security )
 {
 	GetPDA()->SetSecurity( security );
 
+	guiHud.Event( "securityPickup" );
 	if( hud )
 	{
 		hud->UpdatedSecurity();
@@ -4930,6 +4865,7 @@ void idPlayer::GiveEmail( const idDeclEmail* email )
 	GetPDA()->AddEmail( email );
 
 	// TODO_SPARTY: hook up new email notification in new hud
+	guiHud.Event( "emailPickup" );
 	//if ( hud ) {
 	//	hud->HandleNamedEvent( "emailPickup" );
 	//}
@@ -5001,6 +4937,7 @@ void idPlayer::GivePDA( const idDeclPDA* pda, const char* securityItem )
 	if( gameLocal.GetFrameNum() > 10 )
 	{
 		const char* sec = pda->GetSecurity();
+		guiHud.Pda( pda->GetPdaName(), sec != NULL && sec[0] != 0 );
 		if( hud )
 		{
 			hud->DownloadPDA( pda, ( sec != NULL && sec[0] != 0 ) ? true : false );
@@ -5932,7 +5869,29 @@ void idPlayer::Weapon_GUI()
 		{
 			bool updateVisuals = false;
 			sysEvent_t ev = sys->GenerateMouseButtonEvent( 1, isDown );
+			ui->TakePressed();
 			command = ui->HandleEvent( &ev, gameLocal.time, &updateVisuals );
+			// Daedalus (3.9f2): a press in the play log, with what it told the game
+			const idStr pressed = ui->TakePressed();
+			if( g_playLog.GetBool() && pressed.Length() > 0 )
+			{
+				idStr told = command != NULL ? command : "";
+				told.Replace( ";", "," );
+				told.StripLeading( ' ' );
+				told.StripLeading( ',' );
+				told.StripTrailingWhitespace();
+				told.StripTrailing( ',' );
+				told.StripLeading( ' ' );
+				const char* who = focusGUIent != NULL ? focusGUIent->GetName() : "HUD";
+				if( told.Length() > 0 )
+				{
+					gameLocal.PlayLog( who, "%s pressed on its screen; it told the game: %s", pressed.c_str(), told.c_str() );
+				}
+				else
+				{
+					gameLocal.PlayLog( who, "%s pressed on its screen", pressed.c_str() );
+				}
+			}
 			if( updateVisuals && focusGUIent && ui == focusUI )
 			{
 				focusGUIent->UpdateVisuals();
@@ -6598,6 +6557,11 @@ Searches nearby locations
 */
 void idPlayer::UpdateLocation()
 {
+	if( guiHud.Active() )
+	{
+		const idLocationEntity* location = gameLocal.LocationForPoint( GetEyePosition() );
+		guiHud.Location( location != NULL ? location->GetLocation() : "#str_02911" );
+	}
 
 	if( hud )
 	{
@@ -6908,6 +6872,11 @@ void idPlayer::UpdateFocus()
 	if( hud )
 	{
 		hud->SetCursorState( this, CURSOR_TALK, talkCursor );
+	}
+
+	if( oldChar != focusCharacter )
+	{
+		guiHud.Talk( focusCharacter != NULL ? focusCharacter->spawnArgs.GetString( "npc_name", "Joe" ) : "" );
 	}
 
 	if( oldChar != focusCharacter && hud )
@@ -7585,6 +7554,7 @@ void idPlayer::UpdateAir()
 
 	airless = newAirless;
 
+	guiHud.Air( airless, 100 * airMsec / pm_airMsec.GetInteger() );
 	if( hud )
 	{
 		hud->UpdateOxygen( airless, 100 * airMsec / pm_airMsec.GetInteger() );
@@ -7609,6 +7579,7 @@ void idPlayer::UpdatePowerupHud()
 			//if ( hud ) {
 			//	hud->HandleNamedEvent( "noPowerup" );
 			//}
+			guiHud.Powerup( false, 0, 0 );
 		}
 		else
 		{
@@ -7626,8 +7597,9 @@ void idPlayer::UpdatePowerupHud()
 	{
 		if( PowerUpActive( hudPowerup ) )
 		{
-			//int remaining = inventory.powerupEndTime[ hudPowerup ] - gameLocal.time;
-			//int filledbar = idMath::ClampInt( 0, hudPowerupDuration, remaining );
+			const int remaining = inventory.powerupEndTime[ hudPowerup ] - gameLocal.time;
+			const int filledbar = idMath::ClampInt( 0, hudPowerupDuration, remaining );
+			guiHud.Powerup( true, 100 * filledbar / Max( 1, hudPowerupDuration ), Max( 0, remaining / 1000 ) );
 
 			// TODO_SPARTY: powerups??
 			//if ( hud ) {
@@ -7691,6 +7663,7 @@ void idPlayer::TogglePDA()
 
 		if( objectiveSystemOpen )
 		{
+			guiHud.PdaSeen();
 			if( hud )
 			{
 				hud->ClearNewPDAInfo();
@@ -8849,6 +8822,16 @@ void idPlayer::UpdateHud()
 	if( !IsLocallyControlled() )
 	{
 		return;
+	}
+
+	if( guiHud.Active() )
+	{
+		for( int i = 0; i < inventory.pickupItemNames.Num(); i++ )
+		{
+			guiHud.Pickup( inventory.pickupItemNames[i], "" );
+		}
+		inventory.pickupItemNames.Clear();
+		guiHud.Update( this );
 	}
 
 	int c = inventory.pickupItemNames.Num();
@@ -10976,6 +10959,7 @@ void idPlayer::AddAIKill()
 			{
 				hud->UpdateSoulCube( true );
 			}
+			guiHud.Event( "soulCubeReady" );
 			StartSound( "snd_soulcube_ready", SND_CHANNEL_ANY, 0, false, NULL );
 		}
 	}
@@ -11038,6 +11022,7 @@ void idPlayer::SetLastHitTime( int time )
 
 	if( hud )
 	{
+		guiHud.Hit();
 		hud->CombatCursorFlash();
 	}
 
@@ -12445,6 +12430,7 @@ void idPlayer::ShowTip( const char* title, const char* tip, bool autoHide )
 		return;
 	}
 
+	guiHud.Tip( title, tip, autoHide );
 	if( hudManager )
 	{
 		hudManager->ShowTip( title, tip, autoHide );
@@ -12459,6 +12445,7 @@ idPlayer::HideTip
 */
 void idPlayer::HideTip()
 {
+	guiHud.TipHide();
 	if( hudManager )
 	{
 		hudManager->HideTip();
@@ -12486,6 +12473,7 @@ void idPlayer::HideObjective()
 
 	StartSound( "snd_objectivedown", SND_CHANNEL_ANY, 0, false, NULL );
 
+	guiHud.ObjectiveHide();
 	if( hud )
 	{
 		if( objectiveUp )

@@ -60,6 +60,7 @@ public:
 		return aspect;
 	}
 	virtual void				PrintLayout( float widthOverHeight );
+	virtual idStr				TakePressed();
 	virtual const char* 		Comment() const;
 	virtual bool				IsInteractive() const;
 	virtual bool				InitFromFile( const char* qpath, bool rebuild = true, bool cache = true );

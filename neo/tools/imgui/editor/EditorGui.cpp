@@ -42,6 +42,8 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "../../../ui/SimpleWindow.h"
 #include "EditorTimeline.h"
 #include "EditorGuiWidgets.h"
+#include "EditorGuiCheck.h"
+#include "EditorHelp.h"	// lessons: what was done
 #include "renderer/RenderCommon.h"	// EDITOR_CAPTURE_WIDTH
 
 namespace DaedalusEditor
@@ -300,6 +302,8 @@ bool Save( const char* path )
 	doc.path = to;
 	savedText = doc.text;
 	common->Printf( "Editor: saved %s\n", to.c_str() );
+	GuiCheck::Forget( to );	// its problems, read afresh
+	Help::Event( "gui.saved" );
 	if( GuiWidgets::IsWidgetPath( to ) )
 	{
 		GuiWidgets::Forget();	// its copies follow it when their GUIs are opened
@@ -666,6 +670,7 @@ bool UseAsLevelHud()
 	document.Map()->GetEntity( 0 )->epairs.Set( "hud", doc.path );
 	document.EndChange();
 	common->Printf( "gui: %s is the level's HUD\n", doc.path.c_str() );
+	Help::Event( "gui.hud" );
 	return true;
 }
 
@@ -711,6 +716,7 @@ bool New( int kind, const char* name, int how )
 		return false;
 	}
 	common->Printf( "gui: made %s from the %s template\n", path.c_str(), GuiKit::KindWord( ( GuiKit::kind_t )kind ) );
+	Help::Event( va( "gui.new:%s", GuiKit::KindName( ( GuiKit::kind_t )kind ) ) );
 	if( how == 1 && document.IsOpen() )
 	{
 		IsWorldKind( kind ) ? PutOnWall( NULL, NULL ) : UseAsLevelHud();
@@ -791,6 +797,7 @@ int Stamp( int stamp, int parent, float x, float y )
 	landMs = Sys_Milliseconds();
 	Changed();
 	common->Printf( "gui: stamped %s %s in %s\n", GuiKit::StampWord( ( GuiKit::stamp_t )stamp ), name.c_str(), parentName.c_str() );
+	Help::Event( va( "gui.stamp:%s", GuiKit::StampName( ( GuiKit::stamp_t )stamp ) ) );
 	return made;
 }
 
@@ -1113,7 +1120,9 @@ static void DrawNewPopup()
 	const bool world = IsWorldKind( newKind );
 	if( document.IsOpen() )
 	{
-		if( ImGui::Button( world ? ICON_PLUS "  Make it and put it on a wall" : ICON_PLUS "  Make it the level's HUD" ) )
+		const bool make = ImGui::Button( world ? ICON_PLUS "  Make it and put it on a wall" : ICON_PLUS "  Make it the level's HUD" );
+		UI::Mark( "gui:make" );
+		if( make )
 		{
 			New( newKind, name, 1 );
 			newName[0] = '\0';
@@ -1133,7 +1142,9 @@ static void DrawNewPopup()
 
 static void DrawToolbar()
 {
-	if( ImGui::Button( ICON_NEW "  New" ) )
+	const bool newPressed = ImGui::Button( ICON_NEW "  New" );
+	UI::Mark( "gui:new" );
+	if( newPressed )
 	{
 		ImGui::OpenPopup( "##newGui" );
 	}
@@ -1176,7 +1187,9 @@ static void DrawToolbar()
 	}
 	ImGui::SameLine();
 	ImGui::BeginDisabled( !IsDirty() );
-	if( ImGui::Button( ICON_SAVE "  Save" ) )
+	const bool savePressed = ImGui::Button( ICON_SAVE "  Save" );
+	UI::Mark( "gui:save" );
+	if( savePressed )
 	{
 		Save();
 	}
@@ -1205,13 +1218,16 @@ static void DrawToolbar()
 	{
 		ImGui::SameLine();
 		ImGui::SetNextItemWidth( ImGui::GetFontSize() * 9.0f );
-		if( ImGui::BeginCombo( "##screen", previewShapes[previewShape].label ) )
+		const bool screenOpen = ImGui::BeginCombo( "##screen", previewShapes[previewShape].label );
+		UI::Mark( "gui:screen" );
+		if( screenOpen )
 		{
 			for( int i = 0; i < ( int )( sizeof( previewShapes ) / sizeof( previewShapes[0] ) ); i++ )
 			{
 				if( ImGui::Selectable( previewShapes[i].label, previewShape == i ) )
 				{
 					previewShape = i;
+					Help::Event( va( "gui.screen:%s", previewShapes[i].word ) );
 				}
 				UI::Tip( previewShapes[i].help );
 			}
@@ -1643,7 +1659,9 @@ static void DrawPalette()
 			ImGui::SameLine();
 		}
 		const GuiKit::stamp_t stamp = ( GuiKit::stamp_t )s;
-		if( ImGui::Button( va( "%s  %s", GuiKit::StampIcon( stamp ), GuiKit::StampWord( stamp ) ) ) )
+		const bool stampPressed = ImGui::Button( va( "%s  %s", GuiKit::StampIcon( stamp ), GuiKit::StampWord( stamp ) ) );
+		UI::Mark( va( "gui:stamp:%s", GuiKit::StampName( stamp ) ) );
+		if( stampPressed )
 		{
 			int parent = selected >= 0 && IsHolder( selected ) ? selected : ( selected > 0 ? doc.windows[selected].parent : 0 );
 			parent = parent >= 0 ? parent : 0;
@@ -1792,6 +1810,16 @@ static const gameValue_t* GameValue( const char* name )
 	return NULL;
 }
 
+}	// namespace Gui
+
+bool GuiCheck::IsGameValue( const char* name )
+{
+	return Gui::GameValue( name ) != NULL;
+}
+
+namespace Gui
+{
+
 bool SetPretend( const char* name, const char* value )
 {
 	if( !open )
@@ -1801,10 +1829,102 @@ bool SetPretend( const char* name, const char* value )
 	Remember();
 	const bool done = GuiDoc::SetPretend( doc, name, value );
 	Changed();
+	if( done && value != NULL && value[0] != '\0' )
+	{
+		Help::Event( va( "gui.pretend:%s", name ) );
+	}
 	return done;
 }
 
 static char pretendNewName[64];
+
+// 3.9f2: what would trouble a player, for the open file
+static idList<GuiCheck::issue_t> issues;
+static int issuesChecked = -1000;
+static int issuesRevision = -1;
+
+static idWindow* PreviewDesktop();
+
+// a Screen in the level shows it (read up close)
+static bool OnAWall()
+{
+	const idMapFile* map = document.Map();
+	for( int e = 1; map != NULL && e < map->GetNumEntities(); e++ )
+	{
+		const idDict& keys = map->GetEntity( e )->epairs;
+		if( doc.path.Icmp( keys.GetString( "gui" ) ) == 0 || doc.path.Icmp( keys.GetString( "gui2" ) ) == 0 || doc.path.Icmp( keys.GetString( "gui3" ) ) == 0 )
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+static void UpdateIssues()
+{
+	const int now = Sys_Milliseconds();
+	static int changedAt = 0;
+	if( issuesRevision != revision )
+	{
+		changedAt = now;
+	}
+	// just changed: again soon, as the canvas catches up; then now and then (a picture or font brought in)
+	if( !open || ( issuesRevision == revision && now - issuesChecked < ( now - changedAt < 1500 ? 500 : 5000 ) ) )
+	{
+		return;
+	}
+	issuesChecked = now;
+	issuesRevision = revision;
+	GuiCheck::Check( doc, PreviewDesktop(), !IsLevelHud() && OnAWall(), issues );
+}
+
+static void DrawIssues()
+{
+	UpdateIssues();
+	if( issues.Num() == 0 )
+	{
+		return;
+	}
+	int warnings = 0;
+	for( int i = 0; i < issues.Num(); i++ )
+	{
+		warnings += issues[i].severity >= Problems::SEV_WARNING ? 1 : 0;
+	}
+	ImGui::PushStyleColor( ImGuiCol_Text, warnings > 0 ? ImVec4( 0.95f, 0.75f, 0.3f, 1.0f ) : ImGui::GetStyleColorVec4( ImGuiCol_Text ) );
+	const bool show = ImGui::TreeNodeEx( va( "%s  Problems (%d)##guiissues", ICON_WARNING, issues.Num() ), ImGuiTreeNodeFlags_SpanAvailWidth | ( warnings > 0 ? ImGuiTreeNodeFlags_DefaultOpen : 0 ) );
+	ImGui::PopStyleColor();
+	UI::Tip( "What would trouble a player: small or hard-to-read text, buttons the gamepad can't get to, values nothing sets, windows off the screen, fonts and pictures that aren't there. Click one to pick its window" );
+	if( !show )
+	{
+		return;
+	}
+	for( int i = 0; i < issues.Num(); i++ )
+	{
+		const GuiCheck::issue_t& is = issues[i];
+		ImGui::PushID( i );
+		ImGui::PushTextWrapPos( 0.0f );
+		const ImVec4 colour = is.severity >= Problems::SEV_WARNING ? ImVec4( 0.95f, 0.75f, 0.3f, 1.0f ) : ImGui::GetStyleColorVec4( ImGuiCol_TextDisabled );
+		ImGui::TextColored( colour, "%s", is.severity >= Problems::SEV_WARNING ? ICON_WARNING : ICON_INFO );
+		ImGui::SameLine();
+		ImGui::TextUnformatted( is.text );
+		ImGui::PopTextWrapPos();
+		if( ImGui::IsItemHovered() )
+		{
+			ImGui::SetTooltip( "%s", is.next.c_str() );
+		}
+		if( ImGui::IsItemClicked() && is.window.Length() > 0 )
+		{
+			const int w = GuiDoc::FindWindow( doc, is.window );
+			if( w >= 0 )
+			{
+				selected = w;
+				selectedStyle = -1;
+			}
+		}
+		ImGui::PopID();
+	}
+	ImGui::TreePop();
+}
 
 static void DrawPretend()
 {
@@ -1812,6 +1932,7 @@ static void DrawPretend()
 	GuiDoc::ReadValues( doc, names );
 	ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ( doc.pretend.Num() > 0 ? ImGuiTreeNodeFlags_DefaultOpen : 0 );
 	const bool show = ImGui::TreeNodeEx( va( "Pretend values (%d)##pretend", names.Num() ), flags );
+	UI::Mark( "gui:pretend" );
 	UI::Tip( "Game values the GUI reads, pretended so you can see it as it would look: health at 10 for the low-health HUD. Saved with the GUI for previews only: the game never reads them" );
 	if( !show )
 	{
@@ -1895,6 +2016,7 @@ static void DrawPretend()
 static void DrawTree( float width )
 {
 	ImGui::BeginChild( "##guitree", ImVec2( width, 0 ), true );
+	DrawIssues();
 	DrawPretend();
 	DrawStyleList();
 	if( doc.windows.Num() > 0 )
@@ -4141,6 +4263,7 @@ static bool Bind( int window, const GuiDoc::binding_t& b )
 		return false;
 	}
 	Changed();
+	Help::Event( va( "gui.bind:%s", b.value.c_str() ) );
 	return true;
 }
 
@@ -4391,7 +4514,9 @@ static bool DrawBindings( int window )
 	// a new one, of a kind it doesn't have yet
 	const GuiDoc::window_t& w = doc.windows[window];
 	const bool canFill = window > 0 && w.rectKnown && !w.arranged;
-	if( ImGui::BeginCombo( "##bindnew", "Follow a game value" ) )
+	const bool bindOpen = ImGui::BeginCombo( "##bindnew", "Follow a game value" );
+	UI::Mark( "gui:bind" );
+	if( bindOpen )
 	{
 		GuiDoc::bindKind_t pick = GuiDoc::BIND_NONE;
 		if( !has[GuiDoc::BIND_TEXT] && ImGui::Selectable( "Its text shows a value" ) )
@@ -5505,6 +5630,13 @@ void Draw( const char* title, bool* isOpen )
 		return;
 	}
 	focused = ImGui::IsWindowFocused( ImGuiFocusedFlags_RootAndChildWindows );
+	// lessons: the panel came up (once each time it does)
+	static int lastDrawn = -10;
+	if( ImGui::GetFrameCount() - lastDrawn > 1 )
+	{
+		Help::Event( "gui.open" );
+	}
+	lastDrawn = ImGui::GetFrameCount();
 	DrawToolbar();
 	DrawStopped();
 	if( !open )
@@ -6439,6 +6571,23 @@ static void EditorGuiRecord_f( const idCmdArgs& args )
 }
 
 
+// editorGuiProblems: what would trouble a player in the open GUI
+static void EditorGuiProblems_f( const idCmdArgs& args )
+{
+	if( !open )
+	{
+		common->Printf( "gui: nothing is open\n" );
+		return;
+	}
+	issuesRevision = -1;
+	UpdateIssues();
+	for( int i = 0; i < issues.Num(); i++ )
+	{
+		common->Printf( "gui problem: %s %s: %s\n", Problems::SeverityName( issues[i].severity ), issues[i].code.c_str(), issues[i].text.c_str() );
+	}
+	common->Printf( "gui: %d problems\n", issues.Num() );
+}
+
 // editorGuiScreen [4:3|16:9|16:10|21:9|tv]: the screen the canvas shows the GUI on
 static void EditorGuiScreen_f( const idCmdArgs& args )
 {
@@ -6462,6 +6611,7 @@ static void EditorGuiScreen_f( const idCmdArgs& args )
 			return;
 		}
 		previewShape = found;
+		Help::Event( va( "gui.screen:%s", previewShapes[found].word ) );
 	}
 	const previewShape_t& shape = previewShapes[previewShape];
 	common->Printf( "gui screen: %s, %g x 480%s\n", shape.label, idMath::Rint( 480.0f * shape.aspect ), shape.safe > 0.0f ? va( ", %g%% kept clear at each side", shape.safe * 100.0f ) : "" );
@@ -6843,6 +6993,7 @@ void RegisterCommands()
 	cmdSystem->AddCommand( "editorGuiBreaks", EditorGuiBreaks_f, CMD_FL_SYSTEM, "editorGuiBreaks: the GUI breakpoints, and what the game stopped on" );
 	cmdSystem->AddCommand( "editorGuiCarryOn", EditorGuiCarryOn_f, CMD_FL_SYSTEM, "editorGuiCarryOn: Play goes on after a GUI breakpoint" );
 	cmdSystem->AddCommand( "editorGuiEventSet", EditorGuiEventSet_f, CMD_FL_SYSTEM, "editorGuiEventSet <window> <event> [statement | ...]: writes a window's event" );
+	cmdSystem->AddCommand( "editorGuiProblems", EditorGuiProblems_f, CMD_FL_SYSTEM, "editorGuiProblems: what would trouble a player in the open GUI" );
 	cmdSystem->AddCommand( "editorGuiScreen", EditorGuiScreen_f, CMD_FL_SYSTEM, "editorGuiScreen [4:3|16:9|16:10|21:9|tv]: the screen the canvas shows the GUI on" );
 	cmdSystem->AddCommand( "editorGuiScreenRect", EditorGuiScreenRect_f, CMD_FL_SYSTEM, "editorGuiScreenRect <window>: where the game puts it on that screen" );
 	cmdSystem->AddCommand( "editorGuiPad", EditorGuiPad_f, CMD_FL_SYSTEM, "editorGuiPad [show|hide]: where the gamepad goes from each button, and where it starts" );

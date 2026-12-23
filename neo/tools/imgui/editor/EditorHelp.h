@@ -80,6 +80,8 @@ void		Draw();
 // build.leak, piece.made, piece.placed, piece.edit, piece.saved.all, piece.saved.copy,
 // piece.override, help.open.
 void		Event( const char* name );
+// the lesson under way and its steps, for the console (editorLesson)
+void		PrintLesson();
 
 // The lesson under way, its next step and "Show me", over the view while the Help panel
 // isn't showing. topRight: the corner of the view.

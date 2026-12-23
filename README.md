@@ -4,7 +4,7 @@ An all-in-one game editor and engine built on id Tech 4: one program that opens 
 
 Daedalus is a fork of [RBDOOM-3-BFG](https://github.com/RobertBeckebans/RBDOOM-3-BFG), a modernized Doom 3 BFG Edition source port. That gives us DX12 and Vulkan through NVRHI, physically based rendering, baked global illumination, soft shadows and glTF 2 model support out of the gates.
 
-> **Status: pre-alpha.** You can block out a level, light it, place things, make reusable pieces, bring in models and play it in the same window, with live edits while the game is paused. Logic, AI, dialogue and the other gameplay systems aren't built yet, so it isn't ready to make a whole game with.
+> **Status: pre-alpha.** You can build and light a level, bring in models and sounds, give things behavior with cards, graphs or script, make its HUD and screens, and play it in the same window, with live edits while the game is paused. Weapons, AI, dialogue and the other gameplay systems aren't built yet, so it isn't ready to make a whole game with.
 
 ## Goals
 
@@ -24,18 +24,22 @@ Daedalus is a fork of [RBDOOM-3-BFG](https://github.com/RobertBeckebans/RBDOOM-3
 - **Pieces (prefabs):** linked copies with per-copy overrides, edited in place, nestable.
 - **Models:** drag in a glTF, GLB or OBJ file and it becomes a placeable model with PBR materials, updating by itself when you save it again in Blender.
 - **Materials:** drop a set of pictures on the editor and they become a material; change it in the Material panel (presets, pictures, roughness, metal, glow, see-through, surface sounds) and see it in the level as you go.
+- **Behavior:** When/Do cards on the things themselves ("When the player walks in, open the door"), which open into node graphs, which open into Doom Script, with a play log, breakpoints and stepping.
+- **HUDs, menus and screens:** a visual editor for `.gui` files, with anchors, styles, states, a timeline, values that follow the game, gamepad focus, widgets of your own, and the file's text beside the canvas. Files made for DOOM 3 open and save unchanged.
+- **Sounds:** drop in a wave or Ogg file and place it as a speaker, with subtitles.
+- **Performance:** frame time and draw counts against a Steam Deck or PC budget, with heavy places found while you play.
 - **Play:** in the same window, from the player start or the camera; pausing brings the editor back and edits flow into the game, each marked as in the game, next time you play, or rebuilt when you resume.
 - **Background builds** with leak finding.
 - **Problems:** errors, warnings and notes about the level, each pointing at the thing at fault with a next step and often a one-click fix. They show in the Outliner, the view and the Inspector too; Play asks first when there are errors, and **Check every level** checks the whole project.
 - **Help:** a page for every panel and tool, and lessons that tick off as you go.
-- **Your games:** finds the id Tech 4 games installed on your computer (in Steam, GOG, or folders you add). DOOM 3 and the BFG Edition open in the editor from your own install, with your changes kept in a mod folder of their own.
+- **Your games:** finds the id Tech 4 games installed on your computer (in Steam, GOG, or folders you add). DOOM 3, Resurrection of Evil and the BFG Edition open in the editor from your own install, with your changes kept in a mod folder of their own. DOOM 3 plays with its own menu and HUD.
 - **Depth:** a Create / Understand / Control switch shows as much of each system as you want.
 
 ## Next up
 
-- Playing DOOM 3 and Resurrection of Evil from your own install, and editing their levels into your mod.
-- A view of the level's areas and portals, and light looks with one-click baked lighting.
-- Then behavior: When/Do rule cards on objects that open up into node graphs and Doom Script.
+- A safety net: autosave and recovery, and one box that finds any tool, thing or setting.
+- Cutscenes on a timeline, and imported animations.
+- Then making the game itself: input actions, the player, weapons, damage and AI.
 
 ## Building
 

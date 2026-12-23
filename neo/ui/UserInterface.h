@@ -60,6 +60,8 @@ public:
 	virtual void				SetAspect( float widthOverHeight, float screenWidth = 0.0f, float screenHeight = 0.0f ) = 0;
 	// Daedalus: prints "layout: <window> x y w h" for each window, laid out at this shape (for tests)
 	virtual void				PrintLayout( float widthOverHeight ) = 0;
+	// Daedalus (3.9f2): the window whose onAction ran last, in any GUI ("" when none since the last take)
+	virtual idStr				TakePressed() = 0;
 
 	// Returns a comment on the gui.
 	virtual const char* 		Comment() const = 0;

@@ -1,0 +1,16 @@
+# a fresh menu has none
+gui: 0 problems
+# each kind, in the GUI panel
+gui problem: warning small_text: MainTitle's text is small (textscale 0.1)
+gui problem: warning missing_picture: MainTitle's picture guis/assets/nothing_here isn't there
+gui problem: warning low_contrast: Go's text (0.3, 0.3, 0.3) is hard to make out on what's behind it (0.2, 0.2, 0.2): 1.5 to 1.
+gui problem: warning missing_font: More uses the font nosuchfont, which isn't here
+gui problem: note unset_value: Nothing here sets gui::secret_value
+gui: 5 problems
+# a button the gamepad never gets to
+gui problem: warning pad_unreachable: The gamepad can't get to Button from where its focus starts.
+gui: 6 problems
+# the level's HUD, in Problems
+problem: warning gui_off_screen [] The HUD, guis/probhud.gui: Ammo is off the screen (at 900, 416): nobody sees it.
+!signal caught
+!Sys_Error

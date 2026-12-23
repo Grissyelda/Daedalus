@@ -523,10 +523,9 @@ public:
 
 	void					DrawHUD( idMenuHandler_HUD* hudManager );
 
-	// Daedalus: a .gui HUD, the level's "hud" setting, drawn in place of the Flash one (decision record 0010)
-	idUserInterface* 		guiHud;
-	void					LoadGuiHud();
-	void					DrawGuiHud();
+	// Daedalus: the HUD as a .gui (the level's, or DOOM 3's own), drawn in place of the Flash one
+	idGuiHud				guiHud;
+	friend class			idGuiHud;
 
 	void					WeaponFireFeedback( const idDict* weaponDef );
 

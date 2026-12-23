@@ -687,6 +687,11 @@ void idUserInterfaceLocal::Redraw( int _time, bool hud )
 	}
 }
 
+idStr idUserInterfaceLocal::TakePressed()
+{
+	return idWindow::TakePressed();
+}
+
 void idUserInterfaceLocal::DrawCursor()
 {
 	if( !desktop || desktop->GetFlags() & WIN_MENUGUI )

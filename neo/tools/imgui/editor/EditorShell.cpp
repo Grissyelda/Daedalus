@@ -40,6 +40,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorGraphView.h"
 #include "EditorScript.h"
 #include "EditorGui.h"
+#include "EditorGuiCheck.h"
 #include "EditorAssets.h"
 #include "EditorProfiler.h"
 
@@ -2026,6 +2027,10 @@ static void RegisterCommands()
 	cmdSystem->AddCommand( "editorDelete", EditorDelete_f, CMD_FL_SYSTEM, "deletes the selection" );
 	cmdSystem->AddCommand( "editorShowMe", EditorShowMe_f, CMD_FL_SYSTEM, "makes a control glow, as a lesson's Show me does: editorShowMe [tab/]control" );
 	cmdSystem->AddCommand( "editorHelp", EditorHelp_f, CMD_FL_SYSTEM, "opens the Help panel, on a page if given: editorHelp [page]" );
+	cmdSystem->AddCommand( "editorLesson", []( const idCmdArgs& args )
+	{
+		Help::PrintLesson();
+	}, CMD_FL_SYSTEM, "prints the lesson under way (editor_lesson) and which of its steps are done" );
 	cmdSystem->AddCommand( "editorDuplicate", EditorDuplicate_f, CMD_FL_SYSTEM, "duplicates the selection: editorDuplicate <dx> <dy> <dz>" );
 	cmdSystem->AddCommand( "editorImport", EditorImport_f, CMD_FL_SYSTEM, "brings a model file in (.glb, .gltf, .fbx, .obj): editorImport <file> [place]" );
 	cmdSystem->AddCommand( "editorImportSize", EditorImportSize_f, CMD_FL_SYSTEM, "what a model was made in: editorImportSize <model> <meters|centimeters|units|scale>" );
@@ -8361,6 +8366,10 @@ static void ShowMeFor( const char* target, float seconds )
 	{
 		static const char* modeNames[] = { "build", "paint", "logic", "light", "kits" };
 		const idStr mode = name.Left( slash );
+		if( mode.Icmp( "gui" ) == 0 )
+		{
+			ShowGuiPanel();	// "gui/gui:new": a control in the GUI panel
+		}
 		for( int i = 0; i < ( int )( sizeof( modeNames ) / sizeof( modeNames[0] ) ); i++ )
 		{
 			if( mode.Icmp( modeNames[i] ) == 0 )
@@ -12480,6 +12489,8 @@ static void RefreshProblems( bool force )
 	Assets::Check( problems, false );
 	// the level's script: the last check's error, cards running functions it lacks (decision record 0009)
 	Script::AddProblems( map, problems );
+	// the GUIs it uses: the HUD and its Screens (decision record 0010, 3.9f2)
+	GuiCheck::AddLevelProblems( map, problems );
 	// the heavy places found the last time this level was played
 	if( Profiler::HeavyPlaces().Num() > 0 && heavyLevel.Icmp( document.Name() ) == 0 )
 	{
@@ -12675,6 +12686,8 @@ static idStr FixLabel( const Problems::problem_t& p )
 			return ICON_ADVANCED "  Open the script";
 		case Problems::FIX_ADD_FUNCTION:
 			return UI::Depth() >= 2 ? ICON_PLUS "  Make it" : ICON_ADVANCED "  Open the script";
+		case Problems::FIX_OPEN_GUI:
+			return ICON_ADVANCED "  Open the GUI";
 		default:
 			return "";
 	}
@@ -12882,6 +12895,27 @@ static bool ApplyFix( const Problems::problem_t problem )		// a copy: fixing cha
 			showPerformance = true;
 			focusPerformance = true;
 			return false;
+		case Problems::FIX_OPEN_GUI:
+		{
+			const int bar = problem.subject.Find( '|' );
+			const idStr path = bar >= 0 ? problem.subject.Left( bar ) : problem.subject;
+			const idStr window = bar >= 0 ? idStr( problem.subject.c_str() + bar + 1 ) : idStr();
+			if( Gui::IsOpen() && Gui::IsDirty() && Gui::Doc().path.Icmp( path ) != 0 )
+			{
+				Status( va( "Save the GUI that's open first: %s has changes", Gui::Doc().path.c_str() ) );
+				return false;
+			}
+			if( ( Gui::IsOpen() && Gui::Doc().path.Icmp( path ) == 0 ) || Gui::Open( path ) )
+			{
+				const int w = window.Length() > 0 ? GuiDoc::FindWindow( Gui::Doc(), window ) : -1;
+				if( w >= 0 )
+				{
+					Gui::Select( w );
+				}
+				ShowGuiPanel();
+			}
+			return false;
+		}
 		case Problems::FIX_OPEN_SCRIPT:
 		{
 			const int bar = problem.subject.Find( '|' );
@@ -14715,6 +14749,24 @@ static void EditorScriptStep_f( const idCmdArgs& args )
 	Script::DebugStep( idStr::Icmp( how, "into" ) == 0 ? 1 : ( idStr::Icmp( how, "over" ) == 0 ? 2 : ( idStr::Icmp( how, "out" ) == 0 ? 3 : 0 ) ) );
 }
 
+// editorScriptAwait [seconds]: holds the commands after it until a script stops (for tests: how many
+// frames that takes depends on how fast they're drawn)
+static void EditorScriptAwait_f( const idCmdArgs& args )
+{
+	const int now = Sys_Milliseconds();
+	const int until = args.Argc() > 2 ? atoi( args.Argv( 2 ) ) : now + 1000 * ( args.Argc() > 1 ? atoi( args.Argv( 1 ) ) : 30 );
+	if( Script::DebugHeld() )
+	{
+		return;
+	}
+	if( now >= until )
+	{
+		common->Printf( "debug: no script stopped in time\n" );
+		return;
+	}
+	cmdSystem->BufferCommandText( CMD_EXEC_INSERT, va( "wait 1\neditorScriptAwait 0 %d\n", until ) );
+}
+
 // editorScriptWatch <name>: a name's value as the stopped script sees it (or a $thing)
 static void EditorScriptWatch_f( const idCmdArgs& args )
 {
@@ -14932,6 +14984,7 @@ static void RegisterProblemCommands()
 	cmdSystem->AddCommand( "editorScriptSave", EditorScriptSave_f, CMD_FL_SYSTEM, "saves the Script panel's files and checks the level's script" );
 	cmdSystem->AddCommand( "editorScriptBreak", EditorScriptBreak_f, CMD_FL_SYSTEM, "a breakpoint on or off: line [file]" );
 	cmdSystem->AddCommand( "editorScriptDebug", EditorScriptDebug_f, CMD_FL_SYSTEM, "prints where a stopped script is, its call stack and values" );
+	cmdSystem->AddCommand( "editorScriptAwait", EditorScriptAwait_f, CMD_FL_SYSTEM, "holds the commands after it until a script stops, or some seconds pass" );
 	cmdSystem->AddCommand( "editorScriptStep", EditorScriptStep_f, CMD_FL_SYSTEM, "lets a stopped script go: run, into, over or out" );
 	cmdSystem->AddCommand( "editorScriptWatch", EditorScriptWatch_f, CMD_FL_SYSTEM, "prints a name's value as the stopped script sees it" );
 	cmdSystem->AddCommand( "editorScriptGameError", EditorScriptGameError_f, CMD_FL_SYSTEM, "as if the game had stopped on this error (for tests)" );

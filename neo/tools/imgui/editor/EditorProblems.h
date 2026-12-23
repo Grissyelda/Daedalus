@@ -68,7 +68,8 @@ enum fix_t
 	FIX_USE_RENAMED,		// point every use of subject (a model, sound or material) at its new name
 	FIX_SHOW_PERFORMANCE,	// open Performance, with the heavy places found while playing
 	FIX_OPEN_SCRIPT,		// open the script named by subject ("path|line") at its line
-	FIX_ADD_FUNCTION		// add the function named by subject to the level's script
+	FIX_ADD_FUNCTION,		// add the function named by subject to the level's script
+	FIX_OPEN_GUI			// open the GUI named by subject ("path|window") in the GUI panel, the window picked
 };
 
 struct problem_t

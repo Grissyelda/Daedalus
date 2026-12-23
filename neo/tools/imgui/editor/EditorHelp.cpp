@@ -430,6 +430,27 @@ static int NextStep( const page_t& lesson )
 	return -1;
 }
 
+void PrintLesson()
+{
+	Load();
+	LoadProgress();
+	page_t* lesson = ActiveLesson();
+	if( lesson == NULL )
+	{
+		common->Printf( "lesson: none under way (editor_lesson)\n" );
+		return;
+	}
+	common->Printf( "lesson %s: %s, %d of %d done\n", lesson->id.c_str(), lesson->title.c_str(), StepsDone( *lesson ), lesson->steps.Num() );
+	for( int i = 0; i < lesson->steps.Num(); i++ )
+	{
+		const step_t& step = lesson->steps[i];
+		idStr words = step.text;
+		words.Replace( "**", "" );
+		const int stop = words.Find( '.' );
+		common->Printf( "lesson step %d %s: %s (%s)\n", i + 1, StepDone( *lesson, i ) ? "done" : "to do", stop > 0 ? words.Left( stop ).c_str() : words.c_str(), step.check.c_str() );
+	}
+}
+
 void Event( const char* name )
 {
 	page_t* lesson = ActiveLesson();

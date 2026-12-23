@@ -3541,6 +3541,7 @@ void idFuncRadioChatter::Event_Activate( idEntity* activator )
 	if( player != NULL && player->hudManager )
 	{
 		player->hudManager->SetRadioMessage( true );
+		player->guiHud.Radio( true );
 	}
 
 	const char* sound = spawnArgs.GetString( "snd_radiochatter", "" );
@@ -3568,6 +3569,7 @@ void idFuncRadioChatter::Event_ResetRadioHud( idEntity* activator )
 	if( player != NULL && player->hudManager )
 	{
 		player->hudManager->SetRadioMessage( false );
+		player->guiHud.Radio( false );
 	}
 
 	ActivateTargets( activator );

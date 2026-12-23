@@ -1,0 +1,8 @@
+# the project's hud.gui, without a "hud" on the level
+hud: the game's HUD is guis/hud.gui
+# a pickup reaches it by DOOM 3's name for it, and shows
+hud: picked up 
+gui: stopped after Desktop's onNamedEvent itemPickup1 in guis/hud.gui
+gui changed: Picked visible: 0 -> 1
+!signal caught
+!Sys_Error

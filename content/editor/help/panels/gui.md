@@ -14,6 +14,7 @@ The **GUI** panel (in the View menu) is where HUDs, menus and the screens on wal
   - **PDA page**: who it's from, a subject and a message. For now it's shown on a Screen.
 - Give it a name, then **Make it**. With a level open, a HUD becomes the level's HUD, and anything else goes on a **Screen** where the middle of the view points. **Only the file** just makes the `.gui`.
 - **Use as the level's HUD** and **Put on a wall** do the same for any GUI you open.
+- **One HUD for the whole game:** call it `hud`. A level without a HUD of its own uses `guis/hud.gui`, as DOOM 3 does. The game tells it about pickups, tips, objectives and more by the names DOOM 3 uses (`onNamedEvent itemPickup1`, `gui::itemtext1`).
 - A **Screen** is also in the Logic tiles. Pick any Screen, Button or DOOM 3 wall panel, and its **Screen** card has **Edit in the GUI panel**.
 
 ## Stamping widgets
@@ -139,6 +140,12 @@ At Control, **Code** in the toolbar shows the file's text beside the canvas, as 
 ## Other screens
 
 The list beside Snap picks the screen the canvas shows the GUI on: 4:3 (DOOM 3's own 640 x 480), 16:9, 16:10 (the Steam Deck), 21:9 ultrawide, or a TV that cuts off its edges. The game's own GUI code lays it out there, so you see what a player sees: windows anchored right follow the right edge, and windows kept inside the safe area stay clear of the TV's outer edge (the orange line). The faint box is the 4:3 middle the positions are written for. Click a window to pick it; move and size at 4:3 (double-click goes back). A classic GUI stays 4:3 in the middle, as stock DOOM 3 draws it.
+
+## Problems
+
+At the top of the tree, **Problems** lists what would trouble a player: text too small to read on a TV or a Steam Deck, text hard to make out on what's behind it, a button the gamepad can't get to from where its focus starts, a game value nothing sets, a window off the screen, and a font or picture that isn't there. Hover one to see what to do; click it to pick its window. The level's HUD and the GUIs on its Screens show in the Problems panel too, with **Open the GUI**. A classic file (stock DOOM 3's) gets notes rather than warnings, except for what's missing.
+
+While playing, pressing a button on a Screen goes in the play log, with what it told the game.
 
 ## Stopping the game on a GUI event
 

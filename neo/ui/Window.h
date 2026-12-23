@@ -533,6 +533,10 @@ public:
 	static bool			TakeGuiHit( guiHit_t& hit );
 	// Daedalus (3.9f1): where a window is on the screen (x, y, w, h), as the desktop lays it out now
 	bool				ScreenRectOf( const char* name, idVec4& out );
+	// Daedalus (3.9f2): the windows the gamepad can move to that it never reaches from where its focus starts
+	void				PadUnreachable( idStrList& out );
+	// Daedalus (3.9f2): the window whose onAction ran last ("" when none since the last take)
+	static idStr		TakePressed();
 	bool				IsPadFocusable() const;
 	idVec4				PadRect() const		// where it is on the screen (x, y, w, h), as the last CalcRects left it
 	{

@@ -463,6 +463,12 @@ bool idGuiScript::Parse( idTokenParser* src )
 	if( handler && ( parms.Num() < commandList[i].mMinParms || parms.Num() > commandList[i].mMaxParms ) )
 	{
 		src->Error( "incorrect number of parameters for script %s", commandList[i].name );
+		// Daedalus: too few is left out (a "set ;" crashed in FixupParms, reading parms[0]); too many
+		// still runs, as DOOM 3 does
+		if( parms.Num() < commandList[i].mMinParms )
+		{
+			handler = NULL;
+		}
 	}
 	//
 
