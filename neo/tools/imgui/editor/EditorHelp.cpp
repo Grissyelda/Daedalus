@@ -298,6 +298,19 @@ bool PageExists( const char* page )
 	return FindPage( page ) != NULL;
 }
 
+void List( idList<entry_t>& entries )
+{
+	FindPage( "" );		// reads the pages if nothing has yet
+	for( int i = 0; i < pages.Num(); i++ )
+	{
+		entry_t& e = entries.Alloc();
+		e.id = pages[i].id;
+		e.title = pages[i].title;
+		e.plain = pages[i].plain;
+		e.lesson = pages[i].lesson;
+	}
+}
+
 bool& Visible()
 {
 	return visible;

@@ -47,6 +47,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 
 extern idCVar com_showFPS;
 extern idCVar editor_budget;
+#include "EditorFind.h"
 #include "EditorHelp.h"
 #include "EditorView.h"
 #include "EditorShapes.h"
@@ -1873,6 +1874,7 @@ static void EditorMoveCorner_f( const idCmdArgs& args )
 
 static void SetTool( gizmoMode_t mode );
 static void SetMode( editMode_t mode );
+static void CollectFind( idList<Find::item_t>& out );
 static void DragOut( int shape, const char* classname );
 static void PlaceThing( const char* classname );
 
@@ -7673,7 +7675,7 @@ static const modeInfo_t modeInfo[MODE_COUNT] =
 {
 	{ ICON_MODE_BUILD,	"Build",	"Draw, shape, cut and arrange the level's brushes (1)" },
 	{ ICON_MODE_PAINT,	"Paint",	"Put materials on surfaces (2)" },
-	{ ICON_MODE_LOGIC,	"Logic",	"Make things do things: doors, the player start, and later rule cards (3)" },
+	{ ICON_MODE_LOGIC,	"Logic",	"Make things do things: doors, triggers, timers and rule cards (3)" },
 	{ ICON_MODE_LIGHT,	"Light",	"Add and set up lights (4)" },
 	{ ICON_MODE_KITS,	"Kits",		"Ready-made pieces to drop into the level (5)" },
 };
@@ -10159,6 +10161,14 @@ bool IsPlayingLevel()
 	return IsEditorMode() && IsPlaying();
 }
 
+// the selected thing's When/Do cards
+static void ShowRules()
+{
+	showInspector = true;
+	ImGui::SetWindowFocus( WINDOW_INSPECTOR );
+	UI::Highlight( "rules", 4.0f );
+}
+
 static void DrawLogicTiles()
 {
 	// level brushes can be turned into things that move or act
@@ -10263,7 +10273,11 @@ static void DrawLogicTiles()
 	}
 	DragOut( -1, "info_player_start" );
 	ImGui::SameLine();
-	UI::ToolTile( "rules", ICON_CARDS, "Rules", false, "Rule cards: \"When the player walks in, Do open the door\". Coming in Phase 3.", false, dockTile );
+	const bool thing = document.SelectedEntity() != NULL && document.selection.Primary().entity > 0;
+	if( UI::ToolTile( "rules", ICON_CARDS, "Rules", false, va( "Rule cards: \"When the player walks in, Do open the door\". They're in the Inspector, for the selected thing.%s", thing ? "" : "\n\nSelect a thing first, such as a button or a trigger." ), thing, dockTile ) )
+	{
+		ShowRules();
+	}
 }
 
 static void DrawLightTiles()
@@ -10961,9 +10975,28 @@ static void DrawViewOverlay()
 	Help::DrawLessonStrip( ImVec2( central->Pos.x + central->Size.x, central->Pos.y ) );
 }
 
+// the level, with the piece being edited
+static void SaveLevel()
+{
+	if( IsEditingPiece() )
+	{
+		FinishPieceEdit( PIECE_SAVE_ALL );	// saving keeps the piece too
+	}
+	if( document.Save() )
+	{
+		Status( "Saved" );
+	}
+	mapListDirty = true;
+}
+
 static void HandleShortcuts()
 {
 	ImGuiIO& io = ImGui::GetIO();
+	if( io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed( ImGuiKey_K, false ) )
+	{
+		Find::Open();		// from anywhere, typing or not
+		return;
+	}
 	if( io.WantTextInput || ImGui::IsMouseDown( ImGuiMouseButton_Right ) || Script::HasFocus() || Gui::HasFocus() )
 	{
 		return;
@@ -11001,15 +11034,7 @@ static void HandleShortcuts()
 	}
 	else if( io.KeyCtrl && ImGui::IsKeyPressed( ImGuiKey_S, false ) )
 	{
-		if( IsEditingPiece() )
-		{
-			FinishPieceEdit( PIECE_SAVE_ALL );	// saving keeps the piece too
-		}
-		if( document.Save() )
-		{
-			Status( "Saved" );
-		}
-		mapListDirty = true;
+		SaveLevel();
 	}
 	else if( GraphView::HasFocus() )
 	{
@@ -15154,6 +15179,7 @@ static void RegisterProblemCommands()
 	cmdSystem->AddCommand( "editorScriptBreak", EditorScriptBreak_f, CMD_FL_SYSTEM, "a breakpoint on or off: line [file]" );
 	cmdSystem->AddCommand( "editorScriptDebug", EditorScriptDebug_f, CMD_FL_SYSTEM, "prints where a stopped script is, its call stack and values" );
 	cmdSystem->AddCommand( "editorScriptAwait", EditorScriptAwait_f, CMD_FL_SYSTEM, "holds the commands after it until a script stops, or some seconds pass" );
+	Find::Init( CollectFind, Status );
 	cmdSystem->AddCommand( "editorAutosave", EditorAutosave_f, CMD_FL_SYSTEM, "copies unsaved work into the autosave folder now, and lists what could be brought back" );
 	cmdSystem->AddCommand( "editorRecover", EditorRecover_f, CMD_FL_SYSTEM, "brings back a file's unsaved work: editorRecover maps/<level>.map" );
 	cmdSystem->AddCommand( "editorScriptStep", EditorScriptStep_f, CMD_FL_SYSTEM, "lets a stopped script go: run, into, over or out" );
@@ -15174,6 +15200,351 @@ static void RegisterProblemCommands()
 void DrawWorld()
 {
 	view.Draw( document );
+}
+
+/*
+-------------------------------------------------------------------------------
+	Find anything: what there is to find (EditorFind.h)
+-------------------------------------------------------------------------------
+*/
+
+static Find::item_t& FindAdd( idList<Find::item_t>& out, const char* kind, const char* icon, const char* label, const char* words, int weight, void ( *run )( const char* arg ), const char* arg = "" )
+{
+	Find::item_t& item = out.Alloc();
+	item.kind = kind;
+	item.icon = icon;
+	item.label = label;
+	item.words = words;
+	item.weight = weight;
+	item.run = run;
+	item.arg = arg;
+	return item;
+}
+
+// a panel's window, shown and brought to the front of its tabs
+static void ShowPanel( const char* window, bool& shown )
+{
+	shown = true;
+	ImGui::SetWindowFocus( window );
+}
+
+struct findCommand_t
+{
+	const char* 	kind;
+	const char* 	icon;
+	const char* 	label;
+	const char* 	words;
+	const char* 	key;
+	const char* 	needs;		// "level", "selection", "brushes", "undo", "redo" or ""
+	void			( *run )( const char* arg );
+	bool			starter;
+};
+
+static const findCommand_t findCommands[] =
+{
+	{ "File", ICON_NEW, "New level", "map create start blank", "", "", []( const char* ) { openNewMapPopup = true; }, true },
+	{ "File", ICON_SAVE, "Save", "keep write", "Ctrl+S", "level", []( const char* ) { SaveLevel(); }, false },
+	{ "File", ICON_SAVE, "Save as", "copy rename level map", "", "level", []( const char* ) { openSaveAsPopup = true; }, false },
+	{ "File", ICON_BUILD, "Build", "compile dmap bake make playable", "Ctrl+B", "level", []( const char* ) { BuildDocument(); }, false },
+	{ "File", ICON_PLAY, "Play", "test run try start game", "F5", "level", []( const char* ) { PlayDocument(); }, true },
+	{ "File", ICON_PROJECT, "New project", "game create mod start", "", "", []( const char* ) { openNewProjectPopup = true; }, false },
+	{ "File", ICON_OPEN, "Open project", "game mod load switch", "", "", []( const char* ) { openProjectPopup = true; }, false },
+	{ "File", ICON_OPEN, "Bring in a model", "import blender mesh glb gltf fbx obj", "", "level", []( const char* ) { modelImportRequest = true; }, false },
+	{ "File", ICON_PLUS, "New material", "texture picture surface create import", "", "", []( const char* ) { RequestNewMaterial(); }, false },
+
+	{ "Edit", ICON_UNDO, "Undo", "back mistake revert", "Ctrl+Z", "undo", []( const char* ) { document.Undo(); }, false },
+	{ "Edit", ICON_REDO, "Redo", "again forward", "Ctrl+Y", "redo", []( const char* ) { document.Redo(); }, false },
+	{ "Edit", ICON_DUPLICATE, "Duplicate", "copy clone paste repeat", "Ctrl+D", "selection", []( const char* ) { document.DuplicateSelection( idVec3( GridSize() * 4.0f, GridSize() * 4.0f, 0.0f ) ); }, false },
+	{ "Edit", ICON_DELETE, "Delete", "remove erase", "Del", "selection", []( const char* ) { document.DeleteSelection(); }, false },
+	{ "Edit", ICON_SELECT, "Select none", "deselect clear unselect", "Esc", "selection", []( const char* ) { document.selection.Clear(); }, false },
+	{ "Edit", ICON_TURN_LEFT, "Turn left 90", "rotate spin degrees", ",", "selection", []( const char* ) { TurnSelection( 90.0f ); }, false },
+	{ "Edit", ICON_TURN_RIGHT, "Turn right 90", "rotate spin degrees", ".", "selection", []( const char* ) { TurnSelection( -90.0f ); }, false },
+	{ "Edit", ICON_CARVE, "Carve", "subtract hole cut csg brush", "", "brushes", []( const char* ) { document.SubtractSelection(); }, false },
+	{ "Edit", ICON_LAYERS_AREAS, "Make a portal", "visportal doorway area performance optimise vis", "", "brushes", []( const char* ) { MakePortal(); }, false },
+	{ "Edit", ICON_CARDS, "Add rules to the selected thing", "when do logic cards trigger event behaviour happen", "", "thing", []( const char* ) { ShowRules(); }, false },
+
+	{ "View", ICON_FOCUS, "Frame the selection", "focus zoom look at camera find", "F", "selection", []( const char* ) { FocusSelection(); }, false },
+	{ "View", ICON_TOP_VIEW, "Top view", "plan 2d map orthographic above", "T", "level", []( const char* ) { TogglePlanView(); }, false },
+	{ "View", ICON_WIREFRAME, "Brush outlines", "wireframe lines edges", "", "", []( const char* ) { view.wireframe = !view.wireframe; }, false },
+	{ "View", ICON_DETACH, "Every link", "target bind connection arrows lines", "", "", []( const char* ) { view.showLinks = !view.showLinks; }, false },
+	{ "View", ICON_EYE, "Tool surfaces", "caulk clip portal nodraw invisible hide show", "", "", []( const char* ) { editor_toolSurfaces.SetBool( !editor_toolSurfaces.GetBool() ); }, false },
+	{ "View", ICON_EYE, "Trigger zones", "hide show area volume", "", "", []( const char* ) { editor_triggerSurfaces.SetBool( !editor_triggerSurfaces.GetBool() ); }, false },
+	{ "View", ICON_GRID, "Floor grid", "hide show lines", "", "", []( const char* ) { view.showGrid = !view.showGrid; }, false },
+	{ "View", ICON_BUILD, "Tools as a panel", "dock toolbar build bar move", "", "", []( const char* ) { editor_toolsPanel.SetBool( !editor_toolsPanel.GetBool() ); }, false },
+	{ "View", ICON_FIT, "Reset layout", "panels windows lost missing default workspace", "", "", []( const char* ) { showOutliner = showInspector = showContentBrowser = showProblems = true; requestLayoutReset = true; }, false },
+
+	{ "Setting", ICON_SETTINGS, "Level settings", "worldspawn fill light brightness music gravity sky name ambient dark", "", "level", []( const char* ) { document.selection.Set( Selection( 0 ) ); ShowPanel( WINDOW_INSPECTOR, showInspector ); }, true },
+	{ "Setting", ICON_SNAP, "Snap to grid", "align on off", "", "", []( const char* ) { editor_snap.SetBool( !editor_snap.GetBool() ); Status( editor_snap.GetBool() ? "Snapping to the grid." : "Not snapping to the grid." ); }, false },
+	{ "Setting", ICON_LOCK, "Texture lock", "keep pictures stay move", "", "", []( const char* ) { document.textureLock = !document.textureLock; Status( document.textureLock ? "Textures stay put on surfaces that move." : "Textures slide when surfaces move." ); }, false },
+	{ "Setting", ICON_PLAYER, "Play from the player start", "begin spawn where", "", "", []( const char* ) { editor_playFrom.SetInteger( 0 ); Status( "Play starts at the player start." ); }, false },
+	{ "Setting", ICON_EYE, "Play from here", "camera begin spawn where", "", "", []( const char* ) { editor_playFrom.SetInteger( 1 ); Status( "Play starts where the camera is." ); }, false },
+
+	{ "Panel", ICON_OUTLINER, "Outliner", "list tree hierarchy things entities", "", "", []( const char* ) { ShowPanel( WINDOW_OUTLINER, showOutliner ); }, false },
+	{ "Panel", ICON_INSPECTOR, "Inspector", "properties details keys values settings", "", "", []( const char* ) { ShowPanel( WINDOW_INSPECTOR, showInspector ); }, false },
+	{ "Panel", ICON_CONTENT, "Content", "assets browser files levels library", "", "", []( const char* ) { ShowPanel( WINDOW_CONTENT_BROWSER, showContentBrowser ); }, false },
+	{ "Panel", ICON_PROBLEMS, "Problems", "errors warnings leak check wrong broken", "", "", []( const char* ) { ShowPanel( WINDOW_PROBLEMS, showProblems ); }, true },
+	{ "Panel", ICON_MODE_LOGIC, "Play log", "events history debug happened", "", "", []( const char* ) { ShowPanel( WINDOW_PLAY_LOG, showPlayLog ); }, false },
+	{ "Panel", ICON_SPARKLES, "Performance", "fps slow speed frame profiler lag", "", "", []( const char* ) { ShowPanel( WINDOW_PERFORMANCE, showPerformance ); }, false },
+	{ "Panel", ICON_MODE_LOGIC, "Graph", "nodes visual scripting blueprint", "", "", []( const char* ) { ShowPanel( WINDOW_GRAPH, showGraph ); }, false },
+	{ "Panel", ICON_ADVANCED, "Script", "code program debugger breakpoint", "", "", []( const char* ) { ShowPanel( WINDOW_SCRIPT, showScriptPanel ); }, false },
+	{ "Panel", ICON_GRID, "GUI", "hud menu screen interface ui button health bar", "", "", []( const char* ) { ShowGuiPanel(); }, false },
+	{ "Panel", ICON_MATERIAL, "Material", "texture shiny rough colour surface look", "", "", []( const char* ) { ShowPanel( WINDOW_MATERIAL, showMaterialPanel ); }, false },
+	{ "Panel", ICON_PLAY, "Your games", "doom 3 quake prey steam gog bfg mod library", "", "", []( const char* ) { OpenGames(); }, false },
+
+	{ "Help", ICON_HELP, "Help", "manual guide documentation how", "F1", "", []( const char* ) { Help::Open( NULL ); }, false },
+	{ "Help", ICON_SPARKLES, "Welcome", "start intro first", "", "", []( const char* ) { showWelcome = true; }, false },
+	{ "Help", ICON_KEYBOARD, "About Daedalus and controls", "version keys shortcuts keyboard credits licence", "", "", []( const char* ) { showAbout = true; }, false },
+};
+
+// why it can't be done now, or NULL
+static const char* FindCant( const char* needs )
+{
+	if( needs[0] == '\0' )
+	{
+		return NULL;
+	}
+	if( !document.IsOpen() )
+	{
+		return "Open a level first.";
+	}
+	const idStr need = needs;
+	if( need == "selection" && document.selection.IsEmpty() )
+	{
+		return "Select something first.";
+	}
+	if( need == "thing" && ( document.SelectedEntity() == NULL || document.selection.Primary().entity <= 0 ) )
+	{
+		return "Select a thing first, such as a button or a trigger.";
+	}
+	if( need == "brushes" )
+	{
+		idList<Selection> brushes;
+		document.SelectedBrushes( brushes );
+		return brushes.Num() > 0 ? NULL : "Select a brush first.";
+	}
+	if( need == "undo" && !document.CanUndo() )
+	{
+		return "There's nothing to undo.";
+	}
+	if( need == "redo" && !document.CanRedo() )
+	{
+		return "There's nothing to redo.";
+	}
+	return NULL;
+}
+
+// a kind of thing made of brushes takes the selected ones; any other goes in the middle of the view
+static void FindPlaceThing( const char* name )
+{
+	const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->FindType( DECL_ENTITYDEF, name, false ) );
+	if( def == NULL )
+	{
+		return;
+	}
+	if( !IsBrushThing( def ) )
+	{
+		PlaceThing( name );
+		Status( va( "Added: %s.", ThingLabel( def ) ) );
+	}
+	else if( document.GroupSelection( name ) >= 0 )
+	{
+		Status( va( "Made the selected brushes: %s.", ThingLabel( def ) ) );
+	}
+}
+
+static void FindAddThing( idList<Find::item_t>& out, const idDeclEntityDef* def, const char* cant )
+{
+	// the ones a newcomer sees on the build bar first, then the game's hundreds
+	const bool featured = def->dict.GetString( "editor_label" )[0] != '\0' || IsFeaturedBrushThing( def );
+	Find::item_t& item = FindAdd( out, "Add", ThingIcon( def ), ThingLabel( def ), "place ", featured ? 90 : 20, FindPlaceThing, def->GetName() );
+	item.words += def->GetName();
+	item.text = def->dict.GetString( "editor_usage" );
+	item.cant = cant;
+}
+
+static void CollectFind( idList<Find::item_t>& out )
+{
+	for( int i = 0; i < ( int )( sizeof( findCommands ) / sizeof( findCommands[0] ) ); i++ )
+	{
+		const findCommand_t& c = findCommands[i];
+		Find::item_t& item = FindAdd( out, c.kind, c.icon, c.label, c.words, 60, c.run );
+		item.key = c.key;
+		item.starter = c.starter;
+		item.cant = FindCant( c.needs );
+	}
+
+	// tools and shapes glow on the build bar when they're picked here, so next time you know where they are
+	static const char* const toolWords[GIZMO_COUNT] = { "translate drag slide position", "rotate spin angle", "scale stretch size bigger smaller", "clip split slice half", "vertex edit points shape", "brush create wall floor", "texture material surface" };
+	const char* const noLevel = document.IsOpen() ? NULL : "Open a level first.";
+	for( int i = 0; i < NUM_TOOLS; i++ )
+	{
+		Find::item_t& item = FindAdd( out, "Tool", toolInfo[i].icon, toolInfo[i].label, toolWords[ toolInfo[i].mode ], 70, []( const char* arg )
+		{
+			const toolInfo_t& tool = toolInfo[ atoi( arg ) ];
+			if( tool.mode != GIZMO_PAINT )
+			{
+				ShowMeFor( va( "build/%s", tool.label ), 2.0f );
+			}
+			SetTool( tool.mode );
+			Status( tool.tip );
+		}, va( "%d", i ) );
+		item.text = toolInfo[i].tip;
+		item.key = toolInfo[i].key;
+		item.cant = noLevel;
+		item.starter = toolInfo[i].mode == GIZMO_BRUSH;
+	}
+	for( int i = 0; i < SHAPE_COUNT; i++ )
+	{
+		Find::item_t& item = FindAdd( out, "Shape", ShapeIsCurve( i ) ? ICON_PATCH : ICON_SHAPE_BOX, ShapeName( ( shapeType_t )i ), ShapeIsCurve( i ) ? "draw make add curve patch round smooth bend" : "draw make add brush wall", 65, []( const char* arg )
+		{
+			const int shape = atoi( arg );
+			ShowMeFor( ShapeIsCurve( shape ) ? "build/curve" : va( "build/%s", ShapeName( ( shapeType_t )shape ) ), 2.0f );
+			drawShape = shape;
+			SetTool( GIZMO_BRUSH );
+			Status( va( "Drag in the view to draw: %s.", ShapeName( ( shapeType_t )shape ) ) );
+		}, va( "%d", i ) );
+		item.text = ShapeHelp( ( shapeType_t )i );
+		item.cant = noLevel;
+	}
+	for( int i = 0; i < ( int )( sizeof( lightPresets ) / sizeof( lightPresets[0] ) ); i++ )
+	{
+		Find::item_t& item = FindAdd( out, "Add", ICON_LIGHT, va( "%s light", lightPresets[i].label ), "add make lamp bright", 55, []( const char* arg )
+		{
+			ShowMeFor( va( "light/%s", lightPresets[ atoi( arg ) ].label ), 2.0f );
+			PlaceLight( lightPresets[ atoi( arg ) ], PlacementPoint() );
+		}, va( "%d", i ) );
+		item.text = lightPresets[i].tip;
+		item.cant = noLevel;
+	}
+
+	// settings with a few values
+	static const char* const gridSizes[] = { "1", "2", "4", "8", "16", "32", "64", "128", "256" };
+	for( int i = 0; i < 9; i++ )
+	{
+		FindAdd( out, "Setting", ICON_GRID, va( "Grid size %s", gridSizes[i] ), "snap units spacing", 10, []( const char* arg )
+		{
+			editor_gridSize.SetInteger( atoi( arg ) );
+			Status( va( "The grid is %s.", arg ) );
+		}, gridSizes[i] );
+	}
+	for( int i = 0; i < 3; i++ )
+	{
+		FindAdd( out, "Setting", ICON_LAYERS_AREAS, va( "Show %s", UI::DepthName( i ) ), "depth more less advanced simple beginner everything", 20, []( const char* arg )
+		{
+			cmdSystem->BufferCommandText( CMD_EXEC_NOW, va( "editorDepth %s\n", arg ) );
+		}, UI::DepthName( i ) );
+	}
+
+	// what's in the level: goes to it
+	const idMapFile* map = document.Map();
+	for( int i = 1; map != NULL && i < map->GetNumEntities(); i++ )
+	{
+		const idDict& keys = map->GetEntity( i )->epairs;
+		const char* classname = keys.GetString( "classname" );
+		const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->FindType( DECL_ENTITYDEF, classname, false ) );
+		Find::item_t& item = FindAdd( out, "In this level", def != NULL ? ThingIcon( def ) : ICON_ENTITY, keys.GetString( "name", classname ), def != NULL ? ThingLabel( def ) : "", 40, []( const char* arg )
+		{
+			const idMapFile* level = document.Map();
+			for( int e = 1; level != NULL && e < level->GetNumEntities(); e++ )
+			{
+				if( idStr::Icmp( level->GetEntity( e )->epairs.GetString( "name" ), arg ) == 0 )
+				{
+					document.selection.Set( Selection( e ) );
+					FocusSelection();
+					Status( va( "Selected %s.", arg ) );
+					return;
+				}
+			}
+		}, keys.GetString( "name" ) );
+		item.words += va( " %s", classname );
+	}
+
+	// kinds of things to add
+	idList<Selection> brushes;
+	document.SelectedBrushes( brushes );
+	bool levelBrushes = brushes.Num() > 0;
+	for( int i = 0; i < document.selection.Num(); i++ )
+	{
+		levelBrushes &= document.selection[i].entity == 0;
+	}
+	const idList<ThingGroup>& groups = ThingGroups();
+	for( int g = 0; g < groups.Num(); g++ )
+	{
+		for( int j = 0; j < groups[g].defs.Num(); j++ )
+		{
+			const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->DeclByIndex( DECL_ENTITYDEF, groups[g].defs[j], false ) );
+			if( def == NULL )
+			{
+				continue;
+			}
+			FindAddThing( out, def, noLevel );
+		}
+	}
+	// those made from brushes: doors, triggers, movers
+	const int defs = declManager->GetNumDecls( DECL_ENTITYDEF );
+	for( int i = 0; i < defs; i++ )
+	{
+		const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->DeclByIndex( DECL_ENTITYDEF, i, true ) );
+		if( def != NULL && IsBrushThing( def ) )
+		{
+			FindAddThing( out, def, noLevel != NULL ? noLevel : levelBrushes ? NULL : "Draw a brush in its shape and select it first: this is made from brushes." );
+		}
+	}
+
+	// the project's own
+	if( mapListDirty )
+	{
+		RefreshMapList();
+	}
+	for( int i = 0; i < mapList.Num(); i++ )
+	{
+		FindAdd( out, "Level", ICON_MAP_FILE, mapList[i], "open map", 35, OpenMap, mapList[i] );
+	}
+	for( int i = 0; i < pieceNames.Num(); i++ )
+	{
+		FindAdd( out, "Piece", ICON_MODE_KITS, pieceNames[i], "add place prefab kit", 35, []( const char* arg )
+		{
+			PlacePiece( arg, PlacementPoint() );
+		}, pieceNames[i] ).cant = noLevel;
+	}
+	const idList<Import::model_t>& models = Import::Models();
+	for( int i = 0; i < models.Num(); i++ )
+	{
+		FindAdd( out, "Model", ICON_SHAPE_BOX, models[i].name, "add place mesh", 35, []( const char* arg )
+		{
+			PlaceModel( arg, PlacementPoint() );
+		}, models[i].name ).cant = noLevel;
+	}
+	const idList<Sounds::sound_t>& sounds = Sounds::List();
+	for( int i = 0; i < sounds.Num(); i++ )
+	{
+		FindAdd( out, "Sound", ICON_PLAY, sounds[i].name, "add place speaker audio noise", 35, []( const char* arg )
+		{
+			PlaceSound( arg, PlacementPoint() );
+		}, sounds[i].name ).cant = noLevel;
+	}
+	const int count = declManager->GetNumDecls( DECL_MATERIAL );
+	for( int i = 0; i < count; i++ )
+	{
+		const idDecl* decl = declManager->DeclByIndex( DECL_MATERIAL, i, false );
+		if( decl != NULL && MaterialListed( decl->GetName() ) )
+		{
+			FindAdd( out, "Material", ICON_MATERIAL, decl->GetName(), "", 0, []( const char* arg )
+			{
+				currentMaterial = arg;
+				SetMode( MODE_PAINT );
+				Status( va( "Painting with %s.", ShortMaterialName( arg ).c_str() ) );
+			}, decl->GetName() ).cant = noLevel;
+		}
+	}
+
+	idList<Help::entry_t> pages;
+	Help::List( pages );
+	for( int i = 0; i < pages.Num(); i++ )
+	{
+		Find::item_t& item = FindAdd( out, pages[i].lesson ? "Lesson" : "Help", pages[i].lesson ? ICON_LESSONS : ICON_BOOK, pages[i].title, pages[i].lesson ? "learn tutorial" : "", 30, Help::Open, pages[i].id );
+		item.text = pages[i].plain;
+	}
 }
 
 void DrawMainMenuBar()
@@ -15233,15 +15604,7 @@ void DrawMainMenuBar()
 		}
 		if( ImGui::MenuItem( ICON_SAVE "  Save", "Ctrl+S", false, document.IsOpen() ) )
 		{
-			if( IsEditingPiece() )
-			{
-				FinishPieceEdit( PIECE_SAVE_ALL );
-			}
-			if( document.Save() )
-			{
-				Status( "Saved" );
-			}
-			mapListDirty = true;
+			SaveLevel();
 		}
 		if( ImGui::MenuItem( ICON_BUILD "  Build", "Ctrl+B", false, document.IsOpen() ) )
 		{
@@ -15350,6 +15713,10 @@ void DrawMainMenuBar()
 		}
 		ImGui::MenuItem( ICON_LOCK "  Texture lock", NULL, &document.textureLock );
 		ImGui::Separator();
+		if( ImGui::MenuItem( ICON_SEARCH "  Find anything...", "Ctrl+K" ) )
+		{
+			Find::Open();
+		}
 		bool snap = editor_snap.GetBool();
 		if( ImGui::MenuItem( ICON_SNAP "  Snap to grid", NULL, &snap ) )
 		{
@@ -15447,6 +15814,15 @@ void DrawMainMenuBar()
 	{
 		Status( va( "Showing %s: %s", UI::DepthName( UI::Depth() ), UI::Depth() == 0 ? "just what you need to make things." : UI::Depth() == 1 ? "the settings behind things, folded." : "everything, open." ) );
 		Help::Event( va( "depth.%d", UI::Depth() ) );
+	}
+
+	if( !playing || paused )
+	{
+		ImGui::SameLine( 0.0f, 8.0f * UI::Scale() );
+		if( UI::IconButton( "find", ICON_SEARCH, "Find anything (Ctrl+K): a tool, a thing, a setting, how to do something" ) )
+		{
+			Find::Open();
+		}
 	}
 
 	// Play / Stop sits in the middle of the bar, like other editors
@@ -15851,6 +16227,7 @@ void Draw( unsigned int mainDockSpaceId )
 	DrawPlayErrorsDialog();
 	DrawUpgradeDialog();
 	DrawRecoverDialog();
+	Find::Draw();
 	UI::DrawHighlights();
 	DrawOpenProjectDialog();
 	DrawMapNameDialog( "Save Map As", openSaveAsPopup, false );

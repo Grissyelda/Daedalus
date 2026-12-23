@@ -21,4 +21,5 @@
 - `F5` play (or carry on), `Esc` pause, `F10` stop
 
 ### Help
+- `Ctrl+K` [finds anything](basics/find)
 - `F1` opens and closes this panel

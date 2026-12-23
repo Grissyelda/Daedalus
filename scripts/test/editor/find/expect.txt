@@ -1,0 +1,20 @@
+# other people's words for a tool, and why something can't be done yet
+find 1: [Tool] Turn
+find 1: [Edit] Carve  - Select a brush first.
+# a question in plain words
+find 1: [Add] Door  - Draw a brush in its shape and select it first
+find 2: [Help] Doors
+find 1: [Add] Trigger zone
+find 1: [Setting] Level settings
+find 'zzqqx': 0 found
+# it goes there, and does it
+find 1: [In this level] light_entry
+find 1: [Edit] Duplicate
+find: done
+find: not done
+find 1: [Setting] Grid size 32
+find 1: [Tool] Cut
+find 1: [Level] testmaps/test_room
+!Unknown command 'editor
+!signal caught
+!Sys_Error

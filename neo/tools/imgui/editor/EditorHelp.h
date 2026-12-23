@@ -68,6 +68,14 @@ extern const char* WINDOW_HELP;
 bool&		Visible();							// the Help panel is open
 void		Open( const char* page );			// opens the panel on a page (NULL: the contents)
 bool		PageExists( const char* page );
+struct entry_t
+{
+	const char*	id;
+	const char*	title;
+	const char*	plain;		// the page's text in lower case
+	bool		lesson;
+};
+void		List( idList<entry_t>& entries );	// every page, for Find anything (good until Reload)
 void		Reload();							// read the pages again (a project was opened)
 
 // the panel; call every frame while Visible()
