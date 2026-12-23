@@ -9,6 +9,8 @@ Daedalus: GUI widgets of your own (3.9e1). See EditorGuiWidgets.h
 #include "precompiled.h"
 #pragma hdrstop
 
+#if defined( DAEDALUS_EDITOR )
+
 #include "EditorGuiWidgets.h"
 #include "../../../ui/UserInterface.h"
 
@@ -354,7 +356,7 @@ idStr EntryWords( const char* entry )
 	{
 		what = va( "its %s look", what.c_str() + 6 );
 	}
-	return owner.Length() ? va( "%s's %s", owner.c_str(), what.c_str() ) : what;
+	return owner.Length() ? idStr( va( "%s's %s", owner.c_str(), what.c_str() ) ) : what;
 }
 
 static bool WriteOverrides( GuiDoc::doc_t& doc, int copy, const idStrList& entries )
@@ -1117,3 +1119,5 @@ bool Unlink( GuiDoc::doc_t& doc, int copy )
 
 }
 }
+
+#endif

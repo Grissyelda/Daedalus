@@ -58,10 +58,6 @@ jobs:
       - name: Smoke test
         run: bash scripts/ci/smoke_test.sh build/${{ matrix.preset }}/Daedalus
 
-      - name: Editor tests
-        if: matrix.preset == 'linux-release'
-        run: bash scripts/test/run_editor_tests.sh build/${{ matrix.preset }}/Daedalus
-
       - name: Package
         run: |
           mkdir -p package/Daedalus
@@ -84,6 +80,35 @@ jobs:
           name: Daedalus-${{ matrix.preset }}
           path: package
           retention-days: 14
+
+  # the editor tests draw in software (slow), so they run side by side on the build made above
+  editor-tests:
+    name: Editor tests (${{ matrix.part }} of 6)
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ 1, 2, 3, 4, 5, 6 ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libsdl2-dev libopenal-dev libvulkan-dev zlib1g-dev libncurses-dev xvfb mesa-vulkan-drivers vorbis-tools
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Daedalus-linux-release
+          path: package
+
+      - name: Editor tests
+        run: |
+          chmod +x package/Daedalus/Daedalus package/Daedalus/rbdmap
+          SHARD=${{ matrix.part }}/6 bash scripts/test/run_editor_tests.sh package/Daedalus/Daedalus
 
   windows:
     name: Windows (${{ matrix.preset }})

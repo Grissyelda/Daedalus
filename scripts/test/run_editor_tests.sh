@@ -11,7 +11,7 @@
 #                 (e.g. +dmap and +map of a level the first run saved)
 #   game.expect   what that second run's log must contain, as expect.txt
 #
-# usage: run_editor_tests.sh <path-to-binary> [test ...]
+# usage: [SHARD=1/6] run_editor_tests.sh <path-to-binary> [test ...]
 # Needs: Xvfb, a Vulkan driver (Mesa's lavapipe works without a GPU), python3.
 
 set -uo pipefail
@@ -23,6 +23,19 @@ REPO="$(cd "$HERE/../.." && pwd)"
 TESTS=("$@")
 if [ ${#TESTS[@]} -eq 0 ]; then
 	for d in "$HERE"/editor/*/; do TESTS+=("$(basename "$d")"); done
+fi
+# SHARD=2/6: only the second of six parts, for CI jobs side by side. The longest tests are dealt out
+# first (they take minutes in software), then the rest in turn, so the parts take about as long
+if [ -n "${SHARD:-}" ]; then
+	part="${SHARD%/*}" parts="${SHARD#*/}"
+	LONG="debugger guimake graphs script guidebug ragdoll pickups rules guistyles guimasks guilooks kit areas guianims"
+	ordered=()
+	for t in $LONG; do for n in "${TESTS[@]}"; do [ "$n" = "$t" ] && ordered+=("$n"); done; done
+	for n in "${TESTS[@]}"; do case " $LONG " in *" $n "*) ;; *) ordered+=("$n") ;; esac; done
+	TESTS=()
+	for i in "${!ordered[@]}"; do [ $((i % parts + 1)) -eq "$part" ] && TESTS+=("${ordered[$i]}"); done
+	echo "part $SHARD: ${TESTS[*]}"
+	[ -n "${LIST_ONLY:-}" ] && exit 0
 fi
 
 if [ -z "${DISPLAY:-}" ]; then
@@ -59,6 +72,7 @@ for name in "${TESTS[@]}"; do
 	fi
 	sed "s|@ASSETS@|$ASSETS|g" "$dir/test.cfg" > "$WORK/content/editortest.cfg"
 
+	start=$SECONDS
 	LOG="$WORK/editor.log"
 	timeout -s KILL 900 "$BIN" \
 		+set fs_basepath "$WORK" +set fs_savepath "$WORK/save" \
@@ -84,7 +98,7 @@ for name in "${TESTS[@]}"; do
 	fi
 
 	if [ "$ok" -eq 1 ]; then
-		echo "PASS $name"
+		echo "PASS $name ($((SECONDS - start))s)"
 		[ -n "${KEEP:-}" ] || rm -rf "$WORK"	# KEEP=1 keeps the logs of passing tests too
 	else
 		echo "FAIL $name (log: $LOG)"

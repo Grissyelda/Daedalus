@@ -353,7 +353,8 @@ LONG WINAPI MainWndProc( HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam )
 			soundSystem->SetMute( !win32.activeApp );
 			// DG: set com_pause so game pauses when focus is lost
 			// and continues when focus is regained
-			cvarSystem->SetCVarBool( "com_pause", !win32.activeApp );
+			// Daedalus: but not a window that's meant to run in the background (tests)
+			cvarSystem->SetCVarBool( "com_pause", !win32.activeApp && !cvarSystem->GetCVarBool( "win_background" ) );
 			cvarSystem->SetCVarBool( "com_activeApp", win32.activeApp );
 			// DG end
 
