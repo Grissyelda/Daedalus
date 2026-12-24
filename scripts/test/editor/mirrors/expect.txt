@@ -8,8 +8,9 @@ gone: problem: warning screen_no_camera [screen_b] screen_b shows what the camer
 put_right: problems: 0 errors, 0 warnings, 0 notes
 # the editor's view shows them as the game does
 editing: 2 live pictures
-rule tick: Change the camera of screen_b: nothing [rule1] builds into target_setkeyval tick_rule1
-rule tick: Change the camera of screen_b: cam_a after 5 s [rule2] builds into trigger_relay tick_rule2_after (5 s), then target_setkeyval tick_rule2
+rule go_dark: Change the camera of screen_b: nothing [rule1] builds into target_setkeyval go_dark_rule1
+rule go_a: Change the camera of screen_b: cam_a [rule1] builds into target_setkeyval go_a_rule1
+rule go_later: Change the camera of screen_b: cam_b after 5 s [rule1] builds into trigger_relay go_later_rule1_after (5 s), then target_setkeyval go_later_rule1
 # in play
 first: 2 live pictures
 one_off: 1 live pictures
