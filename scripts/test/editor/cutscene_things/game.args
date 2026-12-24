@@ -1,0 +1,1 @@
++set g_playLog 1 +map testmaps/things_test +wait 40 +saveGame cut +wait 10 +loadGame cut +wait 30 +echo LOADED +skipCutscene +wait 5 +echo SKIPPED +script things_say();

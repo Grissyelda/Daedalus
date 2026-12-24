@@ -1,5 +1,5 @@
 @order 14
-@alias cards/pda pda pdas email message mail audio log video story objective objectives note read
+@alias cards/pda pda pdas email message mail log video story objective objectives note read daedalus_pda idPDAItem
 # PDAs, messages and objectives
 
 A PDA is something somebody left behind: their messages, and their voice. The player picks it up, and `Tab` opens it. The player has one of their own too, for the messages and objectives you send them.

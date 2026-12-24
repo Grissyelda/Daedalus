@@ -117,6 +117,7 @@ void View::Shutdown()
 
 void View::FreeAll()
 {
+	previewed.Clear();
 	for( int i = 0; i < built.Num(); i++ )
 	{
 		if( world != NULL && built[i].entityDef >= 0 )
@@ -624,6 +625,79 @@ void View::Sync( const Document& doc )
 	}
 	AllocInteractions();
 	chunkPrims.Clear();
+}
+
+void View::Preview( int entity, const idVec3& pivot, const idVec3& moved, const idMat3& turn, const idVec3* color )
+{
+	if( world == NULL || entity <= 0 || entity >= built.Num() )
+	{
+		return;
+	}
+	Built& b = built[entity];
+	int index = -1;
+	for( int i = 0; i < previewed.Num(); i++ )
+	{
+		if( previewed[i].entity == entity )
+		{
+			index = i;
+		}
+	}
+	if( index < 0 )
+	{
+		previewed_t kept;
+		memset( &kept, 0, sizeof( kept ) );
+		kept.entity = entity;
+		if( b.entityDef >= 0 )
+		{
+			kept.re = *world->GetRenderEntity( b.entityDef );
+		}
+		kept.light = b.light;
+		index = previewed.Append( kept );
+	}
+	if( b.entityDef >= 0 )
+	{
+		renderEntity_t re = previewed[index].re;
+		re.origin = ( re.origin - pivot ) * turn + pivot + moved;
+		re.axis = re.axis * turn;
+		world->UpdateEntityDef( b.entityDef, &re );
+	}
+	if( b.isLight )
+	{
+		b.light = previewed[index].light;
+		b.light.origin = ( b.light.origin - pivot ) * turn + pivot + moved;
+		b.light.axis = b.light.axis * turn;
+		if( color != NULL )
+		{
+			b.light.shaderParms[SHADERPARM_RED] = color->x;
+			b.light.shaderParms[SHADERPARM_GREEN] = color->y;
+			b.light.shaderParms[SHADERPARM_BLUE] = color->z;
+		}
+		if( b.lightDef >= 0 )
+		{
+			world->UpdateLightDef( b.lightDef, &b.light );
+		}
+	}
+}
+
+void View::ClearPreview()
+{
+	for( int i = 0; i < previewed.Num(); i++ )
+	{
+		Built& b = built[previewed[i].entity];
+		if( b.entityDef >= 0 )
+		{
+			world->UpdateEntityDef( b.entityDef, &previewed[i].re );
+		}
+		if( b.isLight )
+		{
+			b.light = previewed[i].light;
+			if( b.lightDef >= 0 )
+			{
+				world->UpdateLightDef( b.lightDef, &b.light );
+			}
+		}
+	}
+	previewed.Clear();
 }
 
 // a thing's brushes, light or model in the view

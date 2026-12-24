@@ -1,8 +1,10 @@
 @order 11
-@alias cards/rules rules when do logic
+@alias cards/rules rules when do
 # When / Do
 
 Things that notice something have a **When / Do** card. The When is what they notice; each line under it is one thing to Do.
+
+![A trigger zone is selected: its card on the right sets off a mover, then shows words. The yellow arrow goes to the mover.](pictures/when_do.jpg)
 
 | Thing | When |
 |---|---|

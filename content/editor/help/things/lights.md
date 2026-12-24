@@ -1,5 +1,5 @@
 @order 1
-@alias cards/light
+@alias cards/light light idLight lamp lighting flicker spot
 # Lights
 
 The **Light** tab has lights ready to go: **Small**, **Room**, **Big**, **Warm** and **Cool**. Click one to add it in the middle of the view, or drag it where you want it.

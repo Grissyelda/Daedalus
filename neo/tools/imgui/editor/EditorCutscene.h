@@ -60,6 +60,10 @@ float				TimeForNewDo( const idMapEntity* ent );
 // the panel is gone, or a level was opened: the view is the editor's own again
 void				Leave();
 
+// a thing is being put where it should be at a time, so the level isn't as it's meant to be; and that finished
+bool				Posing();
+void				FinishPose();
+
 void				AddProblems( const idMapFile* map, idList<Problems::problem_t>& out );
 void				RegisterCommands();
 

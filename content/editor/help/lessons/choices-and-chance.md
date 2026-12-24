@@ -1,5 +1,5 @@
 @lesson
-@order 6
+@order 7
 @next lessons/first-hud
 # Choices and chance
 

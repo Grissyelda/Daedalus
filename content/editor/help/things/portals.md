@@ -1,3 +1,4 @@
+@alias func_portal idFuncPortal
 @order 6
 # Areas and portals
 

@@ -819,6 +819,13 @@ Daedalus: black bars above and below, for a picture 2.39 times as wide as it's h
 void idPlayerView::CutsceneBars()
 {
 	const idCamera* camera = gameLocal.GetCamera();
+	idVec4 fade;
+	if( camera != NULL && camera->IsType( idCutscene::Type ) && static_cast<const idCutscene*>( camera )->Fade( fade ) )
+	{
+		renderSystem->SetColor4( fade.x, fade.y, fade.z, fade.w );
+		renderSystem->DrawStretchPic( 0.0f, 0.0f, renderSystem->GetVirtualWidth(), renderSystem->GetVirtualHeight(), 0.0f, 0.0f, 1.0f, 1.0f, declManager->FindMaterial( "_white" ) );
+		renderSystem->SetColor4( 1.0f, 1.0f, 1.0f, 1.0f );
+	}
 	if( camera == NULL || !camera->spawnArgs.GetBool( "bars" ) )
 	{
 		return;

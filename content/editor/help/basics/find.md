@@ -10,4 +10,6 @@ Press `Ctrl+K`, or the magnifying glass at the top, and type what you want in yo
 - **Levels, materials, models, sounds and pieces** in your project.
 - **How to do something:** `how do I make a door` finds the Help pages and lessons about it too.
 
+> In the Help panel itself, the search box takes whole questions as well, and shows the line that answers it.
+
 The up and down arrows move through the list, `Enter` picks and `Esc` closes. A grey row can't be done yet: point at it to see what's needed first. With nothing typed, the box shows what you picked last.

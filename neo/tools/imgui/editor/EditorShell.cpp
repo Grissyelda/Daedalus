@@ -50,6 +50,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 
 extern idCVar com_showFPS;
 extern idCVar editor_budget;
+extern idCVar editor_uiScale;
 #include "EditorFind.h"
 #include "EditorHelp.h"
 #include "EditorView.h"
@@ -2115,6 +2116,10 @@ static void EditorPiecePart_f( const idCmdArgs& args );
 static void EditorListPieces_f( const idCmdArgs& args );
 static void EditorDelete_f( const idCmdArgs& args );
 static void EditorHelp_f( const idCmdArgs& args );
+static void EditorHelpSearch_f( const idCmdArgs& args );
+static void EditorHelpCheck_f( const idCmdArgs& args );
+static void EditorHelpAbout_f( const idCmdArgs& args );
+static void EditorPanel_f( const idCmdArgs& args );
 static void EditorShowMe_f( const idCmdArgs& args );
 static void EditorDuplicate_f( const idCmdArgs& args );
 
@@ -2168,6 +2173,10 @@ static void RegisterCommands()
 	cmdSystem->AddCommand( "editorListPieces", EditorListPieces_f, CMD_FL_SYSTEM, "lists copies of pieces and their overrides" );
 	cmdSystem->AddCommand( "editorDelete", EditorDelete_f, CMD_FL_SYSTEM, "deletes the selection" );
 	cmdSystem->AddCommand( "editorShowMe", EditorShowMe_f, CMD_FL_SYSTEM, "makes a control glow, as a lesson's Show me does: editorShowMe [tab/]control" );
+	cmdSystem->AddCommand( "editorPanel", EditorPanel_f, CMD_FL_SYSTEM, "opens a panel: editorPanel <its name in the View menu>" );
+	cmdSystem->AddCommand( "editorHelpSearch", EditorHelpSearch_f, CMD_FL_SYSTEM, "the Help pages words find, best first: editorHelpSearch <words>" );
+	cmdSystem->AddCommand( "editorHelpCheck", EditorHelpCheck_f, CMD_FL_SYSTEM, "what's wrong in the Help pages: links and pictures that aren't there" );
+	cmdSystem->AddCommand( "editorHelpAbout", EditorHelpAbout_f, CMD_FL_SYSTEM, "the Help pages for what's selected and in hand" );
 	cmdSystem->AddCommand( "editorHelp", EditorHelp_f, CMD_FL_SYSTEM, "opens the Help panel, on a page if given: editorHelp [page]" );
 	cmdSystem->AddCommand( "editorLesson", []( const idCmdArgs& args )
 	{
@@ -2731,13 +2740,34 @@ static void DrawMapNameDialog( const char* title, bool& openRequest, bool isNewM
 ===============================================================================
 */
 
+// the panels beside the view grow and shrink with the text, so as much fits in them as before
+static void ScalePanels( float by )
+{
+	const char* const sides[] = { WINDOW_OUTLINER, WINDOW_INSPECTOR };
+	const float most = ImGui::GetMainViewport()->Size.x * 0.32f;
+	for( int i = 0; i < 2; i++ )
+	{
+		const ImGuiWindow* window = ImGui::FindWindowByName( sides[i] );
+		ImGuiDockNode* node = window != NULL ? window->DockNode : NULL;
+		while( node != NULL && node->ParentNode != NULL && node->ParentNode->SplitAxis != ImGuiAxis_X )
+		{
+			node = node->ParentNode;
+		}
+		if( node != NULL && node->ParentNode != NULL && !node->IsCentralNode() )
+		{
+			ImGui::DockBuilderSetNodeSize( node->ID, ImVec2( Min( idMath::Rint( node->Size.x * by ), Max( most, node->Size.x ) ), node->Size.y ) );
+		}
+	}
+}
+
 static void BuildDefaultLayout( ImGuiID dockId )
 {
+	const float large = Max( 1.0f, UI::Scale() );
 	ImGui::DockBuilderRemoveNodeChildNodes( dockId );
 
 	ImGuiID center = dockId;
-	ImGuiID left = ImGui::DockBuilderSplitNode( center, ImGuiDir_Left, 0.18f, NULL, &center );
-	ImGuiID right = ImGui::DockBuilderSplitNode( center, ImGuiDir_Right, 0.24f, NULL, &center );
+	ImGuiID left = ImGui::DockBuilderSplitNode( center, ImGuiDir_Left, Min( 0.18f * large, 0.28f ), NULL, &center );
+	ImGuiID right = ImGui::DockBuilderSplitNode( center, ImGuiDir_Right, Min( 0.24f * large, 0.38f ), NULL, &center );
 	ImGuiID bottom = ImGui::DockBuilderSplitNode( center, ImGuiDir_Down, 0.26f, NULL, &center );
 
 	ImGui::DockBuilderDockWindow( WINDOW_OUTLINER, left );
@@ -4999,10 +5029,32 @@ static void DrawRules( idMapEntity* ent, const char* when )
 		}
 		UI::Tip( Rules::DoHelp( d.kind ) );
 
-		// to what
+		auto takeAway = [&]()
+		{
+			ImGui::SameLine( ImGui::GetContentRegionMax().x - ImGui::GetFrameHeight() );
+			if( UI::IconButton( "remove", ICON_CLOSE, "Take this line away" ) )
+			{
+				removeIndex = i;
+			}
+		};
+
+		// to what: beside the Do, or on a line of its own when that's too narrow
+		const float thingWidth = Rules::DoNeedsThing( d.kind ) ? ImGui::CalcTextSize( va( ICON_FOCUS "  %s", d.thing.c_str() ) ).x + ImGui::GetStyle().FramePadding.x * 2.0f : 0.0f;
+		const bool ownLine = ImGui::GetItemRectMax().x + thingWidth + ImGui::GetStyle().ItemSpacing.x * 2.0f > ImGui::GetWindowPos().x + ImGui::GetContentRegionMax().x - ImGui::GetFrameHeight();
+		if( ownLine )
+		{
+			takeAway();
+		}
 		if( Rules::DoNeedsThing( d.kind ) )
 		{
-			ImGui::SameLine();
+			if( ownLine )
+			{
+				ImGui::Indent();
+			}
+			else
+			{
+				ImGui::SameLine();
+			}
 			const int index = EntityIndexByName( d.thing );
 			if( index < 0 )
 			{
@@ -5026,10 +5078,13 @@ static void DrawRules( idMapEntity* ent, const char* when )
 				UI::Tip( "It's there from the start, so showing it does nothing. This hides it until the rule shows it" );
 			}
 		}
-		ImGui::SameLine( ImGui::GetContentRegionMax().x - ImGui::GetFrameHeight() );
-		if( UI::IconButton( "remove", ICON_CLOSE, "Take this line away" ) )
+		if( !ownLine )
 		{
-			removeIndex = i;
+			takeAway();
+		}
+		else if( Rules::DoNeedsThing( d.kind ) )
+		{
+			ImGui::Unindent();
 		}
 
 		// its value
@@ -5043,7 +5098,8 @@ static void DrawRules( idMapEntity* ent, const char* when )
 		// when: a wait, and the Nth time
 		ImGui::Indent();
 		float after = d.after;
-		ImGui::SetNextItemWidth( ImGui::GetFontSize() * 6.0f );
+		const float half = ( ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x ) * 0.5f;
+		ImGui::SetNextItemWidth( Min( ImGui::GetFontSize() * 6.0f, half ) );
 		if( ImGui::DragFloat( "##after", &after, 0.1f, 0.0f, 600.0f, after > 0.0f ? "after %.1f s" : "at once" ) )
 		{
 			edit.after = idMath::Rint( Max( 0.0f, after ) * 10.0f ) / 10.0f;
@@ -5053,7 +5109,7 @@ static void DrawRules( idMapEntity* ent, const char* when )
 		UI::Tip( "Drag to wait some seconds before doing it" );
 		ImGui::SameLine();
 		int times = Max( 1, d.times );
-		ImGui::SetNextItemWidth( ImGui::GetFontSize() * 7.5f );
+		ImGui::SetNextItemWidth( Min( ImGui::GetFontSize() * 7.5f, half ) );
 		if( ImGui::DragInt( "##times", &times, 0.05f, 1, 99, times > 1 ? "only time %d" : "every time" ) )
 		{
 			edit.times = times > 1 ? times : 0;
@@ -5734,12 +5790,27 @@ static void DrawEntityInspector( idMapEntity* ent )
 	DrawAdvancedCard( ent, def );
 }
 
+// the page about a kind of thing: by its class, else by what the engine makes of it; NULL when there's none
+static const char* HelpPageFor( const idDeclEntityDef* def )
+{
+	if( def == NULL )
+	{
+		return NULL;
+	}
+	if( Help::PageExists( def->GetName() ) )
+	{
+		return def->GetName();
+	}
+	const char* spawnClass = def->dict.GetString( "spawnclass" );
+	return Help::PageExists( spawnClass ) ? spawnClass : NULL;
+}
+
 // the selection's name and what it is, above the cards
-static void DrawInspectorHeader( const char* icon, const char* title, const char* subtitle, const char* usage )
+static void DrawInspectorHeader( const char* icon, const char* title, const char* subtitle, const char* usage, const char* page = NULL )
 {
 	const float startY = ImGui::GetCursorPosY();
 	ImGui::SetCursorPosX( ImGui::GetContentRegionMax().x - ImGui::GetFrameHeight() );
-	UI::HelpButton( "panels/inspector", "About the Inspector" );
+	UI::HelpButton( page != NULL ? page : "panels/inspector", page != NULL ? "What this is, and what it can do" : "About the Inspector" );
 	ImGui::SetCursorPosY( startY );
 	ImGui::PushFont( UI::Font( UI::FONT_TITLE ) );
 	ImGui::TextColored( UI::Accent(), "%s", icon );
@@ -5831,7 +5902,7 @@ static void DrawInspector()
 			{
 				subtitle = va( "%s  -  %d selected, showing the last one picked", typeLabel, count );
 			}
-			DrawInspectorHeader( def != NULL ? ThingIcon( def ) : ICON_ENTITY, name, subtitle.c_str(), def != NULL ? def->dict.GetString( "editor_usage" ) : NULL );
+			DrawInspectorHeader( def != NULL ? ThingIcon( def ) : ICON_ENTITY, name, subtitle.c_str(), def != NULL ? def->dict.GetString( "editor_usage" ) : NULL, HelpPageFor( def ) );
 			DrawPartCard();
 		}
 		DrawEntityInspector( ent );
@@ -6595,6 +6666,19 @@ static void DrawBuildLog()
 static bool showWelcome = false;
 static bool welcomeChecked = false;
 
+// the size of the editor's text and controls, as menu items
+static void DrawTextSizes()
+{
+	static const int sizes[] = { 85, 100, 115, 130, 150, 175, 200 };
+	for( int i = 0; i < ( int )( sizeof( sizes ) / sizeof( sizes[0] ) ); i++ )
+	{
+		if( ImGui::MenuItem( va( "%d%%%s", sizes[i], sizes[i] == 100 ? "  (as it comes)" : "" ), NULL, idMath::Ftoi( editor_uiScale.GetFloat() * 100.0f + 0.5f ) == sizes[i] ) )
+		{
+			editor_uiScale.SetFloat( sizes[i] / 100.0f );
+		}
+	}
+}
+
 // a short first lesson, shown the first time and from Help > Getting started
 static void DrawWelcome()
 {
@@ -6660,6 +6744,13 @@ static void DrawWelcome()
 		{
 			editor_showWelcome.SetBool( again );
 		}
+		ImGui::SetNextItemWidth( 130.0f * UI::Scale() );
+		if( ImGui::BeginCombo( "##textsize", va( "Text size %.0f%%", editor_uiScale.GetFloat() * 100.0f ) ) )
+		{
+			DrawTextSizes();
+			ImGui::EndCombo();
+		}
+		UI::Tip( "How large the editor's words and buttons are. View > Text size changes it later" );
 		const float buttonWidth = 120.0f * UI::Scale();
 		ImGui::SameLine( ImGui::GetWindowContentRegionMax().x - buttonWidth * 1.3f - 70.0f * UI::Scale() );
 		if( ImGui::Button( "Close" ) )
@@ -8992,6 +9083,59 @@ static void ShowMe( const char* target )
 	ShowMeFor( target, 6.0f );
 }
 
+static const char* const toolPages[GIZMO_COUNT] = { "tools/move", "tools/turn", "tools/resize", "tools/cut", "tools/corners", "tools/draw", "tools/paint" };
+
+static void HelpAboutNow( idList<Help::about_t>& about )
+{
+	auto add = [&]( const char* title, const char* page )
+	{
+		Help::about_t& a = about.Alloc();
+		a.title = title;
+		a.page = page;
+	};
+	const idMapFile* map = document.Map();
+	if( map != NULL && document.selection.Num() > 0 && document.SelectionIsValid() )
+	{
+		const Selection& sel = document.selection[0];
+		const idMapEntity* ent = map->GetEntity( sel.entity );
+		if( sel.entity > 0 )
+		{
+			const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->FindType( DECL_ENTITYDEF, ent->epairs.GetString( "classname" ), false ) );
+			const char* page = HelpPageFor( def );
+			if( page != NULL )
+			{
+				add( va( "%s, which is selected", ent->epairs.GetString( "name", "What's selected" ) ), page );
+			}
+			idDict args = ent->epairs;
+			if( def != NULL )
+			{
+				args.SetDefaults( &def->dict );
+			}
+			if( Rules::WhenWords( args ).Length() > 0 )
+			{
+				add( "What it does, and when", "things/rules" );
+			}
+		}
+		else if( document.selection.IsFaces() )
+		{
+			add( "The face that's selected", "cards/material" );
+		}
+		else if( sel.primitive >= 0 )
+		{
+			const bool curve = ent->GetPrimitive( sel.primitive )->GetType() == idMapPrimitive::TYPE_PATCH;
+			add( curve ? "The curve that's selected" : "The brush that's selected", curve ? "cards/curve" : "cards/brushes" );
+		}
+	}
+	if( IsPlaying() )
+	{
+		add( "Playing", "play/playing" );
+	}
+	else if( gizmoMode >= 0 && gizmoMode < GIZMO_COUNT )
+	{
+		add( va( "The tool in your hand: %s", ToolInfo( gizmoMode ).label ), toolPages[gizmoMode] );
+	}
+}
+
 static void OpenHelpPage( const char* page )
 {
 	Help::Open( page );
@@ -9003,6 +9147,7 @@ static void SyncPiecesOnOpen()
 	pieceEditing.Clear();
 	view.focusOwners.Clear();
 	document.afterChange = PieceAfterChange;
+	document.beforeSave = Cutscene::FinishPose;
 	if( !document.IsOpen() )
 	{
 		return;
@@ -10501,6 +10646,30 @@ static void EditorShowMe_f( const idCmdArgs& args )
 	ShowMeFor( target, 60.0f );
 }
 
+static void EditorHelpSearch_f( const idCmdArgs& args )
+{
+	Help::PrintSearch( args.Args( 1, -1 ) );
+}
+
+static void EditorHelpCheck_f( const idCmdArgs& args )
+{
+	Help::PrintCheck();
+}
+
+static void EditorHelpAbout_f( const idCmdArgs& args )
+{
+	idList<Help::about_t> about;
+	Help::aboutNow( about );
+	for( int i = 0; i < about.Num(); i++ )
+	{
+		common->Printf( "help about %s: %s\n", about[i].title.c_str(), about[i].page.c_str() );
+	}
+	if( about.Num() == 0 )
+	{
+		common->Printf( "help about: nothing\n" );
+	}
+}
+
 static void EditorHelp_f( const idCmdArgs& args )
 {
 	// page ids have dashes, which the console splits off: put the pieces back together
@@ -11090,7 +11259,9 @@ static void DrawToolDockContents()
 	}
 	for( int i = 0; i < MODE_COUNT; i++ )
 	{
-		if( i > 0 )
+		// with large text on a small screen, the last ones go on a second line
+		const float tabWidth = ImGui::CalcTextSize( va( "%s  %s", modeInfo[i].icon, modeInfo[i].label ) ).x + 28.0f * UI::Scale();
+		if( i > 0 && ( windowWidth >= tabsWidth || ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + tabWidth <= ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x ) )
 		{
 			ImGui::SameLine();
 		}
@@ -11102,7 +11273,17 @@ static void DrawToolDockContents()
 
 	// the row of tiles, centred
 	const float rowWidth = ModeRowWidth( editMode );
-	if( windowWidth > rowWidth )
+	// more tiles than fit: the row scrolls, rather than the dock covering what's beside the view
+	const bool scrolls = !editor_toolsPanel.GetBool() && rowWidth > windowWidth + 1.0f;
+	if( scrolls )
+	{
+		ImGui::BeginChild( "##tiles", ImVec2( windowWidth, dockTile + ImGui::GetStyle().ScrollbarSize + 4.0f * UI::Scale() ), false, ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground );
+		if( ImGui::IsWindowHovered( ImGuiHoveredFlags_ChildWindows ) && ImGui::GetIO().MouseWheel != 0.0f )
+		{
+			ImGui::SetScrollX( ImGui::GetScrollX() - ImGui::GetIO().MouseWheel * dockTile * 2.0f );
+		}
+	}
+	else if( windowWidth > rowWidth )
 	{
 		ImGui::SetCursorPosX( ImGui::GetCursorPosX() + ( windowWidth - rowWidth ) * 0.5f );
 	}
@@ -11123,6 +11304,10 @@ static void DrawToolDockContents()
 		default:
 			DrawKitTiles();
 			break;
+	}
+	if( scrolls )
+	{
+		ImGui::EndChild();
 	}
 }
 
@@ -11175,10 +11360,11 @@ static void DrawDockGrip()
 
 static void DrawToolDock( const ImGuiDockNode* central )
 {
-	// tiles shrink to fit narrow views; Build has the most: 13, a divider, the spacing and the padding
+	// tiles shrink to fit narrow views, as far as their words still fit; Build has the most that's always there
 	const float s = UI::Scale();
 	const float avail = central->Size.x - 24.0f * s;
-	dockTile = idMath::ClampFloat( 36.0f * s, UI::TileSize(), ( avail - 12.0f * 4.0f * s - 17.0f * s - 16.0f * s ) / 13.0f );
+	const int tiles = 6 + SHAPE_FIRST_CURVE + 1;
+	dockTile = idMath::ClampFloat( 46.0f * s, UI::TileSize(), ( avail - ( tiles - 1 ) * 4.0f * s - 17.0f * s - 16.0f * s ) / tiles );
 
 	// as a panel: dockable anywhere, moved by its tab; closing it puts it back over the view
 	if( editor_toolsPanel.GetBool() )
@@ -11222,7 +11408,8 @@ static void DrawToolDock( const ImGuiDockNode* central )
 	{
 		widest = Max( widest, ModeRowWidth( ( editMode_t )i ) );
 	}
-	ImGui::SetNextWindowSizeConstraints( ImVec2( widest + 16.0f * UI::Scale(), 0.0f ), ImVec2( FLT_MAX, FLT_MAX ) );
+	widest = Min( widest + 16.0f * s, Max( avail, 320.0f * s ) );
+	ImGui::SetNextWindowSizeConstraints( ImVec2( widest, 0.0f ), ImVec2( widest, FLT_MAX ) );
 	if( BeginOverlay( "##tool_dock", pos, ImVec2( 0.5f, 1.0f ), 14.0f * UI::Scale() ) )
 	{
 		DrawToolDockContents();
@@ -11374,7 +11561,6 @@ static void DrawContextBar()
 			ImGui::TextColored( UI::Accent(), "%s", ToolInfo( gizmoMode ).icon );
 			ImGui::SameLine();
 			ImGui::TextUnformatted( hint.c_str() );
-			static const char* toolPages[GIZMO_COUNT] = { "tools/move", "tools/turn", "tools/resize", "tools/cut", "tools/corners", "tools/draw", "tools/paint" };
 			if( !planView && gizmoMode >= 0 && gizmoMode < GIZMO_COUNT )
 			{
 				ImGui::SameLine();
@@ -11727,7 +11913,11 @@ static void HandleShortcuts()
 	}
 	else if( ImGui::IsKeyPressed( ImGuiKey_F1, false ) )
 	{
-		if( Help::Visible() )
+		if( io.KeyShift )
+		{
+			Help::OpenAboutNow();
+		}
+		else if( Help::Visible() )
 		{
 			Help::Visible() = false;
 		}
@@ -14826,7 +15016,7 @@ static void Autosave( bool force = false )
 		static int keptRevision = -1;
 		static idStr keptName;
 		const idStr path = va( "maps/%s.map", document.Name() );
-		if( document.IsChangeOpen() || ( keptRevision == document.Revision() && keptName.Icmp( path ) == 0 ) )
+		if( document.IsChangeOpen() || Cutscene::Posing() || ( keptRevision == document.Revision() && keptName.Icmp( path ) == 0 ) )
 		{
 			Recover::Still( path );
 		}
@@ -16087,6 +16277,20 @@ static const findCommand_t findCommands[] =
 	{ "Help", ICON_KEYBOARD, "About Daedalus and controls", "version keys shortcuts keyboard credits licence", "", "", []( const char* ) { showAbout = true; }, false },
 };
 
+static void EditorPanel_f( const idCmdArgs& args )
+{
+	const idStr name = args.Args( 1, -1 );
+	for( int i = 0; i < ( int )( sizeof( findCommands ) / sizeof( findCommands[0] ) ); i++ )
+	{
+		if( idStr::Icmp( findCommands[i].kind, "Panel" ) == 0 && name.Icmp( findCommands[i].label ) == 0 )
+		{
+			findCommands[i].run( "" );
+			return;
+		}
+	}
+	common->Printf( "no panel called %s\n", name.c_str() );
+}
+
 // why it can't be done now, or NULL
 static const char* FindCant( const char* needs )
 {
@@ -16571,6 +16775,11 @@ void DrawMainMenuBar()
 			TogglePlanView();
 		}
 		ImGui::Separator();
+		if( ImGui::BeginMenu( "      Text size" ) )
+		{
+			DrawTextSizes();
+			ImGui::EndMenu();
+		}
 		if( ImGui::MenuItem( "      Reset layout" ) )
 		{
 			showOutliner = showInspector = showContentBrowser = showProblems = true;
@@ -16584,6 +16793,19 @@ void DrawMainMenuBar()
 		if( ImGui::MenuItem( ICON_HELP "  Help", "F1" ) )
 		{
 			Help::Open( NULL );
+		}
+		if( ImGui::MenuItem( ICON_HELP "  What's this?", "Shift+F1" ) )
+		{
+			Help::OpenAboutNow();
+		}
+		UI::Tip( "The page about what's selected, or the tool in your hand" );
+		if( ImGui::MenuItem( ICON_SEARCH "  How do I...?" ) )
+		{
+			Help::Open( "basics/how-do-i" );
+		}
+		if( ImGui::MenuItem( ICON_PROBLEMS "  When something goes wrong" ) )
+		{
+			Help::Open( "basics/when-it-goes-wrong" );
 		}
 		if( ImGui::MenuItem( ICON_LESSONS "  Lessons" ) )
 		{
@@ -16601,7 +16823,7 @@ void DrawMainMenuBar()
 	}
 
 	// how much the editor shows
-	ImGui::SetCursorPosX( ImGui::GetCursorPosX() + 14.0f * UI::Scale() );
+	ImGui::SetCursorPos( ImVec2( ImGui::GetCursorPosX() + 14.0f * UI::Scale(), idMath::Rint( ( ImGui::GetWindowHeight() - ImGui::GetFrameHeight() ) * 0.5f ) ) );
 	if( UI::DepthSwitch() )
 	{
 		Status( va( "Showing %s: %s", UI::DepthName( UI::Depth() ), UI::Depth() == 0 ? "just what you need to make things." : UI::Depth() == 1 ? "the settings behind things, folded." : "everything, open." ) );
@@ -16611,11 +16833,13 @@ void DrawMainMenuBar()
 	if( !playing || paused )
 	{
 		ImGui::SameLine( 0.0f, 8.0f * UI::Scale() );
+		ImGui::SetCursorPosY( idMath::Rint( ( ImGui::GetWindowHeight() - ImGui::GetFrameHeight() ) * 0.5f ) );
 		if( UI::IconButton( "find", ICON_SEARCH, "Find anything (Ctrl+K): a tool, a thing, a setting, how to do something" ) )
 		{
 			Find::Open();
 		}
 	}
+	const float leftEnd = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
 
 	// Play / Stop sits in the middle of the bar, like other editors
 	const float buttonWidth = 104.0f * UI::Scale();
@@ -16636,7 +16860,8 @@ void DrawMainMenuBar()
 	const float buildBarWidth = 210.0f * UI::Scale();
 	const float gapSmall = 4.0f * UI::Scale();
 	const float buildWidth = building ? buildBarWidth + gapSmall + pillHeight : showBuildButton ? pillHeight : 0.0f;
-	const float playX = ( ImGui::GetWindowWidth() - groupWidth ) * 0.5f;
+	// with large text on a small screen the middle is taken: then it comes after what's on the left
+	const float playX = Max( ( ImGui::GetWindowWidth() - groupWidth ) * 0.5f, leftEnd + 16.0f * UI::Scale() + ( buildWidth > 0.0f ? buildWidth : 0.0f ) );
 	if( buildWidth > 0.0f )
 	{
 		const float buildX = playX - buildWidth - 8.0f * UI::Scale();
@@ -16729,9 +16954,9 @@ void DrawMainMenuBar()
 
 	// right side: status, the level and the project
 	const char* game = cvarSystem->GetCVarString( "fs_game" );
-	const idStr level = document.IsOpen() ? va( ICON_MAP_FILE "  %s%s", document.Name(), document.IsDirty() ? "  \xe2\x80\xa2" : "" ) : "No level open";
+	idStr level = document.IsOpen() ? va( ICON_MAP_FILE "  %s%s", document.Name(), document.IsDirty() ? "  \xe2\x80\xa2" : "" ) : "No level open";
 	const gameKind_t modOf = GameLibrary::ProjectGame( game );
-	const idStr project = modOf != GAME_KIND_COUNT ? va( ICON_PROJECT "  %s mod", GameLibrary::Name( modOf ) ) :
+	idStr project = modOf != GAME_KIND_COUNT ? va( ICON_PROJECT "  %s mod", GameLibrary::Name( modOf ) ) :
 						  ( game != NULL && game[0] != '\0' ) ? va( ICON_PROJECT "  %s", game ) : ICON_PROJECT "  Engine content";
 	const bool showStatus = statusMessage.Length() > 0 && Sys_Milliseconds() - statusTime < 4000;
 	const float gap = 24.0f * UI::Scale();
@@ -16739,6 +16964,19 @@ void DrawMainMenuBar()
 	if( !playing )
 	{
 		rightWidth += ImGui::GetFrameHeight() * 2.0f + gap;
+	}
+	// what doesn't fit beside Play is left out: the project's name first, then the level's
+	const float rightRoom = ImGui::GetWindowWidth() - ( playX + groupWidth ) - gap;
+	if( rightWidth > rightRoom )
+	{
+		rightWidth -= ImGui::CalcTextSize( project.c_str() ).x + gap;
+		project = "";
+	}
+	if( rightWidth > rightRoom )
+	{
+		rightWidth -= ImGui::CalcTextSize( level.c_str() ).x;
+		level = document.IsDirty() ? ICON_MAP_FILE "  \xe2\x80\xa2" : ICON_MAP_FILE;
+		rightWidth += ImGui::CalcTextSize( level.c_str() ).x;
 	}
 
 	// the status message gets what room is left between Play and the right side, shortened to fit
@@ -16784,10 +17022,13 @@ void DrawMainMenuBar()
 		ImGui::SameLine( 0.0f, gap );
 	}
 	ImGui::TextUnformatted( level.c_str() );
-	UI::Tip( document.IsDirty() ? "The open level (the dot means it has unsaved changes; Ctrl+S saves)" : "The open level" );
-	ImGui::SameLine( 0.0f, gap );
-	ImGui::TextDisabled( "%s", project.c_str() );
-	UI::Tip( "The project. File > Open Project switches." );
+	UI::Tip( va( "The open level: %s%s", document.IsOpen() ? document.Name() : "none", document.IsDirty() ? " (the dot means it has unsaved changes; Ctrl+S saves)" : "" ) );
+	if( project.Length() > 0 )
+	{
+		ImGui::SameLine( 0.0f, gap );
+		ImGui::TextDisabled( "%s", project.c_str() );
+		UI::Tip( "The project. File > Open Project switches." );
+	}
 
 	ImGui::EndMainMenuBar();
 }
@@ -16823,9 +17064,11 @@ void Draw( unsigned int mainDockSpaceId )
 		ClearProblems();
 	}
 	document.afterChange = PieceAfterChange;
+	document.beforeSave = Cutscene::FinishPose;
 	document.filesRestored = PieceFilesRestored;
 	prefabFileWritten = PieceFileWritten;
 	UI::openHelpPage = OpenHelpPage;
+	Help::aboutNow = HelpAboutNow;
 	UI::helpPageExists = Help::PageExists;
 	Help::showMe = ShowMe;
 
@@ -16949,6 +17192,12 @@ void Draw( unsigned int mainDockSpaceId )
 	}
 
 	dockspaceId = mainDockSpaceId;
+	static float panelScale = 0.0f;
+	if( mainDockSpaceId != 0 && layoutBuilt && panelScale > 0.0f && panelScale != UI::Scale() )
+	{
+		ScalePanels( UI::Scale() / panelScale );
+	}
+	panelScale = UI::Scale();
 	if( mainDockSpaceId != 0 && ( !layoutBuilt || requestLayoutReset ) )
 	{
 		ImGuiDockNode* node = ImGui::DockBuilderGetNode( mainDockSpaceId );

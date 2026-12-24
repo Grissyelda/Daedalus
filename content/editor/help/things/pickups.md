@@ -1,5 +1,5 @@
 @order 13
-@alias cards/key pickups health armor key keys
+@alias cards/key pickups health armor key keys daedalus_health daedalus_armor daedalus_key idItem idItemPowerup
 # Pickups
 
 Health packs, armor and keys are in **Kits > Pickups**. The player picks one up by walking over it.

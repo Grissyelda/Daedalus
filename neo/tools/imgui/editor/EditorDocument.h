@@ -201,6 +201,15 @@ public:
 	bool				Undo();
 	bool				Redo();
 
+	// Several changes that undo as one (a thing posed for a cutscene: moved, turned, then put back).
+	// Undoing past where they began ends them. Nothing is left when the level ends up as it was
+	void				BeginSteps();
+	void				EndSteps( const char* label );
+	bool				InSteps() const
+	{
+		return stepsFrom >= 0;
+	}
+
 	SelectionSet		selection;
 
 	// selection helpers; these look at the primary selection
@@ -257,6 +266,9 @@ public:
 	// Files a change writes besides the level (pieces), so undo and redo put them back too.
 	// Call while the change is open, with the file's text before and after (relative to the game folder).
 	void				RecordFileWrite( const char* relativePath, bool existedBefore, const idStr& before, const idStr& after );
+
+	// called before the level is written, so nothing half done goes in
+	void				( *beforeSave )();
 
 	// called after undo or redo put files back (caches of them are stale)
 	void				( *filesRestored )();
@@ -322,6 +334,7 @@ private:
 	SelectionSet		pendingSelection;
 	idList<FileChange> pendingFiles;
 	bool				changeOpen;
+	int					stepsFrom = -1;		// where in undoStack the changes that undo as one begin
 
 	bool				transforming;
 	idList<SavedItem>	transformStart;

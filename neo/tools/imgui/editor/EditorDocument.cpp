@@ -704,6 +704,7 @@ Document::Document()
 	textureLock = true;
 	afterChange = NULL;
 	filesRestored = NULL;
+	beforeSave = NULL;
 }
 
 Document::~Document()
@@ -722,6 +723,7 @@ void Document::Close()
 	redoStack.Clear();
 	selection.Clear();
 	changeOpen = false;
+	stepsFrom = -1;
 	transforming = false;
 	transformStart.Clear();
 	revision++;
@@ -852,6 +854,10 @@ bool Document::Save()
 	{
 		return false;
 	}
+	if( beforeSave != NULL )
+	{
+		beforeSave();
+	}
 
 	Assets::EnsureMapId( map, name );
 	idFile* fp = fileSystem->OpenFileWrite( va( "maps/%s.map", name.c_str() ), "fs_basepath" );
@@ -951,7 +957,56 @@ void Document::TrimUndo()
 	{
 		bytes -= undoStack[0].text.Length();
 		undoStack.RemoveIndex( 0 );
+		if( stepsFrom > 0 )
+		{
+			stepsFrom--;
+		}
 	}
+}
+
+void Document::BeginSteps()
+{
+	stepsFrom = undoStack.Num();
+}
+
+void Document::EndSteps( const char* label )
+{
+	const int first = stepsFrom;
+	stepsFrom = -1;
+	if( first < 0 || first >= undoStack.Num() )
+	{
+		return;
+	}
+	State& state = undoStack[first];
+	state.label = label;
+	// files written along the way: as they were first, and as they are last
+	for( int i = first + 1; i < undoStack.Num(); i++ )
+	{
+		for( int f = 0; f < undoStack[i].files.Num(); f++ )
+		{
+			const FileChange& change = undoStack[i].files[f];
+			int there = -1;
+			for( int k = 0; k < state.files.Num(); k++ )
+			{
+				if( state.files[k].path.Icmp( change.path ) == 0 )
+				{
+					there = k;
+				}
+			}
+			if( there >= 0 )
+			{
+				state.files[there].after = change.after;
+			}
+			else
+			{
+				state.files.Append( change );
+			}
+		}
+	}
+	idStr now;
+	Snapshot( now );
+	undoStack.SetNum( now.Cmp( state.text ) == 0 && state.files.Num() == 0 ? first : first + 1 );
+	redoStack.Clear();
 }
 
 void Document::BeginChange( const char* label )
@@ -1215,6 +1270,12 @@ bool Document::Undo()
 	current.files = previous.files;
 	PutFilesBack( previous.files, true );
 	redoStack.Append( current );
+	if( undoStack.Num() < stepsFrom )
+	{
+		// back before they began: half of them mustn't come back alone
+		stepsFrom = -1;
+		redoStack.Clear();
+	}
 	ValidateSelection();
 	return true;
 }

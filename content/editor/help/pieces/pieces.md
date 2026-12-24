@@ -1,5 +1,5 @@
 @order 1
-@alias cards/piececard
+@alias cards/piececard func_prefab prefab prefabs
 # Pieces
 
 A piece is something you build once and use again and again: a lamp post, a doorway, a house. Every copy stays linked to its piece, so changing the piece changes them all.

@@ -1,5 +1,5 @@
 @lesson
-@order 7
+@order 8
 # Your first HUD
 
 The HUD is what's drawn over the game: health, armour, ammo. You'll make one, add a stamina bar of your own, see it as the player would on a Steam Deck, then play with it. See [the GUI panel](panels/gui) for everything it can do.

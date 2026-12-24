@@ -1,5 +1,5 @@
 @order 7
-@alias sounds speaker subtitles
+@alias sounds speaker subtitles idSound audio music noise volume
 # Sounds
 
 Bring in sounds from anywhere, as **.wav** or **.ogg** files, and put them in the level on a speaker.

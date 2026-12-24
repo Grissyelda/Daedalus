@@ -873,6 +873,9 @@ void NewFrame()
 {
 	if( !g_haveNewFrame && IsInitialized() && ShowWindows() )
 	{
+#if defined( DAEDALUS_EDITOR )
+		DaedalusEditor::UI::UpdateScale();
+#endif
 		ImGuiIO& io = ImGui::GetIO();
 
 		// Setup display size (every frame to accommodate for window resizing)

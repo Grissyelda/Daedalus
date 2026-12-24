@@ -24,3 +24,4 @@
 ### Help
 - `Ctrl+K` [finds anything](basics/find)
 - `F1` opens and closes this panel
+- `Shift+F1` tells you about what you've selected, or the tool in your hand

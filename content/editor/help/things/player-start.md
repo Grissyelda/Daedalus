@@ -1,3 +1,4 @@
+@alias info_player_start spawn
 @order 3
 # Player start
 

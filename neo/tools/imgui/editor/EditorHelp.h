@@ -43,11 +43,15 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 		@order 3			where the page goes in the contents (lower first)
 		@alias cards/look	other ids that open this page
 		@lesson				the page is a lesson
-		@next lessons/x		the lesson to offer when this one is done
+		@next lessons/x		the lesson to offer when this one is done (else the next by @order)
 
 	Markdown: # ## ### headings, paragraphs, "- " bullets, "1. " numbers,
 	"> " callouts, **bold**, `keys and names`, [links](tools/move) to pages or
-	to https:// addresses.
+	to https:// addresses, and ![what it shows](pictures/x.jpg) on a line of its own for a
+	picture beside the pages, in editor/help/pictures/.
+
+	A page's aliases are also words that find it, and what it's about: a thing's class
+	("daedalus_mover") or spawnclass ("idDoor") opens it for that thing.
 
 	A lesson's steps are lines like
 		- [ ] **Look around.** Hold the right mouse button... {check: camera.look} {show: build/Move}
@@ -94,6 +98,20 @@ void		PrintLesson();
 // The lesson under way, its next step and "Show me", over the view while the Help panel
 // isn't showing. topRight: the corner of the view.
 void		DrawLessonStrip( const ImVec2& topRight );
+
+// what's selected and in hand now, with their pages, for the top of the contents and Shift+F1
+struct about_t
+{
+	idStr		title;
+	idStr		page;
+};
+extern void	( *aboutNow )( idList<about_t>& about );
+void		OpenAboutNow();
+
+// for the console: the pages words find, best first (editorHelpSearch), and what's wrong in
+// the pages: links and pictures that aren't there, lessons that lead nowhere (editorHelpCheck)
+void		PrintSearch( const char* words );
+void		PrintCheck();
 
 // the shell's "Show me": "<dock tab>/<control>" or just "<control>"
 extern void	( *showMe )( const char* target );

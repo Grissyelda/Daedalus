@@ -1021,6 +1021,14 @@ void idCutscene::Save( idSaveGame* savefile ) const
 	savefile->WriteInt( starttime );
 	savefile->WriteBool( running );
 	savefile->WriteBool( played );
+	savefile->WriteInt( movers.Num() );
+	for( int i = 0; i < movers.Num(); i++ )
+	{
+		movers[i].thing.Save( savefile );
+		savefile->WriteVec3( movers[i].origin );
+		savefile->WriteMat3( movers[i].axis );
+		savefile->WriteVec3( movers[i].color );
+	}
 }
 
 void idCutscene::Restore( idRestoreGame* savefile )
@@ -1028,12 +1036,18 @@ void idCutscene::Restore( idRestoreGame* savefile )
 	savefile->ReadInt( starttime );
 	savefile->ReadBool( running );
 	savefile->ReadBool( played );
-	// the views are in its settings, which the saved game has
-	CameraPath::Read( spawnArgs, views );
-	for( int i = 0; i < views.Num(); i++ )
+	int num;
+	savefile->ReadInt( num );
+	movers.SetNum( num );
+	for( int i = 0; i < num; i++ )
 	{
-		views[i] = CameraPath::ToWorld( views[i], GetPhysics()->GetOrigin(), GetPhysics()->GetAxis() );
+		movers[i].thing.Restore( savefile );
+		savefile->ReadVec3( movers[i].origin );
+		savefile->ReadMat3( movers[i].axis );
+		savefile->ReadVec3( movers[i].color );
 	}
+	// the views are in its settings, which the saved game has
+	ReadPaths();
 }
 
 void idCutscene::Spawn()
@@ -1042,17 +1056,93 @@ void idCutscene::Spawn()
 	running = false;
 	played = false;
 	cinematic = true;		// it goes on while things wait for it
+	ReadPaths();
+}
+
+void idCutscene::ReadPaths()
+{
 	CameraPath::Read( spawnArgs, views );
 	for( int i = 0; i < views.Num(); i++ )
 	{
 		views[i] = CameraPath::ToWorld( views[i], GetPhysics()->GetOrigin(), GetPhysics()->GetAxis() );
 	}
+	CameraPath::ReadTracks( spawnArgs, tracks );
 }
 
 int idCutscene::Length() const
 {
-	const int length = SEC2MS( spawnArgs.GetFloat( "length" ) );
-	return views.Num() > 0 ? Max( length, views[views.Num() - 1].time ) : length;
+	return Max( ( int )SEC2MS( spawnArgs.GetFloat( "length" ) ), CameraPath::LastTime( views, tracks ) );
+}
+
+// where a thing a view looks at is
+static bool CutsceneLookAt( const char* thing, idVec3& at )
+{
+	idPlayer* player = gameLocal.GetLocalPlayer();
+	if( idStr::Icmp( thing, "player" ) == 0 && player != NULL )
+	{
+		at = player->GetEyePosition();
+		return true;
+	}
+	const idEntity* ent = gameLocal.FindEntity( thing );
+	if( ent == NULL )
+	{
+		return false;
+	}
+	const idBounds& bounds = ent->GetPhysics()->GetAbsBounds();
+	at = bounds.IsCleared() ? ent->GetPhysics()->GetOrigin() : bounds.GetCenter();
+	return true;
+}
+
+void idCutscene::MoveThings()
+{
+	const int now = Min( gameLocal.time - starttime, Length() );
+	for( int i = 0; i < tracks.Num() && i < movers.Num(); i++ )
+	{
+		idEntity* ent = movers[i].thing.GetEntity();
+		if( ent == NULL )
+		{
+			continue;
+		}
+		CameraPath::key_t start, at;
+		if( tracks[i].kind == CameraPath::TRACK_LIGHT )
+		{
+			start.origin = movers[i].color;
+			if( ent->IsType( idLight::Type ) && CameraPath::TrackAt( tracks[i], now, &start, at ) )
+			{
+				static_cast<idLight*>( ent )->SetColor( at.origin );
+			}
+		}
+		else if( tracks[i].kind == CameraPath::TRACK_THING && CameraPath::TrackAt( tracks[i], now, &start, at ) )
+		{
+			const idVec3 origin = movers[i].origin + at.origin;
+			const idMat3 axis = movers[i].axis * at.angles.ToMat3();
+			if( origin.Compare( ent->GetPhysics()->GetOrigin(), 0.001f ) && axis.Compare( ent->GetPhysics()->GetAxis(), 0.0001f ) )
+			{
+				continue;
+			}
+			ent->SetOrigin( origin );
+			ent->SetAxis( axis );
+			ent->UpdateVisuals();
+			if( gameLocal.inCinematic && gameLocal.WaitsForCinematic( ent ) )
+			{
+				ent->Present();		// it isn't thinking, so nothing else shows where it went
+			}
+		}
+	}
+}
+
+bool idCutscene::Fade( idVec4& color ) const
+{
+	for( int i = 0; running && i < tracks.Num(); i++ )
+	{
+		CameraPath::key_t at;
+		if( tracks[i].kind == CameraPath::TRACK_FADE && CameraPath::TrackAt( tracks[i], gameLocal.time - starttime, NULL, at ) )
+		{
+			color.Set( at.origin.x, at.origin.y, at.origin.z, idMath::ClampFloat( 0.0f, 1.0f, at.angles.pitch ) );
+			return color.w > 0.0f;
+		}
+	}
+	return false;
 }
 
 void idCutscene::Event_Activate( idEntity* activator )
@@ -1071,6 +1161,19 @@ void idCutscene::Event_Activate( idEntity* activator )
 	starttime = gameLocal.time;
 	gameLocal.PlayLog( GetName(), "the cutscene starts (%.1f s)", MS2SEC( Length() ) );
 	BecomeActive( TH_THINK );
+	movers.SetNum( tracks.Num() );
+	for( int i = 0; i < tracks.Num(); i++ )
+	{
+		idEntity* ent = tracks[i].thing.Length() > 0 ? gameLocal.FindEntity( tracks[i].thing ) : NULL;
+		movers[i].thing = ent;
+		movers[i].origin = ent != NULL ? ent->GetPhysics()->GetOrigin() : vec3_origin;
+		movers[i].axis = ent != NULL ? ent->GetPhysics()->GetAxis() : mat3_identity;
+		movers[i].color = vec3_origin;
+		if( ent != NULL && ent->IsType( idLight::Type ) )
+		{
+			static_cast<idLight*>( ent )->GetColor( movers[i].color );
+		}
+	}
 	if( views.Num() > 0 )
 	{
 		gameLocal.SetCamera( this );
@@ -1086,7 +1189,12 @@ void idCutscene::Event_Activate( idEntity* activator )
 
 void idCutscene::Think()
 {
-	if( running && gameLocal.time >= starttime + Length() )
+	if( !running )
+	{
+		return;
+	}
+	MoveThings();
+	if( gameLocal.time >= starttime + Length() )
 	{
 		Stop();
 	}
@@ -1133,11 +1241,11 @@ void idCutscene::GetViewParms( renderView_t* view )
 		way[0].time = fromPlayer ? 0 : last.time;
 		way[1].time = fromPlayer ? first.time : Length();
 		way[1].ease = CameraPath::EASE_INOUT;
-		CameraPath::At( way, now, at );
+		CameraPath::AtLooking( way, now, CutsceneLookAt, at );
 	}
 	else
 	{
-		CameraPath::At( views, now, at );
+		CameraPath::AtLooking( views, now, CutsceneLookAt, at );
 	}
 	view->vieworg = at.origin;
 	view->viewaxis = at.angles.ToMat3();

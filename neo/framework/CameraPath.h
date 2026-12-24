@@ -40,7 +40,16 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 	The place and the angles are from the cutscene's own place and facing, so moving or
 	turning it moves the whole camera path, in a piece too. The ease says how a view is
 	reached from the one before: "step" cuts to it, "linear" flows through it, "in"
-	starts slow, "out" ends slow, "inout" does both.
+	starts slow, "out" ends slow, "inout" does both. A name after the ease is a thing (or
+	the player) the camera keeps looking at, wherever both of them are.
+
+	Other things change over time in the same way, each on a track of its own:
+
+		"thing1"   "lift_a"								a thing that moves
+		"thing1_1" "2000 0 0 128 0 90 0 inout"			time, how far from where it stands, its turn, ease
+		"light1"   "lamp_a"								a light that changes colour
+		"light1_1" "3000 1 0.2 0.1 linear"				time, red green blue, ease
+		"fade1"    "0 0 0 0 1 linear"					time, red green blue, how much of it covers the picture
 
 ===============================================================================
 */
@@ -65,6 +74,22 @@ struct key_t
 	idAngles	angles = ang_zero;
 	float		fov = 90.0f;
 	ease_t		ease = EASE_LINEAR;
+	idStr		look;					// a view: the thing it looks at ("" for its own angles)
+};
+
+enum trackKind_t
+{
+	TRACK_THING,		// origin and angles, from where the thing stands
+	TRACK_LIGHT,		// origin is its colour
+	TRACK_FADE,			// origin is the colour, angles.pitch how much of it there is
+	TRACK_NUM
+};
+
+struct track_t
+{
+	trackKind_t		kind = TRACK_THING;
+	idStr			thing;
+	idList<key_t>	keys;
 };
 
 const char*		EaseName( ease_t ease );
@@ -80,6 +105,18 @@ void			Write( idDict& dict, idList<key_t>& keys );
 
 // the camera at a time: before the first view the first, after the last the last. False with no views
 bool			At( const idList<key_t>& keys, int time, key_t& out );
+
+// where a thing a view looks at is, now; false when there's no such thing
+typedef bool ( *findPlace_t )( const char* thing, idVec3& at );
+bool			AtLooking( const idList<key_t>& keys, int time, findPlace_t find, key_t& out );
+
+void			ReadTracks( const idDict& dict, idList<track_t>& tracks );
+void			WriteTracks( idDict& dict, idList<track_t>& tracks );
+// a track at a time; until its first key it goes there from start (the thing as it is, NULL for a fade)
+bool			TrackAt( const track_t& track, int time, const key_t* start, key_t& out );
+int				LastTime( const idList<key_t>& views, const idList<track_t>& tracks );
+// adds a key in its place. The whole move starts and ends gently, and flows through what's between
+void			AddKey( idList<key_t>& keys, key_t key, bool gently );
 
 // from the cutscene's own place and facing to the level's, and back
 key_t			ToWorld( const key_t& key, const idVec3& origin, const idMat3& axis );

@@ -1,0 +1,29 @@
+# a thing's row: where it starts, then how far it's gone; a whole move starts and ends gently
+cutscene row lift_a moves: 0.00 s: as it is in the level (linear)
+cutscene row lift_a moves: 2.00 s: moved 0 0 96 (inout)
+cutscene row lift_a moves: 3.00 s: moved 0 64 96 (out)
+# the same time again changes what's there
+cutscene row box_a moves: 2.00 s: moved 0 0 0, turned 90 (inout)
+cutscene row box_a moves: 2.00 s: moved 0 0 32, turned 90 (inout)
+cutscene row lamp_a's colour: 2.00 s: red 1.00 green 0.00 blue 0.00 (linear)
+cutscene row Fade: 2.00 s: 0% covered (linear)
+cutscene row Fade: 3.00 s: 100% covered (linear)
+# put there with the ordinary tools: brushes and models, moved and turned
+cutscene row lift_a moves: 1.00 s: moved 32 0 44, turned 90 (in)
+cutscene row lift_a moves: 0.50 s: moved 0 0 28 (in)
+# from a time it's turned already, with nothing changed, it's the same as before
+cutscene row lift_b moves: 1.00 s: moved 0 0 24, turned 45 (inout)
+!cutscene row lift_b moves: 1.00 s: moved 0 0 25
+# looking at it: higher up as it rises
+cutscene at 0 ms: camera at 100 100 64, angles 5.9 45 0, lens 90.0
+cutscene at 2000 ms: camera at 100 100 64, angles -4.3 45 0, lens 90.0
+made: problems: 0 errors, 0 warnings, 1 notes
+gone: problem: warning cutscene_missing_thing [cut_a] The cutscene cut_a uses box_a, which isn't in the level.
+# in the game: at the end they're where they were put, from where they stand in the level
+lift at 480 544 104
+box turned -0 90 0
+lamp coloured 1 0 0
+Play log: 3.0 s cut_a: the cutscene is over
+AGAIN
+!signal caught
+!Sys_Error

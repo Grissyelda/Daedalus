@@ -1,5 +1,5 @@
 @order 12
-@alias cards/timer cards/counter timer counter
+@alias cards/timer cards/counter timer counter trigger_timer trigger_count idTrigger_Timer idTrigger_Count
 # Timers and counters
 
 Both are in the **Logic** tab. They're invisible in the game, like trigger zones.

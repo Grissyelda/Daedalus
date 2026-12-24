@@ -5,6 +5,8 @@
 
 A first level in a few minutes. Each step ticks itself off when you do it, in any order. **Show me** makes the right button glow.
 
+![The editor. The level is in the middle, with the tool dock over it. On the left, the Outliner lists what's in the level; on the right, the Inspector shows what you've selected; Problems is below.](pictures/editor.jpg)
+
 - [ ] **Look around.** Hold the right mouse button over the view and move the mouse. {check: camera.look}
 - [ ] **Fly.** Keep holding the right mouse button and press `W` `A` `S` `D` to move, `Q` and `E` to go down and up. {check: camera.fly}
 - [ ] **Add a room.** In the Build tab of the dock, drag the **Room** tile into the view. {check: shape.added} {show: build/Room}

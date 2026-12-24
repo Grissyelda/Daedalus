@@ -52,7 +52,7 @@ ease_t EaseFromName( const char* name )
 
 static idStr Short( float value )
 {
-	idStr text = va( "%.2f", value );
+	idStr text = va( "%.3f", value );
 	text.StripTrailing( '0' );
 	text.StripTrailing( '.' );
 	if( text.Icmp( "-0" ) == 0 )
@@ -62,11 +62,33 @@ static idStr Short( float value )
 	return text;
 }
 
-idStr Format( const key_t& key )
+static const int CHANNELS = 7;
+
+static void ToChannels( const key_t& key, float* c )
 {
-	const float values[7] = { key.origin.x, key.origin.y, key.origin.z, key.angles.pitch, key.angles.yaw, key.angles.roll, key.fov };
+	c[0] = key.origin.x;
+	c[1] = key.origin.y;
+	c[2] = key.origin.z;
+	c[3] = key.angles.pitch;
+	c[4] = key.angles.yaw;
+	c[5] = key.angles.roll;
+	c[6] = key.fov;
+}
+
+static void FromChannels( const float* c, key_t& key )
+{
+	key.origin.Set( c[0], c[1], c[2] );
+	key.angles.Set( c[3], c[4], c[5] );
+	key.fov = c[6];
+}
+
+// the time, this many of the values, and the ease
+static idStr FormatValues( const key_t& key, int count )
+{
+	float values[CHANNELS];
+	ToChannels( key, values );
 	idStr text = va( "%d", key.time );
-	for( int i = 0; i < 7; i++ )
+	for( int i = 0; i < count; i++ )
 	{
 		text += " ";
 		text += Short( values[i] );
@@ -76,36 +98,93 @@ idStr Format( const key_t& key )
 	return text;
 }
 
-bool Parse( const char* text, key_t& key )
+// false with fewer than least values. rest: what's after the ease
+static bool ParseValues( const char* text, int least, int count, key_t& key, idStr* rest )
 {
 	key = key_t();
-	char ease[16] = "";
-	const int read = sscanf( text, "%d %f %f %f %f %f %f %f %15s", &key.time, &key.origin.x, &key.origin.y, &key.origin.z,
-							 &key.angles.pitch, &key.angles.yaw, &key.angles.roll, &key.fov, ease );
-	if( read < 7 )
+	float values[CHANNELS];
+	ToChannels( key, values );
+	idStr left = text;
+	int word = 0;
+	int read = 0;
+	bool eased = false;
+	while( true )
+	{
+		left.StripLeading( ' ' );
+		if( left.IsEmpty() || eased )
+		{
+			break;
+		}
+		const int space = left.Find( ' ' );
+		const idStr token = space > 0 ? left.Left( space ) : left;
+		left = space > 0 ? left.Right( left.Length() - space ) : idStr();
+		if( word == 0 )
+		{
+			key.time = Max( atoi( token ), 0 );
+		}
+		else if( read < count && token.IsNumeric() )
+		{
+			values[read++] = atof( token );
+		}
+		else
+		{
+			key.ease = EaseFromName( token );
+			eased = true;
+		}
+		word++;
+	}
+	FromChannels( values, key );
+	if( rest != NULL )
+	{
+		*rest = left;
+	}
+	return read >= least;
+}
+
+idStr Format( const key_t& key )
+{
+	idStr text = FormatValues( key, CHANNELS );
+	if( key.look.Length() > 0 )
+	{
+		text += " ";
+		text += key.look;
+	}
+	return text;
+}
+
+bool Parse( const char* text, key_t& key )
+{
+	idStr look;
+	if( !ParseValues( text, 6, CHANNELS, key, &look ) )
 	{
 		return false;
 	}
-	key.time = Max( key.time, 0 );
-	key.fov = read >= 8 ? idMath::ClampFloat( 1.0f, 170.0f, key.fov ) : 90.0f;
-	key.ease = EaseFromName( ease );
+	key.look = look;
+	key.fov = idMath::ClampFloat( 1.0f, 170.0f, key.fov );
 	return true;
+}
+
+// "camera12" for the prefix "camera": its number, or 0 when it isn't one (cameraTarget is DOOM 3's)
+static int Numbered( const char* key, const char* prefix )
+{
+	const int length = idStr::Length( prefix );
+	if( idStr::Icmpn( key, prefix, length ) != 0 || key[length] == '\0' )
+	{
+		return 0;
+	}
+	for( const char* c = key + length; *c != '\0'; c++ )
+	{
+		if( *c < '0' || *c > '9' )
+		{
+			return 0;
+		}
+	}
+	return atoi( key + length );
 }
 
 static bool IsCameraKey( const char* key )
 {
-	if( idStr::Icmpn( key, "camera", 6 ) != 0 || key[6] == '\0' )
-	{
-		return false;
-	}
-	for( const char* c = key + 6; *c != '\0'; c++ )
-	{
-		if( *c < '0' || *c > '9' )
-		{
-			return false;		// cameraTarget is DOOM 3's
-		}
-	}
-	return true;
+	return Numbered( key, "camera" ) > 0;
 }
 
 static void Sort( idList<key_t>& keys )
@@ -152,19 +231,6 @@ void Write( idDict& dict, idList<key_t>& keys )
 	{
 		dict.Set( va( "camera%d", i + 1 ), Format( keys[i] ) );
 	}
-}
-
-static const int CHANNELS = 7;
-
-static void ToChannels( const key_t& key, float* c )
-{
-	c[0] = key.origin.x;
-	c[1] = key.origin.y;
-	c[2] = key.origin.z;
-	c[3] = key.angles.pitch;
-	c[4] = key.angles.yaw;
-	c[5] = key.angles.roll;
-	c[6] = key.fov;
 }
 
 // b's angles, taken the short way round from a's
@@ -260,13 +326,222 @@ bool At( const idList<key_t>& keys, int time, key_t& out )
 		v[i] = ( 2.0f * f3 - 3.0f * f2 + 1.0f ) * va[i] + ( f3 - 2.0f * f2 + f ) * span * speedA
 			   + ( -2.0f * f3 + 3.0f * f2 ) * vb[i] + ( f3 - f2 ) * span * speedB;
 	}
+	out = key_t();
 	out.time = time;
-	out.origin.Set( v[0], v[1], v[2] );
-	out.angles.Set( v[3], v[4], v[5] );
+	FromChannels( v, out );
 	out.angles.Normalize180();
-	out.fov = v[6];
 	out.ease = b.ease;
 	return true;
+}
+
+// the angles from one place to another
+static idAngles Aim( const idVec3& from, const idVec3& to )
+{
+	idVec3 dir = to - from;
+	if( dir.Normalize() < 0.01f )
+	{
+		return ang_zero;
+	}
+	return dir.ToAngles();
+}
+
+bool AtLooking( const idList<key_t>& keys, int time, findPlace_t find, key_t& out )
+{
+	if( !At( keys, time, out ) )
+	{
+		return false;
+	}
+	bool looks = false;
+	for( int i = 0; i < keys.Num(); i++ )
+	{
+		looks |= keys[i].look.Length() > 0;
+	}
+	if( !looks || find == NULL )
+	{
+		return true;
+	}
+	// where the camera is doesn't depend on its angles: aim every such view from there, then turn between them
+	const idVec3 from = out.origin;
+	idList<key_t> aimed = keys;
+	for( int i = 0; i < aimed.Num(); i++ )
+	{
+		idVec3 at;
+		if( aimed[i].look.Length() > 0 && find( aimed[i].look, at ) )
+		{
+			const float roll = aimed[i].angles.roll;
+			aimed[i].angles = Aim( from, at );
+			aimed[i].angles.roll = roll;
+		}
+	}
+	return At( aimed, time, out );
+}
+
+static const char* const trackNames[TRACK_NUM] = { "thing", "light", "fade" };
+static const int trackValues[TRACK_NUM] = { 6, 3, 4 };
+
+static void ReadKeys( const idDict& dict, const char* prefix, int count, idList<key_t>& keys )
+{
+	keys.Clear();
+	for( int i = 0; i < dict.GetNumKeyVals(); i++ )
+	{
+		const idKeyValue* kv = dict.GetKeyVal( i );
+		key_t key;
+		if( Numbered( kv->GetKey(), prefix ) > 0 && ParseValues( kv->GetValue(), count, count, key, NULL ) )
+		{
+			keys.Append( key );
+		}
+	}
+	Sort( keys );
+}
+
+void ReadTracks( const idDict& dict, idList<track_t>& tracks )
+{
+	tracks.Clear();
+	for( int kind = 0; kind < TRACK_FADE; kind++ )
+	{
+		for( int n = 1; n <= 256; n++ )
+		{
+			if( dict.FindKey( va( "%s%d", trackNames[kind], n ) ) == NULL )
+			{
+				continue;		// one taken out by hand doesn't lose the rest
+			}
+			track_t& track = tracks.Alloc();
+			track = track_t();
+			track.kind = ( trackKind_t )kind;
+			track.thing = dict.GetString( va( "%s%d", trackNames[kind], n ) );
+			const idStr prefix = va( "%s%d_", trackNames[kind], n );
+			ReadKeys( dict, prefix, trackValues[kind], track.keys );
+		}
+	}
+	track_t fade;
+	fade.kind = TRACK_FADE;
+	ReadKeys( dict, trackNames[TRACK_FADE], trackValues[TRACK_FADE], fade.keys );
+	if( fade.keys.Num() > 0 )
+	{
+		tracks.Append( fade );
+	}
+}
+
+static bool IsTrackKey( const char* key )
+{
+	for( int kind = 0; kind < TRACK_NUM; kind++ )
+	{
+		idStr name = key;
+		const int under = name.Find( '_' );
+		if( under > 0 && kind != TRACK_FADE && Numbered( key + under, "_" ) > 0 )
+		{
+			name.CapLength( under );
+		}
+		if( Numbered( name, trackNames[kind] ) > 0 )
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void WriteTracks( idDict& dict, idList<track_t>& tracks )
+{
+	for( int i = dict.GetNumKeyVals() - 1; i >= 0; i-- )
+	{
+		const idStr name = dict.GetKeyVal( i )->GetKey();
+		if( IsTrackKey( name ) )
+		{
+			dict.Delete( name );
+		}
+	}
+	int numbers[TRACK_NUM] = {};
+	for( int i = 0; i < tracks.Num(); i++ )
+	{
+		track_t& track = tracks[i];
+		if( track.keys.Num() == 0 )
+		{
+			continue;
+		}
+		Sort( track.keys );
+		idStr prefix = trackNames[track.kind];
+		if( track.kind != TRACK_FADE )
+		{
+			prefix += va( "%d", ++numbers[track.kind] );
+			dict.Set( prefix, track.thing );
+			prefix += "_";
+		}
+		for( int k = 0; k < track.keys.Num(); k++ )
+		{
+			dict.Set( va( "%s%d", prefix.c_str(), k + 1 ), FormatValues( track.keys[k], trackValues[track.kind] ) );
+		}
+	}
+}
+
+bool TrackAt( const track_t& track, int time, const key_t* start, key_t& out )
+{
+	if( start == NULL || track.keys.Num() == 0 || track.keys[0].time <= 0 )
+	{
+		return At( track.keys, time, out );
+	}
+	idList<key_t> keys;
+	keys.Append( *start );
+	keys[0].time = 0;
+	keys.Append( track.keys );
+	return At( keys, time, out );
+}
+
+int LastTime( const idList<key_t>& views, const idList<track_t>& tracks )
+{
+	int last = views.Num() > 0 ? views[views.Num() - 1].time : 0;
+	for( int i = 0; i < tracks.Num(); i++ )
+	{
+		if( tracks[i].keys.Num() > 0 )
+		{
+			last = Max( last, tracks[i].keys[tracks[i].keys.Num() - 1].time );
+		}
+	}
+	return last;
+}
+
+void AddKey( idList<key_t>& keys, key_t key, bool gently )
+{
+	const int last = keys.Num() - 1;
+	if( gently )
+	{
+		key.ease = EASE_INOUT;
+		if( last >= 0 && key.time > keys[last].time )
+		{
+			// a camera's first view is where it starts, so the second is its first move; a thing's first key is a move already
+			const bool cut = ( last == 0 && keys[last].ease == EASE_LINEAR ) || keys[last].ease == EASE_STEP;
+			if( keys[last].ease == EASE_INOUT )
+			{
+				keys[last].ease = EASE_IN;
+			}
+			else if( keys[last].ease == EASE_OUT )
+			{
+				keys[last].ease = EASE_LINEAR;
+			}
+			key.ease = cut ? EASE_INOUT : EASE_OUT;
+		}
+		else
+		{
+			// between two others: it's gone through, not stopped at
+			for( int i = 0; i < keys.Num(); i++ )
+			{
+				if( keys[i].time > key.time )
+				{
+					if( keys[i].ease == EASE_INOUT || keys[i].ease == EASE_IN )
+					{
+						key.ease = EASE_IN;
+						keys[i].ease = keys[i].ease == EASE_INOUT ? EASE_OUT : EASE_LINEAR;
+					}
+					else if( keys[i].ease != EASE_STEP )
+					{
+						key.ease = EASE_LINEAR;
+					}
+					break;
+				}
+			}
+		}
+	}
+	keys.Append( key );
+	Sort( keys );
 }
 
 key_t ToWorld( const key_t& key, const idVec3& origin, const idMat3& axis )

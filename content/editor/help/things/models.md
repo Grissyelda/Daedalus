@@ -1,5 +1,5 @@
 @order 5
-@alias models import
+@alias models import func_static idStaticEntity model blender mesh gltf fbx
 # Models
 
 Bring in models made in Blender or anywhere else, and place them like any other thing. **.glb** and **.gltf** (glTF 2), **.fbx** and **.obj** files work. Their pictures and materials come with them.

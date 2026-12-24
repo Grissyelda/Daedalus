@@ -1,5 +1,5 @@
 @order 8
-@alias cards/triggerzone trigger triggers area
+@alias cards/triggerzone trigger triggers area trigger_multiple idTrigger_Multi idTrigger_Once zone
 # Trigger zones
 
 A trigger zone is an invisible box that notices the player. When the player walks into it, it sets off what it's linked to: a mover moves, a door opens, a light switches, a speaker plays.

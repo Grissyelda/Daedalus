@@ -63,6 +63,7 @@ void		Init();
 
 ImFont*		Font( font_t font );
 float		Scale();				// editor_uiScale
+void		UpdateScale();			// takes on a new editor_uiScale; call before a frame begins
 
 // colours
 ImVec4		Accent( float alpha = 1.0f );

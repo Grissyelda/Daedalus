@@ -1,0 +1,9 @@
+# as the game, saved and loaded in the middle
+LOADED
+cut_a: the cutscene is over
+SKIPPED
+lift at 480 544 104
+box turned -0 90 0
+lamp coloured 1 0 0
+!signal caught
+!Sys_Error

@@ -28,10 +28,14 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 
 #if defined( DAEDALUS_EDITOR )
 
+#include "../../../renderer/RenderCommon.h"
+#include "../../../sys/DeviceManager.h"
 #include "EditorTheme.h"
 #include "../../../libs/imgui/imgui_internal.h"
 
-idCVar editor_uiScale( "editor_uiScale", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NOCHEAT, "size of the editor's text and controls (1 = normal); takes effect after a restart", 0.5f, 3.0f );
+extern DeviceManager* deviceManager;
+
+idCVar editor_uiScale( "editor_uiScale", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_FLOAT | CVAR_NOCHEAT, "size of the editor's text and controls (1 = normal)", 0.5f, 3.0f );
 
 namespace DaedalusEditor
 {
@@ -317,6 +321,25 @@ float Scale()
 	return scale;
 }
 
+void UpdateScale()
+{
+	const float wanted = idMath::ClampFloat( 0.5f, 3.0f, editor_uiScale.GetFloat() );
+	if( wanted == scale || globalImages == NULL || globalImages->imguiFontImage == NULL || deviceManager == NULL )
+	{
+		return;
+	}
+	scale = wanted;
+	LoadFonts();
+	ApplyStyle();
+	// the letters are drawn from one picture of all of them: that's made again
+	nvrhi::CommandListHandle commandList = deviceManager->GetDevice()->createCommandList();
+	commandList->open();
+	globalImages->imguiFontImage->Reload( true, commandList );
+	commandList->close();
+	deviceManager->GetDevice()->executeCommandList( commandList );
+	common->Printf( "Editor: text size %.0f%%\n", scale * 100.0f );
+}
+
 ImVec4 Accent( float alpha )
 {
 	return ImVec4( ACCENT.x, ACCENT.y, ACCENT.z, alpha );
@@ -443,7 +466,13 @@ void FieldLabel( const char* text, float width )
 	ImGui::PushStyleColor( ImGuiCol_Text, MUTED );
 	ImGui::TextUnformatted( text );
 	ImGui::PopStyleColor();
-	ImGui::SameLine( width );
+	// a long one gets a line of its own rather than being cut short
+	const ImGuiWindow* window = ImGui::GetCurrentWindow();
+	const float column = window->Pos.x - window->Scroll.x + width + window->DC.GroupOffset.x + window->DC.ColumnsOffset.x;
+	if( ImGui::GetItemRectMax().x + 4.0f * scale <= column )
+	{
+		ImGui::SameLine( width );
+	}
 	ImGui::SetNextItemWidth( -FLT_MIN );
 }
 
@@ -907,9 +936,11 @@ bool DepthSwitch()
 {
 	bool changed = false;
 	const float h = ImGui::GetFrameHeight();
+	const float y = ImGui::GetCursorPosY();
 	ImGui::PushStyleVar( ImGuiStyleVar_ItemSpacing, ImVec2( 1.0f * scale, 0.0f ) );
 	for( int i = 0; i < 3; i++ )
 	{
+		ImGui::SetCursorPosY( y );		// a menu bar puts what follows back on its own line
 		const bool active = Depth() == i;
 		const char* name = DepthName( i );
 		const float w = ImGui::CalcTextSize( name ).x + 16.0f * scale;

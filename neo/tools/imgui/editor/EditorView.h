@@ -127,6 +127,11 @@ public:
 
 	void			Shutdown();
 
+	// shows a thing somewhere else for now (a cutscene's times being looked through): moved, and turned
+	// about pivot; a light in another colour (NULL: its own). The level itself doesn't change
+	void			Preview( int entity, const idVec3& pivot, const idVec3& moved, const idMat3& turn, const idVec3* color );
+	void			ClearPreview();
+
 	idList<idVec3>	leakPath;				// the last build's leak, from inside out to the void (drawn in red)
 
 	// the last build's areas and the portals between them (from <level>.proc)
@@ -219,6 +224,13 @@ private:
 
 	idRenderWorld* 	world;
 	idList<Built>	built;
+	struct previewed_t
+	{
+		int				entity;
+		renderEntity_t	re;			// as it was
+		renderLight_t	light;
+	};
+	idList<previewed_t>	previewed;
 	int				builtRevision;
 	const idMapFile* builtMap;
 	idStr			builtFocus;

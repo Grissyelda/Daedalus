@@ -26,10 +26,13 @@ lesson step 3 done: The second view
 # in the game
 Play log: 0.0 s cut_a: the cutscene starts (3.0 s)
 Play log: 1.5 s cut_a: Show words: 'Somebody is coming'
-Play log: 2.0 s lift_a: Show words: 'The lift is up'
+ s lift_a: Show words: 'The lift is up'
 Play log: 3.0 s cut_a: the cutscene is over
 AGAIN
 # set off, a mover's own rule waits until it's at the other end
 !Play log: 0.0 s lift_a: Show words
+# and gets there before the cutscene is over (about 2 s, give or take a frame)
+!Play log: 3.0 s lift_a: Show words
+!Play log: 3.1 s lift_a: Show words
 !signal caught
 !Sys_Error

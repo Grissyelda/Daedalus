@@ -1,0 +1,27 @@
+# every link and picture is there, every step ticks itself off, and the lessons follow each other
+help: 75 pages, 10 lessons, 0 problems
+help lesson lessons/first-rules: then lessons/locked-door
+help lesson lessons/first-cutscene: then lessons/cutscene-things
+help lesson lessons/cutscene-things: then nothing
+# whole questions
+help search 1: things/doors
+help search 1: lessons/locked-door
+help search 1: basics/when-it-goes-wrong
+help search 1: things/movers
+help search 1: things/sounds
+help search 1: cards/brushes
+help search zzqqx: 0 pages
+# what's selected
+help about trigger_multiple_0, which is selected: trigger_multiple
+help about What it does, and when: things/rules
+help about light_main, which is selected: light
+help about key_a, which is selected: daedalus_key
+help about The tool in your hand: Move: tools/move
+lesson step 1 done: Draw the door
+lesson step 2 done: Make it a door
+# larger text, while it runs
+Editor: text size 150%
+Editor: text size 100%
+SIZED
+!signal caught
+!Sys_Error

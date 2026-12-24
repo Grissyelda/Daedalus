@@ -1,5 +1,5 @@
 @order 10
-@alias cards/button button switch
+@alias cards/button button switch daedalus_button
 # Buttons
 
 A button is a small panel with a screen. The player looks at it and clicks, and it sets off what it's linked to.

@@ -169,14 +169,24 @@ public:
 	virtual void			GetViewParms( renderView_t* view );
 	virtual void			Stop();
 
-	bool					Running() const
-	{
-		return running;
-	}
+	// the colour over the picture now; false when there's none
+	bool					Fade( idVec4& color ) const;
 
 private:
 	void					Event_Activate( idEntity* activator );
 	int						Length() const;		// ms
+	void					ReadPaths();
+	void					MoveThings();		// where they are now
+
+	struct mover_t
+	{
+		idEntityPtr<idEntity>	thing;
+		idVec3					origin;			// where it stood at the start
+		idMat3					axis;
+		idVec3					color;			// a light's
+	};
+	idList<CameraPath::track_t>	tracks;
+	idList<mover_t>				movers;			// one for each track
 
 	idList<CameraPath::key_t>	views;			// in the level's space, not the cutscene's own
 	int						starttime = 0;

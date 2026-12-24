@@ -1,5 +1,5 @@
 @order 9
-@alias cards/mover mover platform lift
+@alias cards/mover mover platform lift daedalus_mover idMover elevator
 # Movers
 
 A mover is a brush that moves when something sets it off: a platform, a lift, a gate, a wall that slides away. Unlike a [door](things/doors), it doesn't open by itself when the player comes near.
