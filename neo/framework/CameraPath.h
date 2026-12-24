@@ -41,7 +41,9 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 	turning it moves the whole camera path, in a piece too. The ease says how a view is
 	reached from the one before: "step" cuts to it, "linear" flows through it, "in"
 	starts slow, "out" ends slow, "inout" does both. A name after the ease is a thing (or
-	the player) the camera keeps looking at, wherever both of them are.
+	the player) the camera keeps looking at, wherever both of them are. One with an @ is a
+	thing it rides on: the view is written as it is with that thing where it stands in the
+	level, and goes along when the thing moves or turns.
 
 	Other things change over time in the same way, each on a track of its own:
 
@@ -49,6 +51,9 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 		"thing1_1" "2000 0 0 128 0 90 0 inout"			time, how far from where it stands, its turn, ease
 		"light1"   "lamp_a"								a light that changes colour
 		"light1_1" "3000 1 0.2 0.1 linear"				time, red green blue, ease
+		"sound1"   "imported/theme"						a sound or music, heard everywhere
+		"sound1_1" "500 0.8 linear"						time it starts, how loud (0 to 1), ease; the next
+														ones change how loud it is
 		"fade1"    "0 0 0 0 1 linear"					time, red green blue, how much of it covers the picture
 
 ===============================================================================
@@ -75,12 +80,14 @@ struct key_t
 	float		fov = 90.0f;
 	ease_t		ease = EASE_LINEAR;
 	idStr		look;					// a view: the thing it looks at ("" for its own angles)
+	idStr		ride;					// a view: the thing it moves with ("" for none)
 };
 
 enum trackKind_t
 {
 	TRACK_THING,		// origin and angles, from where the thing stands
 	TRACK_LIGHT,		// origin is its colour
+	TRACK_SOUND,		// thing is the sound, origin.x how loud
 	TRACK_FADE,			// origin is the colour, angles.pitch how much of it there is
 	TRACK_NUM
 };
@@ -108,7 +115,15 @@ bool			At( const idList<key_t>& keys, int time, key_t& out );
 
 // where a thing a view looks at is, now; false when there's no such thing
 typedef bool ( *findPlace_t )( const char* thing, idVec3& at );
-bool			AtLooking( const idList<key_t>& keys, int time, findPlace_t find, key_t& out );
+// how far a thing a view rides on has gone: about its pivot, turned, then moved; false when there's no such thing
+typedef bool ( *findMove_t )( const char* thing, idVec3& pivot, idVec3& moved, idMat3& turned );
+bool			AtLooking( const idList<key_t>& keys, int time, findPlace_t find, findMove_t move, key_t& out );
+// a view as it is once what it rides on has moved, and back
+key_t			Ride( const key_t& key, const idVec3& pivot, const idVec3& moved, const idMat3& turned );
+key_t			Unride( const key_t& key, const idVec3& pivot, const idVec3& moved, const idMat3& turned );
+
+// how loud a sound's row is at a time, in dB over the sound's own; false before it starts
+bool			SoundAt( const track_t& track, int time, float& decibels );
 
 void			ReadTracks( const idDict& dict, idList<track_t>& tracks );
 void			WriteTracks( idDict& dict, idList<track_t>& tracks );
@@ -125,6 +140,11 @@ key_t			FromWorld( const key_t& key, const idVec3& origin, const idMat3& axis );
 // a recorded move cut down to the views that matter: what's left stays within
 // distance units and degrees of it
 void			Simplify( idList<key_t>& keys, float distance, float degrees );
+
+// a DOOM 3 camera animation (.md5camera): each of its frames as a view, a cut as EASE_STEP. False says why in error
+bool			ReadMD5Camera( const char* filename, const idVec3& offset, idList<key_t>& keys, idStr& error );
+// that many views cut down shot by shot, so it can be worked on
+void			SimplifyShots( idList<key_t>& keys, float distance, float degrees );
 
 }
 

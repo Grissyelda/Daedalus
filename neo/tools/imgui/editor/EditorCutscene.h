@@ -64,6 +64,14 @@ void				Leave();
 bool				Posing();
 void				FinishPose();
 
+// DOOM 3's own cameras (EditorDoomCamera.cpp): their card (true when one was made into a cutscene), their
+// way in the view, and what's wrong with them
+bool				DrawDoomCard( idMapEntity* ent );
+void				DrawDoomInView( void ( *line )( const idVec3& a, const idVec3& b, unsigned int color, float thickness ) );
+void				StopWatching();
+void				AddDoomProblems( const idMapFile* map, idList<Problems::problem_t>& out );
+void				EditorDoomCamera_f( const idCmdArgs& args );
+
 void				AddProblems( const idMapFile* map, idList<Problems::problem_t>& out );
 void				RegisterCommands();
 

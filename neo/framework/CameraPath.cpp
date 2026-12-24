@@ -149,6 +149,11 @@ idStr Format( const key_t& key )
 		text += " ";
 		text += key.look;
 	}
+	if( key.ride.Length() > 0 )
+	{
+		text += " @";
+		text += key.ride;
+	}
 	return text;
 }
 
@@ -158,6 +163,14 @@ bool Parse( const char* text, key_t& key )
 	if( !ParseValues( text, 6, CHANNELS, key, &look ) )
 	{
 		return false;
+	}
+	look.StripLeading( ' ' );
+	const int at = look.Find( '@' );
+	if( at >= 0 && ( at == 0 || look[at - 1] == ' ' ) )
+	{
+		key.ride = look.Right( look.Length() - at - 1 );
+		look.CapLength( at );
+		look.StripTrailing( ' ' );
 	}
 	key.look = look;
 	key.fov = idMath::ClampFloat( 1.0f, 170.0f, key.fov );
@@ -345,8 +358,52 @@ static idAngles Aim( const idVec3& from, const idVec3& to )
 	return dir.ToAngles();
 }
 
-bool AtLooking( const idList<key_t>& keys, int time, findPlace_t find, key_t& out )
+key_t Ride( const key_t& key, const idVec3& pivot, const idVec3& moved, const idMat3& turned )
 {
+	key_t out = key;
+	out.origin = ( key.origin - pivot ) * turned + pivot + moved;
+	if( !turned.IsIdentity() )
+	{
+		out.angles = ( key.angles.ToMat3() * turned ).ToAngles();
+	}
+	return out;
+}
+
+key_t Unride( const key_t& key, const idVec3& pivot, const idVec3& moved, const idMat3& turned )
+{
+	key_t out = key;
+	out.origin = ( key.origin - pivot - moved ) * turned.Transpose() + pivot;
+	if( !turned.IsIdentity() )
+	{
+		out.angles = ( key.angles.ToMat3() * turned.Transpose() ).ToAngles();
+	}
+	return out;
+}
+
+bool SoundAt( const track_t& track, int time, float& decibels )
+{
+	key_t at;
+	if( track.keys.Num() == 0 || time < track.keys[0].time || !At( track.keys, time, at ) )
+	{
+		return false;
+	}
+	const float loud = idMath::ClampFloat( 0.0f, 1.0f, at.origin.x );
+	decibels = loud > 0.001f ? 20.0f * log10f( loud ) : -60.0f;
+	return true;
+}
+
+bool AtLooking( const idList<key_t>& views, int time, findPlace_t find, findMove_t move, key_t& out )
+{
+	idList<key_t> keys = views;
+	for( int i = 0; move != NULL && i < keys.Num(); i++ )
+	{
+		idVec3 pivot, moved;
+		idMat3 turned;
+		if( keys[i].ride.Length() > 0 && move( keys[i].ride, pivot, moved, turned ) )
+		{
+			keys[i] = Ride( keys[i], pivot, moved, turned );
+		}
+	}
 	if( !At( keys, time, out ) )
 	{
 		return false;
@@ -376,8 +433,8 @@ bool AtLooking( const idList<key_t>& keys, int time, findPlace_t find, key_t& ou
 	return At( aimed, time, out );
 }
 
-static const char* const trackNames[TRACK_NUM] = { "thing", "light", "fade" };
-static const int trackValues[TRACK_NUM] = { 6, 3, 4 };
+static const char* const trackNames[TRACK_NUM] = { "thing", "light", "sound", "fade" };
+static const int trackValues[TRACK_NUM] = { 6, 3, 1, 4 };
 
 static void ReadKeys( const idDict& dict, const char* prefix, int count, idList<key_t>& keys )
 {
@@ -603,6 +660,7 @@ void Simplify( idList<key_t>& keys, float distance, float degrees )
 			{
 				off = Max( off, idMath::Fabs( idMath::AngleNormalize180( at.angles[a] - keys[i].angles[a] ) ) / degrees );
 			}
+			off = Max( off, idMath::Fabs( at.fov - keys[i].fov ) / ( degrees * 2.0f ) );
 			if( off > worstOff )
 			{
 				worstOff = off;
@@ -616,6 +674,99 @@ void Simplify( idList<key_t>& keys, float distance, float degrees )
 		}
 		keep[worst] = true;
 	}
+}
+
+void SimplifyShots( idList<key_t>& keys, float distance, float degrees )
+{
+	idList<key_t> all, shot;
+	for( int i = 0; i <= keys.Num(); i++ )
+	{
+		if( i == keys.Num() || ( i > 0 && keys[i].ease == EASE_STEP ) )
+		{
+			Simplify( shot, distance, degrees );
+			// a camera that stands still needs one view
+			if( shot.Num() == 2 && shot[0].origin.Compare( shot[1].origin, 0.05f ) && idMath::Fabs( shot[0].fov - shot[1].fov ) < 0.1f
+					&& ( shot[0].angles - shot[1].angles ).Normalize180().Compare( ang_zero, 0.05f ) && i < keys.Num() )
+			{
+				shot.SetNum( 1 );
+			}
+			all.Append( shot );
+			shot.Clear();
+		}
+		if( i < keys.Num() )
+		{
+			shot.Append( keys[i] );
+		}
+	}
+	keys = all;
+}
+
+bool ReadMD5Camera( const char* filename, const idVec3& offset, idList<key_t>& keys, idStr& error )
+{
+	keys.Clear();
+	idStr path = filename;
+	path.SetFileExtension( ".md5camera" );
+	idLexer src( LEXFL_ALLOWPATHNAMES | LEXFL_NOSTRINGESCAPECHARS | LEXFL_NOSTRINGCONCAT | LEXFL_NOFATALERRORS );
+	if( !src.LoadFile( path ) )
+	{
+		error = va( "%s isn't there", path.c_str() );
+		return false;
+	}
+	error = va( "%s isn't a camera DOOM 3 can read", path.c_str() );
+	idToken token;
+	if( !src.ExpectTokenString( "MD5Version" ) || src.ParseInt() != 10 || !src.ExpectTokenString( "commandline" ) || !src.ReadToken( &token ) || !src.ExpectTokenString( "numFrames" ) )
+	{
+		return false;
+	}
+	const int frames = src.ParseInt();
+	if( !src.ExpectTokenString( "frameRate" ) )
+	{
+		return false;
+	}
+	const int rate = src.ParseInt();
+	if( !src.ExpectTokenString( "numCuts" ) )
+	{
+		return false;
+	}
+	const int numCuts = src.ParseInt();
+	if( frames <= 0 || frames > 100000 || rate <= 0 || numCuts < 0 || numCuts > frames || !src.ExpectTokenString( "cuts" ) || !src.ExpectTokenString( "{" ) )
+	{
+		return false;
+	}
+	idList<int> cuts;
+	for( int i = 0; i < numCuts; i++ )
+	{
+		cuts.Append( src.ParseInt() );
+	}
+	if( !src.ExpectTokenString( "}" ) || !src.ExpectTokenString( "camera" ) || !src.ExpectTokenString( "{" ) )
+	{
+		return false;
+	}
+	// a cut's frame ends the shot before it, and the one after it begins the next at the same moment (as
+	// idCameraAnim::GetViewParms plays them)
+	int cut = 0;
+	for( int i = 0; i < frames; i++ )
+	{
+		key_t key;
+		idCQuat turn;
+		if( !src.Parse1DMatrix( 3, key.origin.ToFloatPtr() ) || !src.Parse1DMatrix( 3, turn.ToFloatPtr() ) )
+		{
+			keys.Clear();
+			return false;
+		}
+		key.fov = src.ParseFloat();
+		key.origin += offset;
+		key.angles = turn.ToQuat().ToMat3().ToAngles();
+		if( cut < cuts.Num() && i > cuts[cut] )
+		{
+			cut++;
+			key.ease = EASE_STEP;
+		}
+		key.time = ( int )( ( i - cut ) * 1000.0f / rate + 0.5f );
+		keys.Append( key );
+	}
+	error.Clear();
+	return true;
 }
 
 }

@@ -37,6 +37,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorHelp.h"
 #include "EditorIcons.h"
 #include "EditorRules.h"
+#include "EditorSounds.h"
 #include "EditorTheme.h"
 #include "EditorTimeline.h"
 
@@ -252,6 +253,53 @@ static bool LookPlace( const char* thing, idVec3& at )
 	return true;
 }
 
+// how far a thing a view rides on has gone by a time (the panel's, unless moveTime says another)
+static int moveTime = -1;
+
+static bool MovePlace( const char* thing, idVec3& pivot, idVec3& moved, idMat3& turned )
+{
+	const int e = ThingIndex( thing );
+	if( e < 0 )
+	{
+		return false;
+	}
+	pivot = Pivot( document.Map()->GetEntity( e ) );
+	moved.Zero();
+	turned.Identity();
+	const int c = FindIndex( current );
+	idList<CameraPath::track_t> tracks;
+	if( c > 0 )
+	{
+		CameraPath::ReadTracks( document.Map()->GetEntity( c )->epairs, tracks );
+	}
+	for( int i = 0; i < tracks.Num(); i++ )
+	{
+		const CameraPath::key_t start;
+		CameraPath::key_t now;
+		if( tracks[i].kind == CameraPath::TRACK_THING && tracks[i].thing.Icmp( thing ) == 0 && CameraPath::TrackAt( tracks[i], moveTime >= 0 ? moveTime : strip.playhead, &start, now ) )
+		{
+			moved = now.origin;
+			turned = now.angles.ToMat3();
+		}
+	}
+	return true;
+}
+
+// a view as it's seen at its own time, with what it rides on where it is then; and the way back, to be kept
+static CameraPath::key_t Seen( const CameraPath::key_t& key, bool back = false )
+{
+	idVec3 pivot, moved;
+	idMat3 turned;
+	moveTime = key.time;
+	const bool rides = key.ride.Length() > 0 && MovePlace( key.ride, pivot, moved, turned );
+	moveTime = -1;
+	if( !rides )
+	{
+		return key;
+	}
+	return back ? CameraPath::Unride( key, pivot, moved, turned ) : CameraPath::Ride( key, pivot, moved, turned );
+}
+
 // one undo step
 static void SetTracks( idMapEntity* ent, idList<CameraPath::track_t>& tracks, const char* label )
 {
@@ -327,6 +375,109 @@ static void PutLight( idMapEntity* ent, const char* thing, int time, const idVec
 	Help::Event( "cutscene.light" );
 }
 
+// a sound starts here; one that's in it already gets this loud here
+static void PutSound( idMapEntity* ent, const char* shader, int time, float loud )
+{
+	idList<CameraPath::track_t> tracks;
+	CameraPath::ReadTracks( ent->epairs, tracks );
+	CameraPath::key_t key;
+	key.time = Max( time, 0 );
+	key.origin.x = loud;
+	PutKey( TrackFor( tracks, CameraPath::TRACK_SOUND, shader ).keys, key, false );
+	SetTracks( ent, tracks, "Sound in a cutscene" );
+	Help::Event( "cutscene.sound" );
+}
+
+// two seconds of getting quieter, from here
+static void FadeSoundOut( idMapEntity* ent, const char* shader, int time )
+{
+	idList<CameraPath::track_t> tracks;
+	CameraPath::ReadTracks( ent->epairs, tracks );
+	idList<CameraPath::key_t>& keys = TrackFor( tracks, CameraPath::TRACK_SOUND, shader ).keys;
+	CameraPath::key_t key;
+	if( !CameraPath::At( keys, time, key ) )
+	{
+		return;
+	}
+	key.time = Max( time, keys[0].time );
+	key.ease = CameraPath::EASE_LINEAR;
+	for( int i = keys.Num() - 1; i >= 0; i-- )
+	{
+		if( keys[i].time > key.time )
+		{
+			keys.RemoveIndex( i );		// what it did later makes way
+		}
+	}
+	PutKey( keys, key, false );
+	key.time += 2000;
+	key.origin.x = 0.0f;
+	PutKey( keys, key, false );
+	SetTracks( ent, tracks, "Fade a sound out" );
+}
+
+/*
+===============================================================================
+
+	What's heard while the panel plays: each sound from its start, on an emitter of our own
+
+===============================================================================
+*/
+
+static idSoundEmitter*		emitter = NULL;
+static idStrList			heard;			// the sounds playing on it, by channel
+
+static void Quiet()
+{
+	if( emitter != NULL )
+	{
+		emitter->StopSound( SCHANNEL_ANY );
+	}
+	heard.Clear();
+}
+
+static void Hear( const idMapEntity* ent )
+{
+	idSoundWorld* world = common->MenuSW();
+	if( !strip.playing || world == NULL )
+	{
+		if( heard.Num() > 0 )
+		{
+			Quiet();
+		}
+		return;
+	}
+	idList<CameraPath::track_t> tracks;
+	CameraPath::ReadTracks( ent->epairs, tracks );
+	for( int i = 0; i < tracks.Num(); i++ )
+	{
+		float decibels;
+		if( tracks[i].kind != CameraPath::TRACK_SOUND || !CameraPath::SoundAt( tracks[i], strip.playhead, decibels ) )
+		{
+			continue;
+		}
+		const idSoundShader* shader = declManager->FindSound( tracks[i].thing );
+		int channel = heard.FindIndex( tracks[i].thing );
+		if( channel < 0 )
+		{
+			// there's no starting in the middle of one: it's heard when the time goes past its start
+			if( shader == NULL || strip.playhead > tracks[i].keys[0].time + 250 )
+			{
+				continue;
+			}
+			if( emitter == NULL )
+			{
+				emitter = world->AllocSoundEmitter();
+			}
+			channel = heard.Append( tracks[i].thing );
+			emitter->StartSound( shader, SCHANNEL_ONE + channel, 0.0f, SSF_GLOBAL );
+		}
+		if( shader != NULL )
+		{
+			emitter->FadeSound( SCHANNEL_ONE + channel, shader->GetParms()->volume + decibels, 0.0f );
+		}
+	}
+}
+
 // a second of fading, to black or back from it
 static void PutFade( idMapEntity* ent, int time, bool out )
 {
@@ -354,7 +505,7 @@ static void ShowThings( const idMapEntity* ent )
 		const int e = ThingIndex( tracks[i].thing );
 		const CameraPath::key_t start = StartOf( tracks[i] );
 		CameraPath::key_t now;
-		if( e < 0 || tracks[i].kind == CameraPath::TRACK_FADE || !CameraPath::TrackAt( tracks[i], strip.playhead, &start, now ) )
+		if( e < 0 || tracks[i].kind == CameraPath::TRACK_FADE || tracks[i].kind == CameraPath::TRACK_SOUND || !CameraPath::TrackAt( tracks[i], strip.playhead, &start, now ) )
 		{
 			continue;
 		}
@@ -374,7 +525,7 @@ static void ShowThings( const idMapEntity* ent )
 					color = at.origin;
 					colored = true;
 				}
-				else
+				else if( tracks[t].kind == CameraPath::TRACK_THING )
 				{
 					moved = at;
 				}
@@ -574,7 +725,7 @@ static void Look( const idList<CameraPath::key_t>& views )
 	{
 		ShowThings( document.Map()->GetEntity( cutscene ) );
 	}
-	if( !CameraPath::AtLooking( views, strip.playhead, LookPlace, at ) )
+	if( !CameraPath::AtLooking( views, strip.playhead, LookPlace, MovePlace, at ) )
 	{
 		return;
 	}
@@ -595,6 +746,8 @@ void Leave()
 	}
 	view.camera.roll = 0.0f;
 	view.camera.fov = 90.0f;
+	Quiet();
+	StopWatching();
 	HideThings();
 	ForgetPose();
 	strip.playing = false;
@@ -642,7 +795,8 @@ static void ChangeView( idMapEntity* ent, int index )
 	CameraPath::key_t key = FromView( views[index].time );
 	key.ease = views[index].ease;
 	key.look = views[index].look;
-	views[index] = key;
+	key.ride = views[index].ride;
+	views[index] = Seen( key, true );
 	SetViews( ent, views, "Change view" );
 }
 
@@ -720,15 +874,27 @@ static idStr DoWords( Rules::do_t d )
 	return Rules::Sentence( d );
 }
 
+// a sound as the Content panel calls it
+static idStr SoundWords( const char* shader )
+{
+	idStr name = shader;
+	name.StripLeadingOnce( "imported/" );
+	return name;
+}
+
 static idStr TrackWords( const CameraPath::track_t& track )
 {
+	if( track.kind == CameraPath::TRACK_SOUND )
+	{
+		return idStr( va( "Sound: %s", SoundWords( track.thing ).c_str() ) );
+	}
 	return track.kind == CameraPath::TRACK_FADE ? idStr( "Fade" ) : idStr( va( track.kind == CameraPath::TRACK_LIGHT ? "%s's colour" : "%s moves", track.thing.c_str() ) );
 }
 
 // a thing's row begins with where it starts, which isn't a key of its own
 static bool ShowsStart( const CameraPath::track_t& track )
 {
-	return track.kind != CameraPath::TRACK_FADE && track.keys.Num() > 0 && track.keys[0].time > 0;
+	return ( track.kind == CameraPath::TRACK_THING || track.kind == CameraPath::TRACK_LIGHT ) && track.keys.Num() > 0 && track.keys[0].time > 0;
 }
 
 static void Tracks( const idList<CameraPath::key_t>& views, const idList<CameraPath::track_t>& things, const idList<Rules::do_t>& dos, idList<Timeline::track_t>& tracks )
@@ -764,6 +930,10 @@ static void Tracks( const idList<CameraPath::key_t>& views, const idList<CameraP
 			if( things[i].kind == CameraPath::TRACK_FADE )
 			{
 				key.value = va( "%d%% covered", idMath::Ftoi( from.angles.pitch * 100.0f + 0.5f ) );
+			}
+			else if( things[i].kind == CameraPath::TRACK_SOUND )
+			{
+				key.value = va( "%s, %d%% loud", k == 0 ? "starts" : "then", idMath::Ftoi( from.origin.x * 100.0f + 0.5f ) );
 			}
 			else if( things[i].kind == CameraPath::TRACK_LIGHT )
 			{
@@ -813,7 +983,7 @@ static void ApplyTrack( idMapEntity* ent, const Timeline::edit_t& edit, const id
 		// as it is at that time, to change from there
 		const CameraPath::key_t start = StartOf( track );
 		CameraPath::key_t key;
-		if( KeyAt( track.keys, edit.time ) < 0 && CameraPath::TrackAt( track, edit.time, track.kind == CameraPath::TRACK_FADE ? NULL : &start, key ) )
+		if( KeyAt( track.keys, edit.time ) < 0 && CameraPath::TrackAt( track, edit.time, track.kind == CameraPath::TRACK_FADE || track.kind == CameraPath::TRACK_SOUND ? NULL : &start, key ) )
 		{
 			key.time = edit.time;
 			CameraPath::AddKey( track.keys, key, track.kind == CameraPath::TRACK_THING );
@@ -943,7 +1113,17 @@ static bool Setting( const idMapEntity* ent, const char* key )
 	return ent->epairs.GetBool( key, def != NULL ? def->dict.GetString( key, "0" ) : "0" );
 }
 
-// the settings of the view under the playhead
+// a view rides on a thing (or on none), and looks the same as before at its own time
+static void SetRide( idMapEntity* ent, idList<CameraPath::key_t>& views, int index, const char* ride )
+{
+	CameraPath::key_t seen = Seen( views[index] );
+	seen.ride = ride;
+	views[index] = Seen( seen, true );
+	SetViews( ent, views, "Moves with" );
+	Look( views );
+	Help::Event( "cutscene.ride" );
+}
+
 // the next control beside the last, or below when it doesn't fit there
 static void OnSameLine( float width )
 {
@@ -953,6 +1133,7 @@ static void OnSameLine( float width )
 	}
 }
 
+// the settings of the view under the playhead
 static void DrawViewSettings( idMapEntity* ent, idList<CameraPath::key_t>& views, int index )
 {
 	CameraPath::key_t& key = views[index];
@@ -1005,6 +1186,32 @@ static void DrawViewSettings( idMapEntity* ent, idList<CameraPath::key_t>& views
 	{
 		return;
 	}
+	OnSameLine( width * 1.8f );
+	ImGui::SetNextItemWidth( width * 1.8f );
+	const idStr rides = key.ride.IsEmpty() ? idStr( "Stays where you put it" ) : idStr( va( "Moves with %s", key.ride.c_str() ) );
+	if( ImGui::BeginCombo( "##ride", rides, ImGuiComboFlags_HeightLarge ) )
+	{
+		bool picked = ImGui::Selectable( "Stays where you put it", key.ride.IsEmpty() );
+		idStr ride;
+		ImGui::Separator();
+		const idMapFile* map = document.Map();
+		for( int i = 1; i < map->GetNumEntities(); i++ )
+		{
+			const char* name = map->GetEntity( i )->epairs.GetString( "name" );
+			if( name[0] != '\0' && !IsCutscene( map->GetEntity( i ) ) && idStr::Icmp( map->GetEntity( i )->epairs.GetString( "classname" ), "info_player_start" ) != 0
+					&& ImGui::Selectable( name, key.ride.Icmp( name ) == 0 ) )
+			{
+				ride = name;
+				picked = true;
+			}
+		}
+		ImGui::EndCombo();
+		if( picked && ride.Icmp( key.ride ) != 0 )
+		{
+			SetRide( ent, views, index, ride );
+		}
+	}
+	UI::Tip( "The camera goes along with a thing, as if it were fixed to it: a lift, a door, a cart. Give the next view the same one, and it rides all the way between them" );
 	// drags try the value out in the view, and keep it when let go. On a line of their own when there's no room
 	OnSameLine( width * ( UI::Depth() >= 2 ? 6.7f : 2.1f ) );
 	ImGui::SetNextItemWidth( width );
@@ -1101,6 +1308,26 @@ static void DrawKeySettings( idMapEntity* ent, idList<CameraPath::track_t>& trac
 			SetTracks( ent, tracks, "Light off" );
 		}
 	}
+	else if( track.kind == CameraPath::TRACK_SOUND )
+	{
+		ImGui::SetNextItemWidth( width );
+		float percent = key.origin.x * 100.0f;
+		if( ImGui::SliderFloat( "##loud", &percent, 0.0f, 100.0f, "%.0f%% loud" ) )
+		{
+			key.origin.x = percent / 100.0f;
+			changed = true;
+		}
+		Bracket( label );
+		UI::Tip( k == 0 ? "How loud it starts" : "How loud it is by then. It changes evenly from the mark before" );
+		OnSameLine( ImGui::GetFontSize() * 10.0f );
+		if( ImGui::Button( "Fade out from here" ) )
+		{
+			const idStr shader = track.thing;
+			FadeSoundOut( ent, shader, key.time );
+			ImGui::PopID();
+			return;
+		}
+	}
 	else
 	{
 		changed |= ImGui::ColorEdit3( "##colour", key.origin.ToFloatPtr(), ImGuiColorEditFlags_Float | ImGuiColorEditFlags_NoInputs );
@@ -1132,7 +1359,7 @@ static void DrawAddMenu( idMapEntity* ent )
 		ImGui::OpenPopup( "cutscene_more" );
 	}
 	UI::Mark( "cutscene_more" );
-	UI::Tip( "Move a thing, change a light, or fade the picture, at this time" );
+	UI::Tip( "Move a thing, change a light, play a sound, or fade the picture, at this time" );
 	if( !ImGui::BeginPopup( "cutscene_more" ) )
 	{
 		return;
@@ -1168,6 +1395,58 @@ static void DrawAddMenu( idMapEntity* ent )
 		}
 		ImGui::EndMenu();
 	}
+	if( ImGui::BeginMenu( ICON_PLAY "  Play a sound or music" ) )
+	{
+		const idList<Sounds::sound_t>& sounds = Sounds::List();
+		for( int i = 0; i < sounds.Num(); i++ )
+		{
+			if( ImGui::MenuItem( sounds[i].name ) )
+			{
+				PutSound( ent, Sounds::ShaderName( sounds[i].name ), time, 1.0f );
+				break;
+			}
+		}
+		if( sounds.Num() == 0 )
+		{
+			ImGui::TextDisabled( "No sounds of your own yet: drop a .wav or .ogg on the window" );
+		}
+		// the game's own, by name
+		if( UI::Depth() >= 1 )
+		{
+			static char filter[64] = "";
+			ImGui::Separator();
+			ImGui::SetNextItemWidth( ImGui::GetFontSize() * 14.0f );
+			ImGui::InputTextWithHint( "##find", "Find any sound by name", filter, sizeof( filter ) );
+			int found = 0;
+			for( int i = 0; filter[0] != '\0' && i < declManager->GetNumDecls( DECL_SOUND ) && found < 20; i++ )
+			{
+				const idDecl* decl = declManager->DeclByIndex( DECL_SOUND, i, false );
+				if( decl != NULL && idStr::FindText( decl->GetName(), filter, false ) >= 0 )
+				{
+					found++;
+					if( ImGui::MenuItem( decl->GetName() ) )
+					{
+						PutSound( ent, decl->GetName(), time, 1.0f );
+						filter[0] = '\0';
+						break;
+					}
+				}
+			}
+		}
+		ImGui::EndMenu();
+	}
+	{
+		idList<CameraPath::track_t> tracks;
+		CameraPath::ReadTracks( ent->epairs, tracks );
+		for( int i = 0; i < tracks.Num(); i++ )
+		{
+			if( tracks[i].kind == CameraPath::TRACK_SOUND && tracks[i].keys.Num() > 0 && time > tracks[i].keys[0].time
+					&& ImGui::MenuItem( va( ICON_PLAY "  Fade out %s", SoundWords( tracks[i].thing ).c_str() ) ) )
+			{
+				FadeSoundOut( ent, tracks[i].thing, time );
+			}
+		}
+	}
 	if( ImGui::MenuItem( ICON_EYE_OFF "  Fade to black" ) )
 	{
 		PutFade( ent, time, true );
@@ -1177,7 +1456,7 @@ static void DrawAddMenu( idMapEntity* ent )
 		PutFade( ent, time, false );
 	}
 	ImGui::Separator();
-	ImGui::TextDisabled( "Sounds, words, doors: Do... on its When / Do card" );
+	ImGui::TextDisabled( "Words, doors, monsters: Do... on its When / Do card" );
 	ImGui::EndPopup();
 }
 
@@ -1237,7 +1516,7 @@ void Draw( const char* title, bool* open )
 			ImGui::SameLine();
 			ImGui::AlignTextToFramePadding();
 			ImGui::Text( "Put %s where it should be at %.2f s, then", pose.thing.c_str(), pose.time / 1000.0f );
-			ImGui::SameLine();
+			OnSameLine( ImGui::GetFontSize() * 11.0f );		// Keep it and Cancel, together
 			const bool keep = UI::ColorButton( ICON_OK "  Keep it", UI::Accent() );
 			UI::Mark( "cutscene_keep" );
 			ImGui::SameLine();
@@ -1270,7 +1549,7 @@ void Draw( const char* title, bool* open )
 	UI::Tip( "Where you're looking from now becomes the camera's next view. Fly somewhere else and add another: it moves from one to the next" );
 	if( here >= 0 )
 	{
-		ImGui::SameLine();
+		OnSameLine( ImGui::GetFontSize() * 8.0f );
 		if( ImGui::Button( va( "Change view %d", here + 1 ) ) )
 		{
 			ChangeView( ent, here );
@@ -1345,6 +1624,7 @@ void Draw( const char* title, bool* open )
 	{
 		Look( views );
 	}
+	Hear( ent );
 	const Timeline::edit_t edit = Timeline::Draw( strip, tracks, ImGui::GetContentRegionAvail().y );
 	if( !recording )
 	{
@@ -1399,13 +1679,20 @@ void DrawInView( void ( *line )( const idVec3& a, const idVec3& b, ImU32 color, 
 			}
 			const int steps = 16;
 			const int span = views[i].time - views[i - 1].time;
-			CameraPath::At( views, views[i - 1].time, a );
+			moveTime = views[i - 1].time;
+			CameraPath::AtLooking( views, moveTime, NULL, MovePlace, a );
 			for( int s = 1; s <= steps; s++ )
 			{
-				CameraPath::At( views, views[i - 1].time + span * s / steps, b );
+				moveTime = views[i - 1].time + span * s / steps;
+				CameraPath::AtLooking( views, moveTime, NULL, MovePlace, b );
 				line( a.origin, b.origin, UI::AccentU32( 0.8f ), 2.0f );
 				a = b;
 			}
+		}
+		moveTime = -1;
+		for( int i = 0; i < views.Num(); i++ )
+		{
+			views[i] = Seen( views[i] );
 		}
 		// where things go: a line, and their box at each stop
 		idList<CameraPath::track_t> things;
@@ -1559,7 +1846,7 @@ void AddProblems( const idMapFile* map, idList<Problems::problem_t>& out )
 		const char* name = ent->epairs.GetString( "name" );
 		idList<CameraPath::key_t> views;
 		CameraPath::Read( ent->epairs, views );
-		if( views.Num() == 0 && ent->epairs.MatchPrefix( "thing" ) == NULL && ent->epairs.MatchPrefix( "light" ) == NULL )
+		if( views.Num() == 0 && ent->epairs.MatchPrefix( "thing" ) == NULL && ent->epairs.MatchPrefix( "light" ) == NULL && ent->epairs.MatchPrefix( "sound" ) == NULL )
 		{
 			Problems::problem_t& p = out.Alloc();
 			p = Problems::problem_t();
@@ -1574,11 +1861,25 @@ void AddProblems( const idMapFile* map, idList<Problems::problem_t>& out )
 		idStrList named;
 		for( int i = 0; i < things.Num(); i++ )
 		{
-			named.AddUnique( things[i].thing );
+			if( things[i].kind != CameraPath::TRACK_SOUND )
+			{
+				named.AddUnique( things[i].thing );
+			}
+			else if( declManager->FindType( DECL_SOUND, things[i].thing, false ) == NULL )
+			{
+				Problems::problem_t& p = out.Alloc();
+				p = Problems::problem_t();
+				p.code = "cutscene_missing_sound";
+				p.where = Selection( e );
+				p.subject = things[i].thing;
+				p.text = va( "The cutscene %s plays %s, which isn't in the project.", name, things[i].thing.c_str() );
+				p.next = "Bring the sound in again under that name, or take its row out in the Cutscene panel (pick its marks and press Delete).";
+			}
 		}
 		for( int i = 0; i < views.Num(); i++ )
 		{
 			named.AddUnique( views[i].look );
+			named.AddUnique( views[i].ride );
 		}
 		for( int i = 0; i < named.Num(); i++ )
 		{
@@ -1705,6 +2006,21 @@ static void EditorCutscene_f( const idCmdArgs& args )
 		views[index].look = args.Argv( 3 );
 		SetViews( ent, views, "Look at" );
 	}
+	else if( what.Icmp( "ride" ) == 0 && valid && args.Argc() >= 4 )
+	{
+		SetRide( ent, views, index, idStr::Icmp( args.Argv( 3 ), "none" ) == 0 ? "" : args.Argv( 3 ) );
+	}
+	else if( what.Icmp( "sound" ) == 0 && args.Argc() >= 4 )
+	{
+		if( args.Argc() >= 5 && idStr::Icmp( args.Argv( 4 ), "out" ) == 0 )
+		{
+			FadeSoundOut( ent, args.Argv( 2 ), atoi( args.Argv( 3 ) ) );
+		}
+		else
+		{
+			PutSound( ent, args.Argv( 2 ), atoi( args.Argv( 3 ) ), args.Argc() >= 5 ? atof( args.Argv( 4 ) ) : 1.0f );
+		}
+	}
 	else if( what.Icmp( "light" ) == 0 && args.Argc() >= 7 )
 	{
 		PutLight( ent, args.Argv( 2 ), atoi( args.Argv( 3 ) ), idVec3( atof( args.Argv( 4 ) ), atof( args.Argv( 5 ) ), atof( args.Argv( 6 ) ) ) );
@@ -1755,7 +2071,7 @@ static void EditorCutscene_f( const idCmdArgs& args )
 	}
 	else if( what.Length() > 0 && what.Icmp( "pick" ) != 0 )
 	{
-		common->Printf( "usage: editorCutscene [pick <name> | add [ms] | change <view> | remove <view> | ease <view> <step|linear|in|out|inout> | move <view> <ms> | look <view> <thing> | thing <name> <ms> <x y z> [turn] | light <name> <ms> <r g b> | fade <ms> <in|out> | pose <thing> <ms> | keep | cancel | movedo <line> <ms> | at <ms> | record [ms] | try]\n" );
+		common->Printf( "usage: editorCutscene [pick <name> | add [ms] | change <view> | remove <view> | ease <view> <step|linear|in|out|inout> | move <view> <ms> | look <view> <thing> | ride <view> <thing|none> | sound <name> <ms> [loud 0 to 1|out] | thing <name> <ms> <x y z> [turn] | light <name> <ms> <r g b> | fade <ms> <in|out> | pose <thing> <ms> | keep | cancel | movedo <line> <ms> | at <ms> | record [ms] | try]\n" );
 		return;
 	}
 	Print( ent );

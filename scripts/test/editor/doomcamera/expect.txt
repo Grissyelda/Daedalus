@@ -1,0 +1,22 @@
+# read as the game plays it: a cut's two frames are at one moment
+camera cam_a: 4.00 s, 98 frames, 2 shots; as a cutscene 11 views, within 0.9 units and 0.0 degrees
+camera cam_a at 1000 ms: 250 100 64, angles 0 0 0, lens 90
+camera cam_a at 3000 ms: 300 300 100, angles 0 45 0, lens 75
+camera cam_v: stays at 200 200 64, angles 0 90 0, lens 60, only for scripts
+camera cam_gone: cams/nowhere.md5camera isn't there
+before: problem: warning camera_missing_file [cam_gone] The camera cam_gone plays cams/nowhere.md5camera, which isn't in the project.
+# made into a cutscene: the same picture, and what it set off at its end still goes off then
+camera cam_a: is a cutscene now
+cutscene view 10: 2000 300 300 100 0 0 0 90 step
+cutscene at 3000 ms: camera at 300 300 100, angles 0 45 0, lens 75.0
+cutscene at 4.00 s: Show words: "It is over"
+made: problems: 0 errors, 0 warnings, 1 notes
+# the script that waited for the animation waits for the cutscene
+cam_a: the cutscene starts (4.0 s)
+cam_a: the cutscene is over
+waited for cam_a
+AFTER
+!signal caught
+!Sys_Error
+# set off by rules now, and turned to what it looks at
+camera cam_v: stays at 200 200 64, angles -45 0 0, lens 60

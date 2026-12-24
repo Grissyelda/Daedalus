@@ -174,7 +174,12 @@ public:
 
 private:
 	void					Event_Activate( idEntity* activator );
+	// as DOOM 3's camera animations answer a script: start, stop, and sys.waitFor
+	void					Event_Start();
+	void					Event_Stop();
+	void					Event_SetCallback();
 	int						Length() const;		// ms
+	void					PlaySounds( int now );
 	void					ReadPaths();
 	void					MoveThings();		// where they are now
 
@@ -184,6 +189,7 @@ private:
 		idVec3					origin;			// where it stood at the start
 		idMat3					axis;
 		idVec3					color;			// a light's
+		bool					playing = false;	// a sound's: it has started
 	};
 	idList<CameraPath::track_t>	tracks;
 	idList<mover_t>				movers;			// one for each track
@@ -192,6 +198,7 @@ private:
 	int						starttime = 0;
 	bool					running = false;
 	bool					played = false;
+	int						waitingThread = 0;
 };
 
 #endif /* !__GAME_CAMERA_H__ */

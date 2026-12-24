@@ -1,0 +1,22 @@
+# a sound's row: where it starts, how loud, and two seconds to fade out
+cutscene row Sound: hum: 0.50 s: starts, 100% loud (linear)
+cutscene row Sound: hum: 1.00 s: then, 50% loud (linear)
+cutscene row Sound: tone24: 1.00 s: then, 25% loud (linear)
+cutscene row Sound: tone24: 3.00 s: then, 0% loud (linear)
+# riding on the lift: kept as it'd be with the lift down, and the same picture as before at its own time
+cutscene view 2: 2000 400 480 -16 10 0 0 90 inout @lift_a
+cutscene at 2000 ms: camera at 480 400 80, angles 10 90 0, lens 90.0
+!cutscene at 2000 ms: camera at 400
+gone: problem: warning cutscene_missing_sound [cut_a] The cutscene cut_a plays imported/gone, which isn't in the project.
+!cutscene_missing_thing
+made: problems: 0 errors, 0 warnings, 1 notes
+# in the game
+Play log: 0.2 s cut_a: imported/tone24 starts
+s cut_a: imported/hum starts
+(480 400 80) 90.0
+s cut_a: imported/tone24 stops
+# a script waits for it
+waited for it, lift at 480 480 72
+AGAIN
+!signal caught
+!Sys_Error

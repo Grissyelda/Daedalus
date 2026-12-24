@@ -1014,6 +1014,9 @@ void idCameraAnim::Event_SetCallback()
 
 CLASS_DECLARATION( idCamera, idCutscene )
 EVENT( EV_Activate,				idCutscene::Event_Activate )
+EVENT( EV_Camera_Start,			idCutscene::Event_Start )
+EVENT( EV_Camera_Stop,			idCutscene::Event_Stop )
+EVENT( EV_Thread_SetCallback,	idCutscene::Event_SetCallback )
 END_CLASS
 
 void idCutscene::Save( idSaveGame* savefile ) const
@@ -1021,6 +1024,7 @@ void idCutscene::Save( idSaveGame* savefile ) const
 	savefile->WriteInt( starttime );
 	savefile->WriteBool( running );
 	savefile->WriteBool( played );
+	savefile->WriteInt( waitingThread );
 	savefile->WriteInt( movers.Num() );
 	for( int i = 0; i < movers.Num(); i++ )
 	{
@@ -1028,6 +1032,7 @@ void idCutscene::Save( idSaveGame* savefile ) const
 		savefile->WriteVec3( movers[i].origin );
 		savefile->WriteMat3( movers[i].axis );
 		savefile->WriteVec3( movers[i].color );
+		savefile->WriteBool( movers[i].playing );
 	}
 }
 
@@ -1036,6 +1041,7 @@ void idCutscene::Restore( idRestoreGame* savefile )
 	savefile->ReadInt( starttime );
 	savefile->ReadBool( running );
 	savefile->ReadBool( played );
+	savefile->ReadInt( waitingThread );
 	int num;
 	savefile->ReadInt( num );
 	movers.SetNum( num );
@@ -1045,6 +1051,7 @@ void idCutscene::Restore( idRestoreGame* savefile )
 		savefile->ReadVec3( movers[i].origin );
 		savefile->ReadMat3( movers[i].axis );
 		savefile->ReadVec3( movers[i].color );
+		savefile->ReadBool( movers[i].playing );
 	}
 	// the views are in its settings, which the saved game has
 	ReadPaths();
@@ -1093,8 +1100,54 @@ static bool CutsceneLookAt( const char* thing, idVec3& at )
 	return true;
 }
 
+// how far a thing a view rides on is from where it stands in the level
+static bool CutsceneMove( const char* thing, idVec3& pivot, idVec3& moved, idMat3& turned )
+{
+	const idEntity* ent = gameLocal.FindEntity( thing );
+	if( ent == NULL )
+	{
+		return false;
+	}
+	idMat3 was;
+	if( !ent->spawnArgs.GetMatrix( "rotation", "1 0 0 0 1 0 0 0 1", was ) )
+	{
+		const float angle = ent->spawnArgs.GetFloat( "angle", "0" );
+		was = angle != 0.0f ? idAngles( 0.0f, angle, 0.0f ).ToMat3() : mat3_identity;
+	}
+	pivot = ent->spawnArgs.GetVector( "origin", "0 0 0" );
+	moved = ent->GetPhysics()->GetOrigin() - pivot;
+	turned = was.Transpose() * ent->GetPhysics()->GetAxis();
+	return true;
+}
+
+void idCutscene::PlaySounds( int now )
+{
+	for( int i = 0; i < tracks.Num() && i < movers.Num(); i++ )
+	{
+		float decibels;
+		if( tracks[i].kind != CameraPath::TRACK_SOUND || !CameraPath::SoundAt( tracks[i], now, decibels ) )
+		{
+			continue;
+		}
+		// each row on a channel of its own
+		const s_channelType channel = SND_CHANNEL_MUSIC + 1 + i;
+		const idSoundShader* shader = declManager->FindSound( tracks[i].thing );
+		if( !movers[i].playing )
+		{
+			movers[i].playing = true;
+			StartSoundShader( shader, channel, SSF_GLOBAL, false, NULL );
+			gameLocal.PlayLog( GetName(), "%s starts", tracks[i].thing.c_str() );
+		}
+		if( refSound.referenceSound != NULL && shader != NULL )
+		{
+			refSound.referenceSound->FadeSound( channel, shader->GetParms()->volume + decibels, 0.0f );
+		}
+	}
+}
+
 void idCutscene::MoveThings()
 {
+	PlaySounds( Min( gameLocal.time - starttime, Length() ) );
 	const int now = Min( gameLocal.time - starttime, Length() );
 	for( int i = 0; i < tracks.Num() && i < movers.Num(); i++ )
 	{
@@ -1164,7 +1217,8 @@ void idCutscene::Event_Activate( idEntity* activator )
 	movers.SetNum( tracks.Num() );
 	for( int i = 0; i < tracks.Num(); i++ )
 	{
-		idEntity* ent = tracks[i].thing.Length() > 0 ? gameLocal.FindEntity( tracks[i].thing ) : NULL;
+		movers[i].playing = false;
+		idEntity* ent = tracks[i].thing.Length() > 0 && tracks[i].kind != CameraPath::TRACK_SOUND ? gameLocal.FindEntity( tracks[i].thing ) : NULL;
 		movers[i].thing = ent;
 		movers[i].origin = ent != NULL ? ent->GetPhysics()->GetOrigin() : vec3_origin;
 		movers[i].axis = ent != NULL ? ent->GetPhysics()->GetAxis() : mat3_identity;
@@ -1185,6 +1239,29 @@ void idCutscene::Event_Activate( idEntity* activator )
 		}
 	}
 	ActivateTargets( activator );
+}
+
+void idCutscene::Event_Start()
+{
+	Event_Activate( this );
+}
+
+void idCutscene::Event_Stop()
+{
+	Stop();
+}
+
+void idCutscene::Event_SetCallback()
+{
+	if( running && waitingThread == 0 )
+	{
+		waitingThread = idThread::CurrentThreadNum();
+		idThread::ReturnInt( true );
+	}
+	else
+	{
+		idThread::ReturnInt( false );
+	}
 }
 
 void idCutscene::Think()
@@ -1209,9 +1286,31 @@ void idCutscene::Stop()
 	running = false;
 	BecomeInactive( TH_THINK );
 	gameLocal.PlayLog( GetName(), "the cutscene is over" );
+	// what repeats ends with it, and what has faded out; a last sound rings on, unless the player skipped it all
+	for( int i = 0; i < tracks.Num() && i < movers.Num(); i++ )
+	{
+		if( tracks[i].kind != CameraPath::TRACK_SOUND || !movers[i].playing )
+		{
+			continue;
+		}
+		float decibels = 0.0f;
+		CameraPath::SoundAt( tracks[i], Length(), decibels );
+		const idSoundShader* shader = declManager->FindSound( tracks[i].thing );
+		if( gameLocal.skipCinematic || decibels <= DB_SILENCE || shader == NULL || ( shader->GetParms()->soundShaderFlags & SSF_LOOPING ) != 0 )
+		{
+			StopSound( SND_CHANNEL_MUSIC + 1 + i, false );
+			gameLocal.PlayLog( GetName(), "%s stops", tracks[i].thing.c_str() );
+		}
+		movers[i].playing = false;
+	}
 	if( gameLocal.GetCamera() == this )
 	{
 		gameLocal.SetCamera( NULL );
+	}
+	if( waitingThread != 0 )
+	{
+		idThread::ObjectMoveDone( waitingThread, this );
+		waitingThread = 0;
 	}
 }
 
@@ -1241,11 +1340,11 @@ void idCutscene::GetViewParms( renderView_t* view )
 		way[0].time = fromPlayer ? 0 : last.time;
 		way[1].time = fromPlayer ? first.time : Length();
 		way[1].ease = CameraPath::EASE_INOUT;
-		CameraPath::AtLooking( way, now, CutsceneLookAt, at );
+		CameraPath::AtLooking( way, now, CutsceneLookAt, CutsceneMove, at );
 	}
 	else
 	{
-		CameraPath::AtLooking( views, now, CutsceneLookAt, at );
+		CameraPath::AtLooking( views, now, CutsceneLookAt, CutsceneMove, at );
 	}
 	view->vieworg = at.origin;
 	view->viewaxis = at.angles.ToMat3();

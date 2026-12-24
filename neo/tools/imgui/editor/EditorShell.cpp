@@ -5745,7 +5745,7 @@ static void DrawEntityInspector( idMapEntity* ent )
 	{
 		DrawCounterCard( ent, def );
 	}
-	if( Cutscene::IsCutscene( ent ) && Cutscene::DrawCard( ent ) )
+	if( ( Cutscene::IsCutscene( ent ) && Cutscene::DrawCard( ent ) ) || Cutscene::DrawDoomCard( ent ) )
 	{
 		showCutscene = true;
 		ImGui::SetWindowFocus( WINDOW_CUTSCENE );
@@ -12144,6 +12144,7 @@ static void HandleViewport()
 		DrawGizmo();
 	}
 	Cutscene::DrawInView( DrawScreenLine );
+	Cutscene::DrawDoomInView( DrawScreenLine );
 	DrawViewOverlay();
 	HandleShapeDrag();
 
@@ -13426,6 +13427,7 @@ static void RefreshProblems( bool force )
 		Pdas::AddProblems( map, problems );
 	}
 	Cutscene::AddProblems( map, problems );
+	Cutscene::AddDoomProblems( map, problems );
 	// the GUIs it uses: the HUD and its Screens (decision record 0010, 3.9f2)
 	GuiCheck::AddLevelProblems( map, problems );
 	// the heavy places found the last time this level was played
@@ -16158,6 +16160,7 @@ static void RegisterProblemCommands()
 	Levels::RegisterCommands();
 	Pdas::RegisterCommands();
 	Cutscene::RegisterCommands();
+	cmdSystem->AddCommand( "editorDoomCamera", Cutscene::EditorDoomCamera_f, CMD_FL_SYSTEM, "a DOOM 3 camera in the level: editorDoomCamera <name|all> [at <ms>|cutscene]" );
 	cmdSystem->AddCommand( "editorRecover", EditorRecover_f, CMD_FL_SYSTEM, "brings back a file's unsaved work: editorRecover maps/<level>.map" );
 	cmdSystem->AddCommand( "editorScriptStep", EditorScriptStep_f, CMD_FL_SYSTEM, "lets a stopped script go: run, into, over or out" );
 	cmdSystem->AddCommand( "editorScriptWatch", EditorScriptWatch_f, CMD_FL_SYSTEM, "prints a name's value as the stopped script sees it" );

@@ -104,6 +104,8 @@ for name in "${TESTS[@]}"; do
 
 	if [ "$ok" -eq 1 ]; then
 		echo "PASS $name ($((SECONDS - start))s)"
+		# what happened in play, when a few tests are looked into (CI: from_run)
+		[ -z "${VERBOSE:-}" ] || grep -hE "^Play log:|^LOADED|^SKIPPED" "$WORK/editor.log" || true
 		[ -n "${KEEP:-}" ] || rm -rf "$WORK"	# KEEP=1 keeps the logs of passing tests too
 	else
 		echo "FAIL $name (log: $LOG)"

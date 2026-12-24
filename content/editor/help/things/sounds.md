@@ -36,3 +36,5 @@ At **Understand**, a sound's card has **Saved as**: **Wave** or **Ogg**.
 The wave copy is always kept as the exact original. The Ogg is made from it, so switching back to **Wave**, or trying another quality, never loses anything. The card shows how big the file the game plays is.
 
 > At **Control**, **Save sounds brought in next as Ogg** makes every sound you bring in from then on an Ogg, at the quality of the sound you're looking at.
+
+> Music or a sound for a [cutscene](panels/cutscene): in its panel, **Something else > Play a sound or music**. It can get quieter there, and fade out.

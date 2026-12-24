@@ -28,6 +28,8 @@ Common things to want, and the page that says how. You can also type a question 
 
 - Put words on the screen: **Show words**, on any [When / Do](things/rules) card
 - Make a cutscene: [Cutscenes](panels/cutscene)
+- Put music in a cutscene: [Cutscenes](panels/cutscene)
+- Change a DOOM 3 cutscene's camera: [DOOM 3's cameras](things/doom-cameras)
 - Leave messages and audio logs to find: [PDAs](things/pdas)
 - Tell the player what to do next: **Give an objective**, on any [When / Do](things/rules) card
 
