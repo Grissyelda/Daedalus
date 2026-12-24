@@ -1,4 +1,5 @@
 name: Build
+run-name: ${{ inputs.from_run && format('Chosen tests on run {0}', inputs.from_run) || '' }}
 
 # Builds Daedalus for Linux (editor and Steam Deck game builds) and Windows,
 # runs the headless smoke test on Linux, and uploads ready-to-run packages.

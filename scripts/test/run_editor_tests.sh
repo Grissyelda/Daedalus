@@ -115,8 +115,8 @@ for name in "${TESTS[@]}"; do
 			echo "----- the game's errors and warnings -----"
 			grep -n -B 3 -A 3 -E "Error|ERROR|WARNING" "$LOG" | grep -v -E "Couldn't load image|Could not load font" | head -n 60
 		fi
-		echo "----- last 40 lines -----"
-		tail -n 40 "$LOG"
+		echo "----- the last of it, before it shut down -----"
+		sed '/^CleanupShell();/,$d' "$LOG" | grep -v -E "Couldn't load image|Could not load font" | tail -n 90
 		failed=1
 	fi
 done
