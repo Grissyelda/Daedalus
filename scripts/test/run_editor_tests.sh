@@ -116,7 +116,7 @@ for name in "${TESTS[@]}"; do
 			grep -n -B 3 -A 3 -E "Error|ERROR|WARNING" "$LOG" | grep -v -E "Couldn't load image|Could not load font" | head -n 60
 		fi
 		echo "----- the last of it, before it shut down -----"
-		sed '/^CleanupShell();/,$d' "$LOG" | grep -v -E "Couldn't load image|Could not load font" | tail -n 90
+		sed '/^CleanupShell();/,$d' "$LOG" | grep -v -E "Couldn't load image|Could not load font" | tail -n 150
 		failed=1
 	fi
 done

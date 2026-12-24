@@ -1862,6 +1862,51 @@ const char* idFileSystemLocal::OSPathToRelativePath( const char* OSPath )
 		// No colon and it doesn't start with a slash... it must already be a relative path
 		return OSPath;
 	}
+	// Daedalus: in one of our own folders, whatever they're called. Without this, the full path of a level's script
+	// went into its saved games, and they only loaded from the same place on the same computer (and never on Linux)
+	{
+		const char* const roots[] = { fs_savepath.GetString(), fs_basepath.GetString() };
+		const char* const folders[] = { gameFolder.c_str(), BASE_GAMEDIR, fs_game.GetString(), fs_game_base.GetString() };
+		for( int r = 0; r < 2; r++ )
+		{
+			for( int f = 0; f < 4; f++ )
+			{
+				if( roots[r][0] == '\0' || folders[f][0] == '\0' )
+				{
+					continue;
+				}
+				idStr start = roots[r];
+				start += "/";
+				start += folders[f];
+				start += "/";
+				// slashes either way, and one or more of them, are the same
+				const char* path = OSPath;
+				const char* with = start.c_str();
+				while( *with != '\0' && *path != '\0' )
+				{
+					const bool slash = *with == '/' || *with == '\\';
+					if( slash != ( *path == '/' || *path == '\\' ) || ( !slash && idStr::ToLower( *with ) != idStr::ToLower( *path ) ) )
+					{
+						break;
+					}
+					with++;
+					path++;
+					while( slash && ( *with == '/' || *with == '\\' ) )
+					{
+						with++;
+					}
+					while( slash && ( *path == '/' || *path == '\\' ) )
+					{
+						path++;
+					}
+				}
+				if( *with == '\0' && *path != '\0' )
+				{
+					return path;
+				}
+			}
+		}
+	}
 	// RB: bumped from 32 to 128
 	idStaticList< idStrStatic< 128 >, 5 > basePaths;
 	basePaths.Append( "base" );

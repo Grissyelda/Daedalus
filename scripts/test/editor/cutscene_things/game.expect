@@ -2,6 +2,9 @@
 LOADED
 cut_a: the cutscene is over
 SKIPPED
+# the level has a script of its own: it loads, wherever the game is
+!ERROR: Couldn't load
+!OSPathToRelativePath failed
 lift at 480 544 104
 box turned -0 90 0
 lamp coloured 1 0 0

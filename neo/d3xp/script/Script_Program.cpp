@@ -2603,7 +2603,9 @@ bool idProgram::Restore( idRestoreGame* savefile )
 	for( i = 0; i < num; i++ )
 	{
 		savefile->ReadString( scriptname );
-		CompileFile( scriptname );
+		// Daedalus: saved games from before 2026-12-24 have its full path
+		const idStr relative = fileSystem->OSPathToRelativePath( scriptname );
+		CompileFile( relative );
 	}
 
 	savefile->ReadInt( index );
