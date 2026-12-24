@@ -8,6 +8,13 @@ on:
     branches: [ main ]
   pull_request:
   workflow_dispatch:
+    inputs:
+      from_run:
+        description: "Only run some editor tests, on the Linux build of this earlier run (its number). It says nothing about the rest."
+        default: ""
+      tests:
+        description: "With from_run: which tests, separated by spaces"
+        default: ""
 
 permissions:
   contents: read
@@ -21,6 +28,7 @@ env:
 jobs:
   linux:
     name: Linux (${{ matrix.preset }})
+    if: ${{ !inputs.from_run }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -110,8 +118,42 @@ jobs:
           chmod +x package/Daedalus/Daedalus package/Daedalus/rbdmap
           SHARD=${{ matrix.part }}/6 bash scripts/test/run_editor_tests.sh package/Daedalus/Daedalus
 
+  # a few tests again without building: a failure looked into in minutes
+  chosen-tests:
+    name: Chosen editor tests
+    if: ${{ inputs.from_run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libsdl2-dev libopenal-dev libvulkan-dev zlib1g-dev libncurses-dev xvfb mesa-vulkan-drivers vorbis-tools
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Daedalus-linux-release
+          path: package
+          run-id: ${{ inputs.from_run }}
+          github-token: ${{ github.token }}
+
+      - name: Editor tests
+        env:
+          TESTS: ${{ inputs.tests }}
+        run: |
+          chmod +x package/Daedalus/Daedalus package/Daedalus/rbdmap
+          read -ra names <<< "$TESTS"
+          bash scripts/test/run_editor_tests.sh package/Daedalus/Daedalus "${names[@]}"
+
   windows:
     name: Windows (${{ matrix.preset }})
+    if: ${{ !inputs.from_run }}
     runs-on: windows-2022
     strategy:
       fail-fast: false
