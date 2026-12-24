@@ -70,6 +70,7 @@ static const doInfo_t doInfo[DO_NUM] =
 	{ "level",		"Go to level",			"Ends this level and starts another",															"target_endlevel",			0, false,	ARG_LEVEL,		"*next" },
 	{ "fadeout",	"Fade out",				"Fades a light out over a second",																"target_lightfadeout",		1, true,	ARG_NONE,		"" },
 	{ "fadein",		"Fade in",				"Fades a light in over a second",																"target_lightfadein",		1, true,	ARG_NONE,		"" },
+	{ "camera",		"Change the camera of",	"A screen shows what another camera sees, or nothing",																"target_setkeyval",			1, true,	ARG_CAMERA,		"off" },
 	{ "setkey",		"Change a setting",		"Changes one of a thing's settings while the game runs (key;value)",							"target_setkeyval",			2, true,	ARG_KEYVAL,		"" },
 	{ "script",		"Run my script",		"Runs a function from the level's script (maps/<level>.script)",								"trigger_relay",			2, false,	ARG_FUNCTION,	"" },
 };
@@ -538,6 +539,11 @@ idStr Sentence( const do_t& d )
 		text += " ";
 		text += d.thing;
 	}
+	if( doInfo[d.kind].arg == ARG_CAMERA )
+	{
+		text += d.arg.Icmp( "off" ) == 0 || d.arg.IsEmpty() ? ": nothing" : ": ";
+		text += d.arg.Icmp( "off" ) == 0 ? "" : d.arg.c_str();
+	}
 	if( d.after > 0.0f )
 	{
 		text += " after ";
@@ -766,6 +772,10 @@ idMapEntity* MakeDo( idMapFile* map, const idMapEntity* owner, const char* base,
 				action->epairs.Set( "item", "daedalus_key" );
 				action->epairs.Set( "give_inv_name", d.arg );
 			}
+			break;
+		case DO_CAMERA:
+			action->epairs.Set( "target", d.thing );
+			action->epairs.Set( "keyval", va( "cameraTarget;%s", d.arg.Icmp( "off" ) == 0 ? "" : d.arg.c_str() ) );
 			break;
 		case DO_SET_KEY:
 			action->epairs.Set( "target", d.thing );

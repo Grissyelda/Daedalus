@@ -787,6 +787,25 @@ idEntity::~idEntity()
 
 	gameLocal.RemoveEntityFromHash( name.c_str(), this );
 
+	// Daedalus: the screens that show what this sees go dark
+	if( renderView != NULL )
+	{
+		for( idEntity* ent = gameLocal.spawnedEntities.Next(); ent != NULL; ent = ent->spawnNode.Next() )
+		{
+			if( ent->cameraTarget == this )
+			{
+				ent->cameraTarget = NULL;
+			}
+			if( ent->renderEntity.remoteRenderView == renderView && ent != this )
+			{
+				ent->renderEntity.remoteRenderView = NULL;
+				if( ent->modelDefHandle != -1 )
+				{
+					gameRenderWorld->UpdateEntityDef( ent->modelDefHandle, &ent->renderEntity );
+				}
+			}
+		}
+	}
 	delete renderView;
 	renderView = NULL;
 
@@ -1764,6 +1783,32 @@ void idEntity::Present()
 	}
 	else
 	{
+		gameRenderWorld->UpdateEntityDef( modelDefHandle, &renderEntity );
+	}
+}
+
+/*
+================
+Daedalus: idEntity::UpdateRemoteView
+
+Present did this only when the thing itself changed: a screen that stands still could miss its picture
+if the player wasn't near yet, and a moving camera's picture stood still.
+================
+*/
+void idEntity::UpdateRemoteView()
+{
+	if( modelDefHandle == -1 || ( cameraTarget == NULL && renderEntity.remoteRenderView == NULL ) )
+	{
+		return;
+	}
+	if( cameraTarget != NULL && !gameLocal.InPlayerPVS( this ) )
+	{
+		return;
+	}
+	renderView_t* now = cameraTarget != NULL ? cameraTarget->GetRenderView() : NULL;
+	if( now != renderEntity.remoteRenderView )
+	{
+		renderEntity.remoteRenderView = now;
 		gameRenderWorld->UpdateEntityDef( modelDefHandle, &renderEntity );
 	}
 }

@@ -266,6 +266,13 @@ static void R_EditorCaptureImage( idImage* image, nvrhi::ICommandList* commandLi
 	image->GenerateImage( NULL, EDITOR_CAPTURE_WIDTH, EDITOR_CAPTURE_HEIGHT, TF_LINEAR, TR_CLAMP, TD_LOOKUP_TABLE_RGBA, nullptr, true, false, 1 );
 }
 
+// Daedalus: the pictures of monitors and reflections, and the canvas they're drawn on, get their size when they're
+// first drawn (idRenderBackend::CopyCapture)
+static void R_CaptureImage( idImage* image, nvrhi::ICommandList* commandList )
+{
+	image->GenerateImage( NULL, 8, 8, TF_LINEAR, TR_REPEAT, TD_LOOKUP_TABLE_RGBA, nullptr, true, false, 1 );
+}
+
 static void R_EditorCaptureDepthImage( idImage* image, nvrhi::ICommandList* commandList )
 {
 	image->GenerateImage( NULL, EDITOR_CAPTURE_WIDTH, EDITOR_CAPTURE_HEIGHT, TF_NEAREST, TR_CLAMP, TD_DEPTH_STENCIL, nullptr, true, false, 1 );
@@ -1096,6 +1103,14 @@ void idImageManager::CreateIntrinsicImages()
 	ldrImage = globalImages->ImageFromFunction( "_currentRenderLDR", R_LdrNativeImage );
 	ImageFromFunction( EDITOR_CAPTURE_IMAGE, R_EditorCaptureImage );
 	ImageFromFunction( EDITOR_CAPTURE_DEPTH_IMAGE, R_EditorCaptureDepthImage );
+	for( int i = 1; i <= MAX_CAPTURE_DEPTH; i++ )
+	{
+		ImageFromFunction( va( CAPTURE_CANVAS_IMAGE, i ), R_CaptureImage );
+	}
+	for( int i = 0; i < MAX_CAPTURES; i++ )
+	{
+		captureImages[i] = ImageFromFunction( va( "_capture%d", i ), R_CaptureImage );
+	}
 
 	taaMotionVectorsImage = ImageFromFunction( "_taaMotionVectors", R_HDR_RG16FImage_ResNative ); // RB: could be shared with _currentNormals.zw
 	taaResolvedImage = ImageFromFunction( "_taaResolved", R_HDR_RGBA16FImage_ResNative_UAV );

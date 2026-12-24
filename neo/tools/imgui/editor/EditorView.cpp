@@ -29,6 +29,8 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #if defined( DAEDALUS_EDITOR )
 
 #include "EditorView.h"
+#include "EditorProblems.h"
+#include "EditorCutscene.h"
 
 #include "../../imgui/BFGimgui.h"
 #include "../../imgui/ImGui_Hooks.h"
@@ -156,6 +158,25 @@ void View::FreeAll()
 	}
 	chunkModels.Clear();
 	chunkDefs.Clear();
+	for( int i = 0; i < remotes.Num(); i++ )
+	{
+		delete remotes[i].view;
+	}
+	remotes.Clear();
+}
+
+void View::UpdateRemotes( const Document& doc, const renderView_t& own )
+{
+	const idMapFile* map = doc.Map();
+	for( int i = 0; map != NULL && i < remotes.Num(); i++ )
+	{
+		// what it can't show is left as the view was; without a camera it isn't here (BuildEntity)
+		renderView_t rv = own;
+		if( remotes[i].entity < map->GetNumEntities() && Cutscene::CameraView( map->GetEntity( remotes[i].entity )->epairs.GetString( "cameraTarget" ), rv ) )
+		{
+			*remotes[i].view = rv;
+		}
+	}
 }
 
 static const idDeclEntityDef* EntityDefFor( const idMapEntity* ent )
@@ -218,7 +239,9 @@ idRenderModel* View::BuildBrushModel( const idMapEntity* ent, int entityNum, int
 			}
 			material = toolMaterial;
 		}
-		for( int b = 0; b < buckets.Num(); b++ )
+		// a mirror reflects by its plane, so each face is a surface of its own (as "discrete" asks)
+		const bool alone = material->HasSubview() || material->IsDiscrete();
+		for( int b = 0; !alone && b < buckets.Num(); b++ )
 		{
 			if( buckets[b]->material == material && buckets[b]->verts.Num() + numVerts <= maxBucketVerts )
 			{
@@ -737,6 +760,7 @@ void View::BuildEntity( const idMapFile* map, int i )
 			{
 				re.customShader = declManager->FindMaterial( "editor/ghost" );
 			}
+			AddRemote( ent, i, re );
 			b.entityDef = world->AddEntityDef( &re );
 		}
 		if( focusing && i == 0 )
@@ -820,8 +844,24 @@ void View::BuildEntity( const idMapFile* map, int i )
 			{
 				re.customShader = declManager->FindMaterial( "editor/ghost" );
 			}
+			AddRemote( ent, i, re );
 			b.entityDef = world->AddEntityDef( &re );
 		}
+	}
+}
+
+// a thing whose screen shows what a camera sees
+void View::AddRemote( const idMapEntity* ent, int entity, renderEntity_t& re )
+{
+	renderView_t rv;
+	BuildRenderView( rv );
+	if( Cutscene::CameraView( ent->epairs.GetString( "cameraTarget" ), rv ) )
+	{
+		remote_t& remote = remotes.Alloc();
+		remote.entity = entity;
+		remote.view = new( TAG_RENDER ) renderView_t;
+		*remote.view = rv;
+		re.remoteRenderView = remote.view;
 	}
 }
 
@@ -1603,6 +1643,7 @@ void View::Draw( const Document& doc )
 	renderView_t rv;
 	BuildRenderView( rv );
 	CullLights( rv.vieworg );
+	UpdateRemotes( doc, rv );
 	world->RenderScene( &rv );
 }
 
@@ -1612,7 +1653,7 @@ bool IsLinkKey( const char* key, const char* value )
 	{
 		return false;
 	}
-	const bool named = idStr::Icmpn( key, "target", 6 ) == 0 || idStr::Icmp( key, "bind" ) == 0 || idStr::Icmpn( key, "guitarget", 9 ) == 0;
+	const bool named = idStr::Icmpn( key, "target", 6 ) == 0 || idStr::Icmp( key, "bind" ) == 0 || idStr::Icmpn( key, "guitarget", 9 ) == 0 || idStr::Icmp( key, "cameraTarget" ) == 0;
 	if( !named )
 	{
 		return false;

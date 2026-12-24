@@ -1,5 +1,5 @@
 @order 12
-@alias cards/cutscene cutscene cinematic camera film movie intro ending sequencer timeline record shot daedalus_cutscene idCutscene
+@alias cards/cutscene cutscene cinematic film movie intro ending sequencer timeline record shot daedalus_cutscene idCutscene
 # Cutscenes
 
 A cutscene takes the player's view for a while: its camera moves through the level, and things happen at the times you give them. Make one with **Logic > Cutscene**, and the **Cutscene** panel opens.

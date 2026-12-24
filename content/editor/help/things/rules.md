@@ -49,7 +49,7 @@ Play the level and the [play log](play/play-log) lists each line as it goes off,
 
 ## Deeper
 
-> At **Understand**: **Send a message** to the player's [PDA](things/pdas); **Fade out** and **Fade in** a light; a **Set off by** card on every thing, listing the lines that act on it; and more on trigger zones (who sets them off, what the player must carry, random waits), timers and counters.
+> At **Understand**: **Send a message** to the player's [PDA](things/pdas); **Fade out** and **Fade in** a light; **Change the camera of** a [Screen](things/screens); a **Set off by** card on every thing, listing the lines that act on it; and more on trigger zones (who sets them off, what the player must carry, random waits), timers and counters.
 
 > At **Control**: each line as it's saved in the level, to edit by hand, and what saving builds from it (DOOM 3's own target_ and trigger_ helpers). **Change a setting** of a thing while the game runs, and **Run my script**, a function from the level's script.
 

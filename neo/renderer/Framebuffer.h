@@ -60,7 +60,8 @@ public:
 	static void				Shutdown();
 	static void				CheckFramebuffers();
 	static Framebuffer*		Find( const char* name );
-	// Daedalus: the framebuffer that draws into these images, made again when they change; NULL until both exist
+	// Daedalus: the framebuffer that draws into these images, made again when they change; NULL until both exist.
+	// depth can be NULL for none
 	static Framebuffer*		ForImages( const char* name, idImage* color, idImage* depth );
 	static void				ResizeFramebuffers( bool reloadImages = true );
 	static void				ReloadImages();

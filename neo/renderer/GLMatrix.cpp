@@ -415,6 +415,39 @@ idCVar r_centerScale( "r_centerScale", "1", CVAR_FLOAT, "projection matrix cente
 
 #if !defined( DMAP )
 
+// Daedalus: turns the near plane into clipPlanes[0], so a mirror's view leaves out what's behind the mirror (the wall
+// it hangs on). As R_ObliqueProjection, for depths from 0 to 1
+static void R_ClipAtPlane( viewDef_t* viewDef )
+{
+	const idPlane& plane = viewDef->clipPlanes[0];
+	const float* view = viewDef->worldSpace.modelViewMatrix;
+	float* projection = viewDef->projectionMatrix;
+	const idVec3 normal = plane.Normal();
+	idVec4 clip;
+	for( int i = 0; i < 3; i++ )
+	{
+		clip[i] = view[0 * 4 + i] * normal[0] + view[1 * 4 + i] * normal[1] + view[2 * 4 + i] * normal[2];
+	}
+	clip[3] = plane.Distance( viewDef->renderView.vieworg );
+	if( clip[3] > -r_znear.GetFloat() )
+	{
+		return;		// the eye is at the mirror: its own near plane is as good
+	}
+	// the far corner on the plane's side gets the depth that far away has
+	const float x = ( ( clip[0] < 0.0f ? -1.0f : 1.0f ) + projection[2 * 4 + 0] ) / projection[0 * 4 + 0];
+	const float y = ( ( clip[1] < 0.0f ? -1.0f : 1.0f ) + projection[2 * 4 + 1] ) / projection[1 * 4 + 1];
+	const float corner = clip[0] * x + clip[1] * y - clip[2];
+	if( corner <= 0.0001f )
+	{
+		return;
+	}
+	const float scale = -projection[2 * 4 + 2] / corner;
+	for( int i = 0; i < 4; i++ )
+	{
+		projection[i * 4 + 2] = clip[i] * scale;
+	}
+}
+
 void R_SetupProjectionMatrix( viewDef_t* viewDef, bool doJitter )
 {
 	// random jittering is usefull when multiple
@@ -422,7 +455,7 @@ void R_SetupProjectionMatrix( viewDef_t* viewDef, bool doJitter )
 	// for motion blurred anti-aliasing
 	float jitterx, jittery;
 
-	if( R_UseTemporalAA() && doJitter && !( viewDef->renderView.rdflags & RDF_IRRADIANCE ) )
+	if( R_UseTemporalAA() && doJitter && viewDef->captureDepth == 0 && !( viewDef->renderView.rdflags & RDF_IRRADIANCE ) )
 	{
 		idVec2 jitter = backEnd.GetCurrentPixelOffset( viewDef->taaFrameCount );
 		jitterx = jitter.x;
@@ -541,6 +574,10 @@ void R_SetupProjectionMatrix( viewDef_t* viewDef, bool doJitter )
 		R_ObliqueProjection( viewDef );
 	}
 	// SP End
+	else if( viewDef->clipAtPlane && doJitter )
+	{
+		R_ClipAtPlane( viewDef );
+	}
 }
 
 

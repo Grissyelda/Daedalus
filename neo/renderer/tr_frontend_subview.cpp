@@ -269,6 +269,7 @@ static viewDef_t* R_MirrorViewBySurface( const drawSurf_t* drawSurf )
 	parms->clipPlanes[0] = -camera.axis[0];
 
 	parms->clipPlanes[0][3] = -( camera.origin * parms->clipPlanes[0].Normal() );
+	parms->clipAtPlane = true;		// Daedalus
 
 	return parms;
 }
@@ -360,6 +361,7 @@ static viewDef_t* R_PortalViewBySurface( const drawSurf_t* surf )
 	parms->initialViewAreaOrigin = parms->renderView.vieworg;
 	parms->isSubview = true;
 	parms->isMirror = false;
+	parms->clipAtPlane = false;
 
 	return parms;
 }
@@ -378,8 +380,104 @@ static viewDef_t* R_XrayViewBySurface( const drawSurf_t* drawSurf )
 
 	parms->isSubview = true;
 	parms->isXraySubview = true;
+	parms->clipAtPlane = false;
 
 	return parms;
+}
+
+/*
+	Daedalus: a monitor's or a reflection's view is drawn on a canvas of its own and copied into an image, which its
+	material's stage shows. DOOM 3 had one image for all of them, so two monitors in sight showed the same picture;
+	here each camera and each reflecting surface has its own (a material that names one with "map", as DOOM 3's
+	security cameras do for their GUIs, still draws into that).
+*/
+struct capture_t
+{
+	const void*		who = NULL;			// the camera's view, or the reflecting surface
+	const void*		where = NULL;		// the shape of its picture, or the surface's thing
+	int				usedFrame = 0;
+	int				drawnFrame = 0;		// 0: there's no picture yet
+};
+static capture_t captures[MAX_CAPTURES];
+
+CONSOLE_COMMAND( listCaptures, "the pictures monitors and reflecting surfaces showed in the last frames: listCaptures [a word to print with it]", 0 )
+{
+	int live = 0;
+	for( int i = 0; i < MAX_CAPTURES; i++ )
+	{
+		if( captures[i].drawnFrame != 0 && captures[i].drawnFrame >= tr.frameCount - 2 )
+		{
+			live++;
+			common->Printf( "picture %d: %d x %d\n", i, globalImages->captureImages[i]->GetUploadWidth(), globalImages->captureImages[i]->GetUploadHeight() );
+		}
+	}
+	common->Printf( "%s%s%d live pictures\n", args.Argv( 1 ), args.Argc() > 1 ? ": " : "", live );
+}
+
+static int R_FindCapture( const void* who, const void* where )
+{
+	int oldest = -1;
+	for( int i = 0; i < MAX_CAPTURES; i++ )
+	{
+		if( captures[i].who == who && captures[i].where == where )
+		{
+			captures[i].usedFrame = tr.frameCount;
+			return i;
+		}
+		if( captures[i].usedFrame != tr.frameCount && ( oldest < 0 || captures[i].usedFrame < captures[oldest].usedFrame ) )
+		{
+			oldest = i;
+		}
+	}
+	if( oldest >= 0 )
+	{
+		captures[oldest].who = who;
+		captures[oldest].where = where;
+		captures[oldest].usedFrame = tr.frameCount;
+		captures[oldest].drawnFrame = 0;
+	}
+	return oldest;
+}
+
+static void R_DrawCapture( viewDef_t* parms, const drawSurf_t* surf, int width, int height, idImage* image )
+{
+	tr.CropRenderSize( width, height );
+	tr.GetCroppedViewport( &parms->viewport );
+
+	parms->scissor.x1 = 0;
+	parms->scissor.y1 = 0;
+	parms->scissor.x2 = parms->viewport.x2 - parms->viewport.x1;
+	parms->scissor.y2 = parms->viewport.y2 - parms->viewport.y1;
+
+	parms->superView = tr.viewDef;
+	parms->subviewSurface = surf;
+	parms->captureDepth = tr.viewDef->captureDepth + 1;
+
+	// generate render commands for it
+	R_RenderView( parms );
+
+	copyRenderCommand_t* cmd = ( copyRenderCommand_t* )R_GetCommandBuffer( sizeof( *cmd ) );
+	cmd->commandId = RC_COPY_RENDER;
+	cmd->x = parms->viewport.x1;
+	cmd->y = parms->viewport.y1;
+	cmd->imageWidth = width;
+	cmd->imageHeight = height;
+	cmd->image = image;
+	cmd->clearColorAfterCopy = true;
+	cmd->capture = parms->captureDepth;
+
+	tr.UnCrop();
+}
+
+// how wide the surface is for its height, as somebody looking at it sees it
+static float R_SurfaceAspect( const drawSurf_t* surf )
+{
+	const idVec3 size = surf->frontEndGeo->bounds[1] - surf->frontEndGeo->bounds[0];
+	const float wide = idMath::Sqrt( size.x * size.x + size.y * size.y );
+	// lying flat, it has no height
+	const float high = size.z > 0.1f * wide ? size.z : Min( size.x, size.y );
+	const float across = size.z > 0.1f * wide ? wide : Max( size.x, size.y );
+	return high > 0.0f ? idMath::ClampFloat( 0.1f, 10.0f, across / high ) : 1.0f;
 }
 
 /*
@@ -387,152 +485,91 @@ static viewDef_t* R_XrayViewBySurface( const drawSurf_t* drawSurf )
 R_RemoteRender
 ===============
 */
-static void R_RemoteRender( const drawSurf_t* surf, textureStage_t* stage )
+static void R_RemoteRender( drawSurf_t* surf, textureStage_t* stage, bool seenThrough )
 {
-	// remote views can be reused in a single frame
-	if( stage->dynamicFrameCount == tr.frameCount )
-	{
-		return;
-	}
+	const renderView_t* remote = surf->space->entityDef->parms.remoteRenderView;
 
 	// if the entity doesn't have a remoteRenderView, do nothing
-	if( !surf->space->entityDef->parms.remoteRenderView )
+	if( remote == NULL )
 	{
 		return;
 	}
 
-	int stageWidth = stage->width;
-	int stageHeight = stage->height;
-
-	// copy the viewport size from the original
-	viewDef_t* parms = ( viewDef_t* )R_FrameAlloc( sizeof( *parms ) );
-	*parms = *tr.viewDef;
-
-	parms->renderView = *surf->space->entityDef->parms.remoteRenderView;
-	parms->renderView.viewID = 0;	// clear to allow player bodies to show up, and suppress view weapons
-	parms->initialViewAreaOrigin = parms->renderView.vieworg;
-	parms->isSubview = true;
-	parms->isMirror = false;
-
-	tr.CropRenderSize( stageWidth, stageHeight );
-
-	tr.GetCroppedViewport( &parms->viewport );
-
-	parms->scissor.x1 = 0;
-	parms->scissor.y1 = 0;
-	parms->scissor.x2 = parms->viewport.x2 - parms->viewport.x1;
-	parms->scissor.y2 = parms->viewport.y2 - parms->viewport.y1;
-
-	parms->superView = tr.viewDef;
-	parms->subviewSurface = surf;
-
-	// generate render commands for it
-	R_RenderView( parms );
-
-	// copy this rendering to the image
-	stage->dynamicFrameCount = tr.frameCount;
-	if( stage->image == NULL )
+	const int width = Min( stage->width, tr.GetWidth() );
+	const int height = Min( stage->height, tr.GetHeight() );
+	idImage* image = stage->image;
+	int* drawnFrame = &stage->dynamicFrameCount;
+	const float aspect = R_SurfaceAspect( surf );
+	const bool own = image == NULL;
+	if( own )
 	{
-		stage->image = globalImages->scratchImage;
+		const int slot = R_FindCapture( remote, ( const void* )( intptr_t )idMath::Ftoi( aspect * 20.0f ) );
+		if( slot < 0 )
+		{
+			return;
+		}
+		image = globalImages->captureImages[slot];
+		drawnFrame = &captures[slot].drawnFrame;
 	}
 
-	tr.CaptureRenderToImage( stage->image->GetName(), true );
-	tr.UnCrop();
+	// remote views can be reused in a single frame; and a monitor in its own picture shows the one before
+	if( *drawnFrame != tr.frameCount && !seenThrough && tr.viewDef->captureDepth < MAX_CAPTURE_DEPTH )
+	{
+		// copy the viewport size from the original
+		viewDef_t* parms = ( viewDef_t* )R_FrameAlloc( sizeof( *parms ) );
+		*parms = *tr.viewDef;
+
+		parms->renderView = *remote;
+		parms->renderView.viewID = 0;	// clear to allow player bodies to show up, and suppress view weapons
+		parms->initialViewAreaOrigin = parms->renderView.vieworg;
+		parms->isSubview = true;
+		parms->isMirror = false;
+		parms->clipAtPlane = false;
+		if( own )
+		{
+			// the camera's lens is how much it sees across; how much up and down follows from the screen's shape
+			parms->renderView.fov_y = 2.0f * RAD2DEG( idMath::ATan( idMath::Tan( DEG2RAD( parms->renderView.fov_x * 0.5f ) ) / aspect ) );
+		}
+		// before it's drawn, or a monitor that sees this one would draw it again
+		*drawnFrame = tr.frameCount;
+		R_DrawCapture( parms, surf, width, height, image );
+	}
+	if( *drawnFrame != 0 )
+	{
+		surf->capture = image;
+	}
 }
 
 /*
 =================
 R_MirrorRender
+
+Also for x-ray stages, whose view is the player's own.
 =================
 */
-void R_MirrorRender( const drawSurf_t* surf, textureStage_t* stage, idScreenRect scissor )
+static void R_MirrorRender( drawSurf_t* surf, textureStage_t* stage, viewDef_t* parms )
 {
-	// remote views can be reused in a single frame
-	if( stage->dynamicFrameCount == tr.frameCount )
+	// what a surface reflects depends on where it's seen from, and it has one picture: the player's
+	if( parms == NULL || tr.viewDef->isSubview )
 	{
 		return;
 	}
-
-	// issue a new view command
-	viewDef_t* parms = R_MirrorViewBySurface( surf );
-	if( parms == NULL )
+	const int slot = R_FindCapture( surf->frontEndGeo, surf->space->entityDef );
+	if( slot < 0 )
 	{
 		return;
 	}
-
-	tr.CropRenderSize( stage->width, stage->height );
-
-	tr.GetCroppedViewport( &parms->viewport );
-
-	parms->scissor.x1 = 0;
-	parms->scissor.y1 = 0;
-	parms->scissor.x2 = parms->viewport.x2 - parms->viewport.x1;
-	parms->scissor.y2 = parms->viewport.y2 - parms->viewport.y1;
-
-	parms->superView = tr.viewDef;
-	parms->subviewSurface = surf;
+	surf->capture = globalImages->captureImages[slot];
+	if( captures[slot].drawnFrame == tr.frameCount )
+	{
+		return;
+	}
+	captures[slot].drawnFrame = tr.frameCount;
 
 	// triangle culling order changes with mirroring
 	parms->isMirror = ( ( ( int )parms->isMirror ^ ( int )tr.viewDef->isMirror ) != 0 );
 
-	// generate render commands for it
-	R_RenderView( parms );
-
-	// copy this rendering to the image
-	stage->dynamicFrameCount = tr.frameCount;
-	stage->image = globalImages->scratchImage;
-
-	tr.CaptureRenderToImage( stage->image->GetName() );
-	tr.UnCrop();
-}
-
-/*
-=================
-R_XrayRender
-=================
-*/
-void R_XrayRender( const drawSurf_t* surf, textureStage_t* stage, idScreenRect scissor )
-{
-	// remote views can be reused in a single frame
-	if( stage->dynamicFrameCount == tr.frameCount )
-	{
-		return;
-	}
-
-	// issue a new view command
-	viewDef_t* parms = R_XrayViewBySurface( surf );
-	if( parms == NULL )
-	{
-		return;
-	}
-
-	int stageWidth = stage->width;
-	int stageHeight = stage->height;
-
-	tr.CropRenderSize( stageWidth, stageHeight );
-
-	tr.GetCroppedViewport( &parms->viewport );
-
-	parms->scissor.x1 = 0;
-	parms->scissor.y1 = 0;
-	parms->scissor.x2 = parms->viewport.x2 - parms->viewport.x1;
-	parms->scissor.y2 = parms->viewport.y2 - parms->viewport.y1;
-
-	parms->superView = tr.viewDef;
-	parms->subviewSurface = surf;
-
-	// triangle culling order changes with mirroring
-	parms->isMirror = ( ( ( int )parms->isMirror ^ ( int )tr.viewDef->isMirror ) != 0 );
-
-	// generate render commands for it
-	R_RenderView( parms );
-
-	// copy this rendering to the image
-	stage->dynamicFrameCount = tr.frameCount;
-	stage->image = globalImages->scratchImage2;
-
-	tr.CaptureRenderToImage( stage->image->GetName(), true );
-	tr.UnCrop();
+	R_DrawCapture( parms, surf, Min( stage->width, tr.GetWidth() ), Min( stage->height, tr.GetHeight() ), surf->capture );
 }
 
 /*
@@ -540,7 +577,7 @@ void R_XrayRender( const drawSurf_t* surf, textureStage_t* stage, idScreenRect s
 R_GenerateSurfaceSubview
 ==================
 */
-bool R_GenerateSurfaceSubview( const drawSurf_t* drawSurf )
+bool R_GenerateSurfaceSubview( drawSurf_t* drawSurf )
 {
 	// for testing the performance hit
 	if( r_skipSubviews.GetBool() )
@@ -570,6 +607,13 @@ bool R_GenerateSurfaceSubview( const drawSurf_t* drawSurf )
 	}
 	if( parms )
 	{
+		for( int i = 0; i < shader->GetNumStages(); i++ )
+		{
+			if( shader->GetStage( i )->texture.dynamic == DI_REMOTE_RENDER )
+			{
+				R_RemoteRender( drawSurf, const_cast<textureStage_t*>( &shader->GetStage( i )->texture ), true );
+			}
+		}
 		return false;
 	}
 
@@ -577,10 +621,11 @@ bool R_GenerateSurfaceSubview( const drawSurf_t* drawSurf )
 	assert( tr.viewDef != NULL );
 	idScreenRect* v = &tr.viewDef->viewport;
 	idScreenRect scissor;
-	scissor.x1 = v->x1 + idMath::Ftoi( ( v->x2 - v->x1 + 1 ) * 0.5f * ( ndcBounds[0][0] + 1.0f ) );
-	scissor.y1 = v->y1 + idMath::Ftoi( ( v->y2 - v->y1 + 1 ) * 0.5f * ( ndcBounds[0][1] + 1.0f ) );
-	scissor.x2 = v->x1 + idMath::Ftoi( ( v->x2 - v->x1 + 1 ) * 0.5f * ( ndcBounds[1][0] + 1.0f ) );
-	scissor.y2 = v->y1 + idMath::Ftoi( ( v->y2 - v->y1 + 1 ) * 0.5f * ( ndcBounds[1][1] + 1.0f ) );
+	// Daedalus: scissors are measured from the viewport's corner; from the screen's, a mirror in a monitor's picture was cut off
+	scissor.x1 = idMath::Ftoi( ( v->x2 - v->x1 + 1 ) * 0.5f * ( ndcBounds[0][0] + 1.0f ) );
+	scissor.y1 = idMath::Ftoi( ( v->y2 - v->y1 + 1 ) * 0.5f * ( ndcBounds[0][1] + 1.0f ) );
+	scissor.x2 = idMath::Ftoi( ( v->x2 - v->x1 + 1 ) * 0.5f * ( ndcBounds[1][0] + 1.0f ) );
+	scissor.y2 = idMath::Ftoi( ( v->y2 - v->y1 + 1 ) * 0.5f * ( ndcBounds[1][1] + 1.0f ) );
 
 	// nudge a bit for safety
 	scissor.Expand();
@@ -602,15 +647,15 @@ bool R_GenerateSurfaceSubview( const drawSurf_t* drawSurf )
 			switch( stage->texture.dynamic )
 			{
 				case DI_REMOTE_RENDER:
-					R_RemoteRender( drawSurf, const_cast<textureStage_t*>( &stage->texture ) );
+					R_RemoteRender( drawSurf, const_cast<textureStage_t*>( &stage->texture ), false );
 					break;
 
 				case DI_MIRROR_RENDER:
-					R_MirrorRender( drawSurf, const_cast<textureStage_t*>( &stage->texture ), scissor );
+					R_MirrorRender( drawSurf, const_cast<textureStage_t*>( &stage->texture ), R_MirrorViewBySurface( drawSurf ) );
 					break;
 
 				case DI_XRAY_RENDER:
-					R_XrayRender( drawSurf, const_cast<textureStage_t*>( &stage->texture ), scissor );
+					R_MirrorRender( drawSurf, const_cast<textureStage_t*>( &stage->texture ), R_XrayViewBySurface( drawSurf ) );
 					break;
 
 				case DI_GUI_RENDER:
@@ -729,7 +774,7 @@ view have been generated, because it may create a subview which
 would change tr.viewCount.
 ================
 */
-bool R_GenerateSubViews( const drawSurf_t* const drawSurfs[], const int numDrawSurfs )
+bool R_GenerateSubViews( drawSurf_t* const drawSurfs[], const int numDrawSurfs )
 {
 	SCOPED_PROFILE_EVENT( "R_GenerateSubViews" );
 
@@ -744,7 +789,7 @@ bool R_GenerateSubViews( const drawSurf_t* const drawSurfs[], const int numDrawS
 	bool subviews = false;
 	for( int i = 0; i < numDrawSurfs; i++ )
 	{
-		const drawSurf_t* drawSurf = drawSurfs[i];
+		drawSurf_t* drawSurf = drawSurfs[i];
 
 		if( !drawSurf->material->HasSubview() )
 		{

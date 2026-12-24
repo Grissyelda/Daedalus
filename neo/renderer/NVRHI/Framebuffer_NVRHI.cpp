@@ -88,13 +88,13 @@ void Framebuffer::Init()
 
 Framebuffer* Framebuffer::ForImages( const char* name, idImage* color, idImage* depth )
 {
-	if( color == NULL || depth == NULL || !color->IsLoaded() || !depth->IsLoaded() )
+	if( color == NULL || !color->IsLoaded() || ( depth != NULL && !depth->IsLoaded() ) )
 	{
 		return NULL;
 	}
 	nvrhi::ITexture* colorTexture = ( nvrhi::ITexture* )color->GetTextureID();
-	nvrhi::ITexture* depthTexture = ( nvrhi::ITexture* )depth->GetTextureID();
-	if( colorTexture == NULL || depthTexture == NULL )
+	nvrhi::ITexture* depthTexture = depth != NULL ? ( nvrhi::ITexture* )depth->GetTextureID() : NULL;
+	if( colorTexture == NULL || ( depth != NULL && depthTexture == NULL ) )
 	{
 		return NULL;
 	}
@@ -109,7 +109,12 @@ Framebuffer* Framebuffer::ForImages( const char* name, idImage* color, idImage* 
 		framebuffers.Remove( found );
 		delete found;
 	}
-	return new Framebuffer( name, nvrhi::FramebufferDesc().addColorAttachment( colorTexture ).setDepthAttachment( depthTexture ) );
+	nvrhi::FramebufferDesc desc = nvrhi::FramebufferDesc().addColorAttachment( colorTexture );
+	if( depthTexture != NULL )
+	{
+		desc.setDepthAttachment( depthTexture );
+	}
+	return new Framebuffer( name, desc );
 }
 
 void Framebuffer::CheckFramebuffers()

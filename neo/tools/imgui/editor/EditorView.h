@@ -178,6 +178,15 @@ private:
 	// lights whose reach is further than editor_lightDistance from the camera are left out
 	void			CullLights( const idVec3& eye );
 
+	// screens that show what a camera sees, and that camera's view, kept up to date for the renderer
+	struct remote_t
+	{
+		int				entity;
+		renderView_t* 	view;
+	};
+	idList<remote_t>	remotes;
+	void			UpdateRemotes( const Document& doc, const renderView_t& own );
+
 	// arrows from things to what they link to
 	void			DrawLinks( const Document& doc );
 	idHashTable<int> linkNames;				// thing name -> entity index, for the links
@@ -197,6 +206,7 @@ private:
 	void			SortLevelChunks( const idMapEntity* ent );
 	void			BuildLevelChunk( const idMapEntity* ent, int chunk );
 	void			BuildEntity( const idMapFile* map, int entity );
+	void			AddRemote( const idMapEntity* ent, int entity, renderEntity_t& re );
 	void			LoadAreas( const Document& doc );
 	void			AllocInteractions();
 	void			LoadSome( const Document& doc );

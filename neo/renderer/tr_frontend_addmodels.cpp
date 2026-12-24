@@ -813,6 +813,7 @@ void R_AddSingleModel( viewEntity_t* vEntity )
 
 			// RB: use area the surface is in because a model can span multiple areas #965
 			baseDrawSurf->area = NULL;
+			baseDrawSurf->capture = NULL;
 
 			if( shader->ReceivesLighting() )
 			{

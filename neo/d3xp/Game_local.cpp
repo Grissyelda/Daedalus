@@ -2864,6 +2864,12 @@ void idGameLocal::RunFrame( idUserCmdMgr& cmdMgr, gameReturn_t& ret )
 
 			timer_events.Stop();
 
+			// Daedalus: screens show what their cameras see now
+			for( ent = spawnedEntities.Next(); ent != NULL; ent = ent->spawnNode.Next() )
+			{
+				ent->UpdateRemoteView();
+			}
+
 			// free the player pvs
 			FreePlayerPVS();
 

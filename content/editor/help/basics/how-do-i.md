@@ -21,6 +21,7 @@ Common things to want, and the page that says how. You can also type a question 
 - Make something happen when the player presses something: [Buttons](things/buttons)
 - Make something happen every few seconds, or after three goes: [Timers and counters](things/timers-counters)
 - Make it happen only sometimes, or only if...: [the Graph](panels/graph)
+- Show what a camera sees on a screen: [Screens and monitors](things/screens)
 - Take the player to the next level: [Levels and projects](basics/levels-and-projects)
 - Save the player's progress: **Save a checkpoint**, on any [When / Do](things/rules) card
 
@@ -36,6 +37,7 @@ Common things to want, and the page that says how. You can also type a question 
 ## How it looks and sounds
 
 - Light a room, or make a light flicker: [Lights](things/lights)
+- Put a mirror on a wall: [Mirrors](things/mirrors)
 - Use my own picture on a wall: [Paint](tools/paint) and the [Material panel](panels/material)
 - Bring in a model from Blender: [Models](things/models)
 - Add sounds or music: [Sounds](things/sounds)

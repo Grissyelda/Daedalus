@@ -275,6 +275,9 @@ public:
 
 	// visuals
 	virtual void			Present();
+
+	// Daedalus: what its camera sees now, for its screen (every frame, while the player might see it)
+	void					UpdateRemoteView();
 	virtual renderEntity_t* GetRenderEntity();
 	virtual int				GetModelDefHandle();
 	virtual void			SetModel( const char* modelname );

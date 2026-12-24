@@ -415,6 +415,9 @@ public:
 							   uint sampleCount = 1,
 							   cubeFiles_t cubeFiles = CF_2D );
 
+	// Daedalus: something to draw into, whatever it was before
+	void		MakeTarget( int width, int height, textureUsage_t usage, uint sampleCount );
+
 	void		GenerateCubeImage( const byte* pic[6], int size,
 								   textureFilter_t filter, textureUsage_t usage, nvrhi::ICommandList* commandList );
 
@@ -634,6 +637,7 @@ public:
 	// RB end
 	idImage* 			scratchImage;
 	idImage* 			scratchImage2;
+	idImage*			captureImages[16];				// Daedalus: MAX_CAPTURES, what monitors and reflecting surfaces show
 	idImage* 			accumImage;
 	idImage* 			currentRenderImage;				// for 3D scene SS_POST_PROCESS shaders for effects like heatHaze, in HDR now
 	idImage* 			currentDepthImage;				// for motion blur, SSAO and everything that requires depth to world pos reconstruction

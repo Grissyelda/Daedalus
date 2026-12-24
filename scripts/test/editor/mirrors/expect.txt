@@ -1,0 +1,18 @@
+# a Screen shows a camera, its GUI again, a new camera where the editor's is
+camera cam_a: stays at 400 400 100, angles 0 -135 0, lens 90, only for scripts
+screen_a shows 'cam_a' with guis/daedalus/camera.gui
+screen_a shows '' with its first GUI
+screen_a shows 'daedalus_camera_0' with guis/daedalus/camera.gui
+# a camera that isn't there
+gone: problem: warning screen_no_camera [screen_b] screen_b shows what the camera nowhere sees, and there's no such camera.
+put_right: problems: 0 errors, 0 warnings, 0 notes
+# the editor's view shows them as the game does
+editing: 2 live pictures
+rule tick: Change the camera of screen_b: nothing [rule1] builds into target_setkeyval tick_rule1
+rule tick: Change the camera of screen_b: cam_a after 5 s [rule2] builds into trigger_relay tick_rule2_after (5 s), then target_setkeyval tick_rule2
+# in play
+first: 2 live pictures
+one_off: 1 live pictures
+same_camera: 1 live pictures
+loaded: 1 live pictures
+camera_gone: 0 live pictures

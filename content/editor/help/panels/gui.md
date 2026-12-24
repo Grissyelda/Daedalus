@@ -1,5 +1,5 @@
 @order 11
-@alias gui guis hud menu menus screen screens interface windowdef ui user interface readable
+@alias gui guis hud menu menus interface windowdef ui user interface readable
 # GUI
 
 The **GUI** panel (in the View menu) is where HUDs, menus and the screens on walls are made. DOOM 3 calls them GUIs and keeps each one in a `.gui` file under `guis/`. The panel shows a GUI exactly as the game draws it, because the game draws it.

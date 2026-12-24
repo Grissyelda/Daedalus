@@ -143,11 +143,57 @@ daedalus/button_screen
 	guiSurf	entity
 }
 
-// the front of a Screen: shows its gui
+// the front of a Screen: shows its gui, over what its camera sees when it has one
 daedalus/screen
 {
 	qer_editorimage	_white
+	discrete
+	noshadows
+	forceOpaque
 	guiSurf	entity
+	{
+		blend	add
+		map		_black
+	}
+	{
+		blend	add
+		remoteRenderMap	1024 1024
+		scale		1, -1
+		translate	0, -1
+	}
+}
+
+// a mirror: what's in front of it, slightly darker
+textures/daedalus/mirror
+{
+	qer_editorimage	_white
+	discrete
+	noshadows
+	glass
+	mirror
+	{
+		blend	filter
+		map		_white
+		rgb		0.92
+	}
+}
+
+// a window that also reflects
+textures/daedalus/mirror_glass
+{
+	qer_editorimage	_white
+	discrete
+	noshadows
+	glass
+	translucent
+	{
+		mirrorRenderMap	1024 1024
+		blend		blend
+		rgb			0.9
+		alpha		0.35
+		translate	0.5, 0.5
+		scale		0.5, 0.5
+	}
 }
 
 // how the editor shows trigger zones: see-through amber, apart from the other tool surfaces

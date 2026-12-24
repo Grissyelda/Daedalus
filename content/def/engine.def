@@ -147,13 +147,46 @@ entityDef daedalus_screen
 	"editor_paint"			"textures/dev/grid_trim"
 	"editor_paint_front"	"daedalus/screen"
 	"editor_newsize"		"8 96 72"
-	"editor_usage"			"A screen in the world. Its 'gui' is the .gui it shows: open it in the GUI panel to change what's on it, even while Play is paused. Buttons on it set things off with When/Do cards."
+	"editor_usage"			"A screen on a wall. It shows a GUI you make, with buttons that set things off, or live what a camera sees."
 	"editor_var gui"		"The .gui file it shows."
 	"editor_var gui_parm1"	"Words a GUI can show as gui::gui_parm1."
 
 	"spawnclass"			"idStaticEntity"
 	"gui"					"guis/daedalus/screen.gui"
 	"solid"					"1"
+}
+
+// a mirror: a thin box whose front reflects the room
+entityDef daedalus_mirror
+{
+	"editor_label"			"Mirror"
+	"editor_color"			"0.75 0.85 0.95"
+	"editor_brushes"		"1"
+	"editor_paint"			"textures/dev/grid_trim"
+	"editor_paint_front"	"textures/daedalus/mirror"
+	"editor_newsize"		"4 64 80"
+	"editor_usage"			"A mirror on a wall. What's in front of it is drawn a second time, so one or two in a room are plenty. Any wall can be one: paint it with textures/daedalus/mirror, or mirror_glass for a window you can also see through."
+
+	"spawnclass"			"idStaticEntity"
+	"solid"					"1"
+}
+
+// a camera that stays where it is: a Screen shows what it sees, or the player looks through it when it's set off
+entityDef daedalus_camera
+{
+	"editor_label"			"Camera"
+	"editor_color"			"0.3 0.7 0.95"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"editor_logic"			"1"
+	"editor_usage"			"Sees what's in front of it. Pick it in a Screen's card to show that on the screen, or have it set off to give the player its view for a while."
+	"editor_var fov"		"How much it sees, in degrees across."
+	"editor_var trigger"	"Setting it off gives the player its view, and again gives their own back, when set to 1."
+	"editor_var attachedTo"	"A thing it's on and goes along with."
+	"editor_var attachedView"	"A thing it keeps in the middle of the picture."
+
+	"spawnclass"			"idCameraView"
+	"fov"					"90"
 }
 
 // logic you place: sets things off every few seconds

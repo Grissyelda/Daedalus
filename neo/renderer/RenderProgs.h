@@ -409,6 +409,7 @@ enum
 	BUILTIN_TEXTURE_VERTEXCOLOR_SRGB,
 	BUILTIN_TEXTURE_VERTEXCOLOR_SKINNED,
 	BUILTIN_TEXTURE_TEXGEN_VERTEXCOLOR,
+	BUILTIN_CAPTURE,		// Daedalus
 
 	BUILTIN_INTERACTION,
 	BUILTIN_INTERACTION_SKINNED,
@@ -660,6 +661,12 @@ public:
 	void	BindShader_TextureVertexColorSkinned()
 	{
 		BindShader_Builtin( BUILTIN_TEXTURE_VERTEXCOLOR_SKINNED );
+	}
+
+	// Daedalus: a view's light into a picture a material can show
+	void	BindShader_Capture()
+	{
+		BindShader_Builtin( BUILTIN_CAPTURE );
 	}
 
 	void	BindShader_TextureTexGenVertexColor()

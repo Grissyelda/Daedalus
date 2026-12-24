@@ -314,6 +314,11 @@ idUserInterface* idUserInterfaceManagerLocal::FindGui( const char* qpath, bool a
 			{
 				break;
 			}
+			// Daedalus: one made for a thing with words of its own showed them on every other such screen
+			if( !forceNOTUnique && guis[i]->IsUniqued() )
+			{
+				continue;
+			}
 			// Reload the gui if it's been cleared
 			if( guis[i]->GetRefs() == 0 )
 			{

@@ -4099,7 +4099,7 @@ int idRenderBackend::DrawShaderPasses( const drawSurf_t* const* const drawSurfs,
 			continue;
 		}
 
-		if( shader->SuppressInSubview() )
+		if( shader->SuppressInSubview() && viewDef->isSubview )
 		{
 			continue;
 		}
@@ -4230,6 +4230,13 @@ int idRenderBackend::DrawShaderPasses( const drawSurf_t* const* const drawSurfs,
 
 			// skip the stages involved in lighting
 			if( pStage->lighting != SL_AMBIENT )
+			{
+				continue;
+			}
+
+			// Daedalus: a monitor without a camera shows nothing
+			const bool showsCapture = pStage->texture.dynamic == DI_REMOTE_RENDER || pStage->texture.dynamic == DI_MIRROR_RENDER || pStage->texture.dynamic == DI_XRAY_RENDER;
+			if( showsCapture && surf->capture == NULL )
 			{
 				continue;
 			}
@@ -4460,7 +4467,14 @@ int idRenderBackend::DrawShaderPasses( const drawSurf_t* const* const drawSurfs,
 			RB_SetVertexColorParms( svc );
 
 			// bind the texture
-			BindVariableStageImage( &pStage->texture, regs, commandList );
+			if( showsCapture )
+			{
+				surf->capture->Bind();
+			}
+			else
+			{
+				BindVariableStageImage( &pStage->texture, regs, commandList );
+			}
 
 			// set privatePolygonOffset if necessary
 			if( pStage->privatePolygonOffset )
@@ -5710,6 +5724,10 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 		globalFramebuffers.envprobeFBO->Bind();
 		clearColor = true;
 	}
+	else if( is3D && _viewDef->captureDepth > 0 )
+	{
+		BindCaptureCanvas( _viewDef->captureDepth );
+	}
 	else if( is3D )
 	{
 		globalFramebuffers.hdrFBO->Bind();
@@ -5844,7 +5862,12 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 	//-------------------------------------------------
 	// build hierarchical depth buffer and SSAO render target
 	//-------------------------------------------------
-	if( r_useNewSsaoPass.GetBool() )
+	if( is3D && _viewDef->isSubview )
+	{
+		// Daedalus: it's skipped in these, which darkened mirrors' corners as the player's own view had been
+		commandList->clearTextureFloat( globalImages->ambientOcclusionImage[0]->GetTextureHandle(), nvrhi::AllSubresources, nvrhi::Color( 1.0f ) );
+	}
+	else if( r_useNewSsaoPass.GetBool() )
 	{
 		DrawScreenSpaceAmbientOcclusion2( _viewDef );
 	}
@@ -6021,7 +6044,8 @@ void idRenderBackend::DrawViewInternal( const viewDef_t* _viewDef, const int ste
 	// tonemapping: convert back from HDR to LDR range
 	//-------------------------------------------------
 
-	if( is3D && !( _viewDef->renderView.rdflags & RDF_IRRADIANCE ) && !_viewDef->targetRender )
+	// Daedalus: a mirror's view is part of the player's, and a monitor's is copied as light
+	if( is3D && !_viewDef->isSubview && !( _viewDef->renderView.rdflags & RDF_IRRADIANCE ) && !_viewDef->targetRender )
 	{
 		OPTICK_GPU_EVENT( "Render_ToneMapPass" );
 
@@ -6344,6 +6368,92 @@ void idRenderBackend::DrawView( const void* data, const int stereoEye )
 
 /*
 ==================
+Daedalus: idRenderBackend::BindCaptureCanvas
+
+What monitors' and reflections' views are drawn on, as big as the screen's own. They used to share
+the screen's, where a mirror's view is already waiting for the player's to be drawn round it.
+==================
+*/
+void idRenderBackend::BindCaptureCanvas( int depth )
+{
+	char name[32];
+	idStr::snPrintf( name, sizeof( name ), CAPTURE_CANVAS_IMAGE, depth );
+	idImage* canvas = globalImages->GetImage( name );
+	const idImageOpts& screen = globalImages->currentRenderHDRImage->GetOpts();
+	const idImageOpts& now = canvas->GetOpts();
+	const bool make = !canvas->IsLoaded() || now.width != screen.width || now.height != screen.height || now.samples != screen.samples || now.format != screen.format;
+	if( make )
+	{
+		canvas->MakeTarget( screen.width, screen.height, TD_RGBA16F, screen.samples );
+	}
+	Framebuffer* framebuffer = Framebuffer::ForImages( name, canvas, globalImages->currentDepthImage );
+	if( make )
+	{
+		nvrhi::utils::ClearColorAttachment( commandList, framebuffer->GetApiObject(), 0, nvrhi::Color( 0.f ) );
+	}
+	framebuffer->Bind();
+}
+
+/*
+==================
+Daedalus: idRenderBackend::CopyCapture
+
+What was just drawn on the canvas, into the image a material's stage shows. Upside down, as
+OpenGL kept them: DOOM 3's materials turn them round.
+==================
+*/
+void idRenderBackend::CopyCapture( const copyRenderCommand_t* cmd )
+{
+	renderLog.OpenBlock( "CopyCapture" );
+	BindCaptureCanvas( cmd->capture );
+	idImage* canvas = globalImages->GetImage( va( CAPTURE_CANVAS_IMAGE, cmd->capture ) );
+	idImage* from = canvas;
+	if( canvas->GetOpts().samples > 1 )
+	{
+		from = globalImages->currentRenderImage;
+		commandList->resolveTexture( from->GetTextureHandle(), nvrhi::AllSubresources, canvas->GetTextureHandle(), nvrhi::AllSubresources );
+	}
+
+	idImage* image = cmd->image;
+	const idImageOpts& now = image->GetOpts();
+	if( !image->IsLoaded() || image->IsDefaulted() || !now.isRenderTarget || now.width != cmd->imageWidth || now.height != cmd->imageHeight )
+	{
+		image->MakeTarget( cmd->imageWidth, cmd->imageHeight, TD_LOOKUP_TABLE_RGBA, 1 );
+	}
+	Framebuffer* target = Framebuffer::ForImages( image->GetName(), image, NULL );
+	if( target != NULL )
+	{
+		target->Bind();
+		GL_State( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO | GLS_DEPTHMASK | GLS_DEPTHFUNC_ALWAYS | GLS_CULL_TWOSIDED );
+		GL_Viewport( 0, 0, cmd->imageWidth, cmd->imageHeight );
+		GL_Scissor( 0, 0, cmd->imageWidth, cmd->imageHeight );
+
+		const float wide = from->GetOpts().width;
+		const float high = from->GetOpts().height;
+		const float texS[4] = { cmd->imageWidth / wide, 0.0f, 0.0f, cmd->x / wide };
+		const float texT[4] = { 0.0f, -cmd->imageHeight / high, 0.0f, ( cmd->y + cmd->imageHeight ) / high };
+		renderProgManager.SetRenderParm( RENDERPARM_TEXTUREMATRIX_S, texS );
+		renderProgManager.SetRenderParm( RENDERPARM_TEXTUREMATRIX_T, texT );
+		currentSpace = NULL;
+		RB_SetMVP( renderMatrix_fullscreen );
+
+		renderProgManager.BindShader_Capture();
+		GL_SelectTexture( 0 );
+		from->Bind();
+		DrawElementsWithCounters( &unitSquareSurface );
+		renderProgManager.Unbind();
+	}
+	if( cmd->clearColorAfterCopy )
+	{
+		BindCaptureCanvas( cmd->capture );
+		GL_Clear( true, false, false, 0, 0.0f, 0.0f, 0.0f, 0.0f );
+	}
+	globalFramebuffers.hdrFBO->Bind();
+	renderLog.CloseBlock();
+}
+
+/*
+==================
 idRenderBackend::CopyRender
 
 Copy part of the current framebuffer to an image
@@ -6352,6 +6462,12 @@ Copy part of the current framebuffer to an image
 void idRenderBackend::CopyRender( const void* data )
 {
 	const copyRenderCommand_t* cmd = ( const copyRenderCommand_t* )data;
+
+	if( cmd->capture > 0 )
+	{
+		CopyCapture( cmd );
+		return;
+	}
 
 	if( r_skipCopyTexture.GetBool() )
 	{

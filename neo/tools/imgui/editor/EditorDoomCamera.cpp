@@ -300,8 +300,82 @@ static CameraPath::key_t ViewOf( const idMapEntity* ent )
 			key.angles = dir.ToAngles();
 		}
 	}
-	key.fov = atof( KeyOf( ent, "fov", "90" ) );
+	key.fov = atof( KeyOf( ent, "fov", KeyOf( ent, "scanFov", "90" ) ) );		// a security camera has the second
 	return key;
+}
+
+bool CameraView( const char* name, renderView_t& rv )
+{
+	const idMapEntity* ent = Named( name );
+	if( ent == NULL )
+	{
+		return false;
+	}
+	const CameraPath::key_t key = ViewOf( ent );
+	const float tall = idMath::Tan( DEG2RAD( rv.fov_y * 0.5f ) ) / idMath::Tan( DEG2RAD( rv.fov_x * 0.5f ) );
+	rv.vieworg = key.origin;
+	rv.vieworg_weapon = key.origin;
+	rv.viewaxis = key.angles.ToMat3();
+	rv.fov_x = idMath::ClampFloat( 1.0f, 170.0f, key.fov );
+	rv.fov_y = 2.0f * RAD2DEG( idMath::ATan( tall * idMath::Tan( DEG2RAD( rv.fov_x * 0.5f ) ) ) );
+	return true;
+}
+
+idStr NewCamera()
+{
+	if( !document.IsOpen() )
+	{
+		return "";
+	}
+	idDict keys;
+	keys.Set( "rotation", idAngles( view.camera.pitch, view.camera.yaw, 0.0f ).ToMat3().ToString( 6 ) );
+	const int index = document.AddEntity( "daedalus_camera", view.camera.origin, &keys );
+	return index >= 0 ? document.Map()->GetEntity( index )->epairs.GetString( "name" ) : "";
+}
+
+static bool CanBeWatched( const idMapEntity* ent )
+{
+	const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->FindType( DECL_ENTITYDEF, ent->epairs.GetString( "classname" ), false ) );
+	return KindOf( ent ) == DOOM_VIEW || ( def != NULL && idStr::Icmp( def->dict.GetString( "spawnclass" ), "idSecurityCamera" ) == 0 );
+}
+
+bool PickCamera( const char* id, const char* none, idStr& name )
+{
+	bool wantsNew = false;
+	const bool gone = name.Length() > 0 && Named( name ) == NULL;
+	if( gone )
+	{
+		ImGui::PushStyleColor( ImGuiCol_Text, UI::Warn() );
+	}
+	const bool opened = ImGui::BeginCombo( id, name.Length() == 0 ? none : gone ? va( "%s (nothing has that name)", name.c_str() ) : name.c_str(), ImGuiComboFlags_HeightLarge );
+	if( gone )
+	{
+		ImGui::PopStyleColor();
+	}
+	if( opened )
+	{
+		if( ImGui::Selectable( none, name.Length() == 0 ) )
+		{
+			name.Clear();
+		}
+		ImGui::Separator();
+		const idMapFile* map = document.Map();
+		for( int i = 1; map != NULL && i < map->GetNumEntities(); i++ )
+		{
+			const char* other = map->GetEntity( i )->epairs.GetString( "name" );
+			if( other[0] != '\0' && CanBeWatched( map->GetEntity( i ) ) && ImGui::Selectable( va( ICON_EYE "  %s", other ), name.Icmp( other ) == 0 ) )
+			{
+				name = other;
+			}
+		}
+		if( ImGui::Selectable( ICON_PLUS "  A new camera, where I am" ) )
+		{
+			wantsNew = true;
+		}
+		UI::Tip( "Fly to what the screen should show first. The camera's own card moves it later" );
+		ImGui::EndCombo();
+	}
+	return wantsNew;
 }
 
 bool DrawDoomCard( idMapEntity* ent )
@@ -312,7 +386,7 @@ bool DrawDoomCard( idMapEntity* ent )
 		return false;
 	}
 	bool made = false;
-	if( UI::BeginCard( "doomcamera", ICON_EYE, "Camera", kind == DOOM_ANIM ? "A camera animation made in another program, as DOOM 3's cutscenes use." : "A camera that stays where it is, for the player to look through for a while." ) )
+	if( UI::BeginCard( kind == DOOM_ANIM ? "doomcamera" : "camera", ICON_EYE, "Camera", kind == DOOM_ANIM ? "A camera animation made in another program, as DOOM 3's cutscenes use." : "A camera that stays where it is, for the player to look through for a while." ) )
 	{
 		if( kind == DOOM_ANIM && !Load( ent ) )
 		{
@@ -442,6 +516,17 @@ void AddDoomProblems( const idMapFile* map, idList<Problems::problem_t>& out )
 	for( int e = 1; map != NULL && e < map->GetNumEntities(); e++ )
 	{
 		const idMapEntity* ent = map->GetEntity( e );
+		const char* watches = ent->epairs.GetString( "cameraTarget" );
+		if( watches[0] != '\0' && map->FindEntity( watches ) == NULL )
+		{
+			Problems::problem_t& p = out.Alloc();
+			p = Problems::problem_t();
+			p.code = "screen_no_camera";
+			p.where = Selection( e );
+			p.subject = watches;
+			p.text = va( "%s shows what the camera %s sees, and there's no such camera.", ent->epairs.GetString( "name" ), watches );
+			p.next = "Pick another camera in its Screen card. Until then it's dark.";
+		}
 		if( KindOf( ent ) != DOOM_ANIM )
 		{
 			continue;

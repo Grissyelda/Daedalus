@@ -102,6 +102,7 @@ struct drawSurf_t
 	drawSurf_t** 			linkChain;			// defer linking to lights to a serial section to avoid a mutex
 	idScreenRect			scissorRect;		// for scissor clipping, local inside renderView viewport
 	const struct portalArea_s*	area;			// RB: if != NULL then the area provides valid lightgrid
+	idImage*				capture;			// Daedalus: what its remoteRenderMap or mirrorRenderMap stage shows, NULL for nothing
 };
 
 // areas have references to hold all the lights and entities in them
@@ -569,6 +570,8 @@ struct viewDef_t
 	bool				isSubview;				// true if this view is not the main view
 	bool				isMirror;				// the portal is a mirror, invert the face culling
 	bool				isXraySubview;
+	int					captureDepth;			// Daedalus: drawn into a picture a material shows (1), or one in that picture (2, 3)
+	bool				clipAtPlane;			// Daedalus: nothing behind clipPlanes[0] is drawn (what's behind a mirror)
 
 	bool				isEditor;
 	bool				is2Dgui;
@@ -666,6 +669,10 @@ TR_CMDS
 const int EDITOR_CAPTURE_WIDTH = 1024;
 const int EDITOR_CAPTURE_HEIGHT = 768;
 #define EDITOR_CAPTURE_IMAGE		"_daedalusGuiCanvas"
+// Daedalus: the canvas that monitors' and reflections' views are drawn on, made when first needed
+#define CAPTURE_CANVAS_IMAGE		"_daedalusCapture%d"		// one for each depth: a picture inside another mustn't draw over it
+const int MAX_CAPTURE_DEPTH = 3;		// deeper in, a monitor shows the picture it had before
+const int MAX_CAPTURES = 16;				// how many of those pictures there can be at once
 #define EDITOR_CAPTURE_DEPTH_IMAGE	"_daedalusGuiCanvasDepth"
 
 enum renderCommand_t
@@ -710,6 +717,7 @@ struct copyRenderCommand_t
 	idImage*				image;
 	int					cubeFace;					// when copying to a cubeMap
 	bool				clearColorAfterCopy;
+	int					capture;					// Daedalus: from the canvas for captured views of this depth; 0: the screen
 };
 
 struct postProcessCommand_t
@@ -1630,7 +1638,7 @@ TR_FRONTEND_SUBVIEW
 */
 
 bool R_PreciseCullSurface( const drawSurf_t* drawSurf, idBounds& ndcBounds );
-bool R_GenerateSubViews( const drawSurf_t* const drawSurfs[], const int numDrawSurfs );
+bool R_GenerateSubViews( drawSurf_t* const drawSurfs[], const int numDrawSurfs );
 
 /*
 ============================================================

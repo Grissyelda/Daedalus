@@ -1,5 +1,5 @@
-@order 40
-@alias cards/doomcamera md5camera func_cameraanim func_cameraview idCameraAnim idCameraView security
+@order 44
+@alias cards/doomcamera md5camera func_cameraanim idCameraAnim
 # DOOM 3's cameras
 
 DOOM 3's own levels have cameras of two kinds. Both have a **Camera** card, and both can still be added to a level that uses DOOM 3's data. For a new cutscene of your own, a [Cutscene](panels/cutscene) is easier.
@@ -15,11 +15,4 @@ Its movement was made in another program and is kept in a file. Select it and it
 
 ## One that stays put
 
-The player looks through it for a while: a security camera, or a look at the door they just opened.
-
-- **Look through it** takes you to where it is.
-- **Put it where I am**: fly to what the player should see, then press this.
-- **Lens**: low zooms in, high shows it all.
-- **Shows when it's set off**: a button, a [trigger zone](things/trigger-zones) or a rule shows it to the player, and setting it off again gives them their own view back. With this off, only a script can show it.
-
-> At **Understand**, **Looks at** keeps a thing in the middle of its picture, and **Moves with** puts the camera on a thing that moves.
+It works like one of your own: see [Cameras](things/cameras). DOOM 3's security cameras, the ones that turn and watch for the player, can be shown on a [Screen](things/screens) too.

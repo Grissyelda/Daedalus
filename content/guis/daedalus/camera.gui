@@ -1,0 +1,17 @@
+// Over what a camera sees, on a Screen that shows one: clear, with the screen's words in a corner.
+// Copy it in the GUI panel to put more over the picture.
+windowDef Desktop
+{
+	rect		0, 0, 640, 480
+	backcolor	0, 0, 0, 0
+	menugui		0
+
+	windowDef Words
+	{
+		rect		24, 424, 592, 40
+		text		"gui::gui_parm1"
+		forecolor	0.85, 0.95, 1, 0.9
+		textscale	0.4
+		noevents	1
+	}
+}

@@ -88,6 +88,7 @@ enum doKind_t
 	DO_LEVEL,			// target_endlevel
 	DO_FADE_OUT,		// target_lightfadeout (Understand)
 	DO_FADE_IN,			// target_lightfadein (Understand)
+	DO_CAMERA,			// target_setkeyval: the camera a screen shows (Understand)
 	DO_SET_KEY,			// target_setkeyval (Control)
 	DO_SCRIPT,			// trigger_relay with call (Control)
 	DO_NUM
@@ -109,7 +110,8 @@ enum argKind_t
 	ARG_GIVE,			// health, armor, or a key's name
 	ARG_MAIL,			// a message (an email in a .pda file)
 	ARG_OBJECTIVE,		// title;what to do
-	ARG_DONE			// an objective's title
+	ARG_DONE,			// an objective's title
+	ARG_CAMERA			// a camera's name, or "off"
 };
 
 struct do_t

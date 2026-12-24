@@ -69,6 +69,12 @@ void				FinishPose();
 bool				DrawDoomCard( idMapEntity* ent );
 void				DrawDoomInView( void ( *line )( const idVec3& a, const idVec3& b, unsigned int color, float thickness ) );
 void				StopWatching();
+// what the camera of that name sees, over a view of the editor's own; false when nothing has the name
+bool				CameraView( const char* name, renderView_t& rv );
+// a new camera where the editor's own is; its name, or "" when it couldn't be made
+idStr				NewCamera();
+// a screen's choice of camera; true when a new one was asked for. "" for none
+bool				PickCamera( const char* id, const char* none, idStr& name );
 void				AddDoomProblems( const idMapFile* map, idList<Problems::problem_t>& out );
 void				EditorDoomCamera_f( const idCmdArgs& args );
 

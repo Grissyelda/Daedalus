@@ -334,6 +334,17 @@ void idImage::AllocImage( const idImageOpts& imgOpts, textureFilter_t tf, textur
 
 /*
 ================
+Daedalus: idImage::MakeTarget
+================
+*/
+void idImage::MakeTarget( int width, int height, textureUsage_t usageParm, uint sampleCount )
+{
+	opts.format = FMT_NONE;		// DeriveOpts keeps the one it had: a picture's from a file is compressed
+	GenerateImage( NULL, width, height, TF_LINEAR, TR_REPEAT, usageParm, nullptr, true, false, sampleCount );
+}
+
+/*
+================
 GenerateImage
 ================
 */
@@ -564,6 +575,9 @@ void idImage::ActuallyLoadImage( bool fromBackEnd, nvrhi::ICommandList* commandL
 		generatorFunction( this, commandList );
 		return;
 	}
+
+	// Daedalus: a monitor's picture was drawn into it (idRenderBackend::CopyCapture): it's a file's again
+	opts.isRenderTarget = false;
 
 	// RB: the following does not load the source images from disk because pic is NULL
 	// but it tries to get the timestamp to see if we have a newer file than the one in the compressed .bimage

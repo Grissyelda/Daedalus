@@ -153,6 +153,8 @@ private:
 	void				DrawViewInternal( const viewDef_t* viewDef, const int stereoEye );
 	void				DrawView( const void* data, const int stereoEye );
 	void				CopyRender( const void* data );
+	void				BindCaptureCanvas( int depth );					// Daedalus
+	void				CopyCapture( const copyRenderCommand_t* cmd );
 
 	void				BindVariableStageImage( const textureStage_t* texture, const float* shaderRegisters, nvrhi::ICommandList* commandList );
 	void				PrepareStageTexturing( const shaderStage_t* pStage, const drawSurf_t* surf );

@@ -4076,6 +4076,10 @@ static const char* LinkVerb( const char* key )
 	{
 		return "Its screen sets off";
 	}
+	if( idStr::Icmp( key, "cameraTarget" ) == 0 )
+	{
+		return "Shows what is seen by";
+	}
 	return "Sets off";
 }
 
@@ -4929,6 +4933,21 @@ static bool DrawDoValue( Rules::do_t& d, int line )
 			}
 			break;
 		}
+		case Rules::ARG_CAMERA:
+		{
+			idStr name = d.arg.Icmp( "off" ) == 0 ? "" : d.arg.c_str();
+			const idStr was = name;
+			if( Cutscene::PickCamera( "##camera", "Nothing: it goes dark", name ) )
+			{
+				Status( "Add a camera first (Logic > Camera), then pick it here." );
+			}
+			else if( name.Icmp( was ) != 0 )
+			{
+				d.arg = name.Length() > 0 ? name.c_str() : "off";
+				changed = true;
+			}
+			break;
+		}
 		case Rules::ARG_TEXT:
 		case Rules::ARG_KEYVAL:
 		{
@@ -5076,6 +5095,12 @@ static void DrawRules( idMapEntity* ent, const char* when )
 					document.EndChange();
 				}
 				UI::Tip( "It's there from the start, so showing it does nothing. This hides it until the rule shows it" );
+			}
+			// a screen's own GUI covers the picture
+			if( d.kind == Rules::DO_CAMERA && index > 0 && document.Map()->GetEntity( index )->epairs.GetString( "cameraTarget" )[0] == '\0' )
+			{
+				ImGui::TextColored( UI::Warn(), "It shows its GUI, not a camera." );
+				UI::Tip( "Pick a camera for it to start with, in its Screen card" );
 			}
 		}
 		if( !ownLine )
@@ -5550,6 +5575,81 @@ static void DrawButtonCard( idMapEntity* ent, const idDeclEntityDef* def )
 	UI::EndCard();
 }
 
+// has a surface that can show what a camera sees (remoteRenderMap), or shows one already
+static bool CanShowCamera( const idMapEntity* ent, const idDeclEntityDef* def )
+{
+	if( ent->epairs.GetString( "cameraTarget" )[0] != '\0' || ( def != NULL && idStr::Icmp( def->GetName(), "daedalus_screen" ) == 0 ) )
+	{
+		return true;
+	}
+	for( int p = 0; p < ent->GetNumPrimitives(); p++ )
+	{
+		if( ent->GetPrimitive( p )->GetType() != idMapPrimitive::TYPE_BRUSH )
+		{
+			continue;
+		}
+		const idMapBrush* brush = static_cast<const idMapBrush*>( ent->GetPrimitive( p ) );
+		for( int s = 0; s < brush->GetNumSides(); s++ )
+		{
+			if( idStr::Icmp( brush->GetSide( s )->GetMaterial(), "daedalus/screen" ) == 0 )
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// a screen shows a camera's picture, a new camera's, or (no name) its GUI again. The first GUI every Screen
+// has is a solid panel, so it makes way for one that's clear
+static void ScreenShows( int entity, const char* name, bool wantsNew )
+{
+	static const char* const FIRST_GUI = "guis/daedalus/screen.gui";
+	static const char* const CAMERA_GUI = "guis/daedalus/camera.gui";
+	const Selection screen( entity );
+	const idStr made = wantsNew ? Cutscene::NewCamera() : idStr( name );
+	idMapEntity* ent = document.Map()->GetEntity( entity );
+	document.BeginChange( "What the screen shows" );
+	const idStr gui = ent->epairs.GetString( "gui", FIRST_GUI );
+	const bool isScreen = idStr::Icmp( ent->epairs.GetString( "classname" ), "daedalus_screen" ) == 0;
+	if( made.Length() > 0 )
+	{
+		ent->epairs.Set( "cameraTarget", made );
+		if( isScreen && gui.Icmp( FIRST_GUI ) == 0 )
+		{
+			ent->epairs.Set( "gui", CAMERA_GUI );
+		}
+	}
+	else
+	{
+		ent->epairs.Delete( "cameraTarget" );
+		if( gui.Icmp( CAMERA_GUI ) == 0 )
+		{
+			ent->epairs.Delete( "gui" );
+		}
+	}
+	document.EndChange();
+	if( wantsNew )
+	{
+		document.selection.Set( screen );		// stays with the screen: its picture is what's looked at
+		Status( va( "It shows what the new camera %s sees. Fly somewhere else and use Put it where I am on the camera's card to move it.", made.c_str() ) );
+	}
+}
+
+// editorScreenShows <camera | new | gui>: what the selected screen shows
+static void EditorScreenShows_f( const idCmdArgs& args )
+{
+	const int entity = document.selection.Primary().entity;
+	if( args.Argc() < 2 || document.SelectedEntity() == NULL || entity <= 0 )
+	{
+		common->Printf( "usage: editorScreenShows <camera's name> | new | gui, with a screen selected\n" );
+		return;
+	}
+	ScreenShows( entity, idStr::Icmp( args.Argv( 1 ), "gui" ) == 0 ? "" : args.Argv( 1 ), idStr::Icmp( args.Argv( 1 ), "new" ) == 0 );
+	const idMapEntity* ent = document.Map()->GetEntity( entity );
+	common->Printf( "%s shows '%s' with %s\n", ent->epairs.GetString( "name" ), ent->epairs.GetString( "cameraTarget" ), ent->epairs.GetString( "gui", "its first GUI" ) );
+}
+
 // anything with a screen (a Screen, a Button, DOOM 3's wall panels): the GUI it shows, opened in the GUI panel
 static void DrawScreenCard( idMapEntity* ent, const idDeclEntityDef* def )
 {
@@ -5558,12 +5658,34 @@ static void DrawScreenCard( idMapEntity* ent, const idDeclEntityDef* def )
 	{
 		gui = def->dict.GetString( "gui" );
 	}
-	if( gui.Length() == 0 )
+	const bool canWatch = CanShowCamera( ent, def );
+	if( gui.Length() == 0 && !canWatch )
 	{
 		return;
 	}
-	if( UI::BeginCard( "screen", ICON_VIEW_3D, "Screen", "What it shows is a .gui. Change it in the GUI panel; while Play is paused, the game shows each change." ) )
+	if( UI::BeginCard( "screen", ICON_VIEW_3D, "Screen", canWatch ? "It shows a .gui (change it in the GUI panel), or what a camera somewhere else sees." : "What it shows is a .gui. Change it in the GUI panel; while Play is paused, the game shows each change." ) )
 	{
+		if( canWatch )
+		{
+			idStr name = ent->epairs.GetString( "cameraTarget" );
+			const idStr was = name;
+			UI::FieldLabel( "Shows" );
+			ImGui::SetNextItemWidth( -FLT_MIN );
+			const bool wantsNew = Cutscene::PickCamera( "##screencamera", "Its GUI", name );
+			UI::Mark( "screen_camera" );
+			UI::Tip( "What a camera sees, live. Each such screen in sight draws the level again, so a few in one room are plenty" );
+			if( wantsNew || name.Icmp( was ) != 0 )
+			{
+				ScreenShows( document.selection.Primary().entity, name, wantsNew );
+				UI::EndCard();
+				return;		// a new camera moved the level's things in memory
+			}
+		}
+		if( gui.Length() == 0 )
+		{
+			UI::EndCard();
+			return;
+		}
 		ImGui::TextDisabled( "%s", gui.c_str() );
 		const bool edit = ImGui::Button( ICON_DRAW "  Edit in the GUI panel" );
 		UI::Mark( "screen_edit" );
@@ -8617,6 +8739,10 @@ static const char* ThingIcon( const idDeclEntityDef* def )
 	{
 		return ICON_DOOR;
 	}
+	if( idStr::FindText( name, "camera" ) >= 0 )
+	{
+		return ICON_EYE;
+	}
 	if( IsBrushThing( def ) )
 	{
 		return ICON_BRUSH;
@@ -9001,8 +9127,46 @@ static int CountOverrides( const idMapFile* map )
 }
 
 // after every change: keep copies linked and their overrides recorded
+// a Button's or a Screen's face shows its GUI once, over all of it, wherever it is and whatever size it's made
+static void FitScreens( Document& doc )
+{
+	idMapFile* map = doc.Map();
+	for( int i = 0; map != NULL && i < doc.selection.Num(); i++ )
+	{
+		const int e = doc.selection[i].entity;
+		idMapEntity* ent = e > 0 && e < map->GetNumEntities() ? map->GetEntity( e ) : NULL;
+		if( ent == NULL || ent->GetNumPrimitives() == 0 )
+		{
+			continue;
+		}
+		const idDeclEntityDef* def = static_cast<const idDeclEntityDef*>( declManager->FindType( DECL_ENTITYDEF, ent->epairs.GetString( "classname" ), false ) );
+		const char* front = def != NULL ? def->dict.GetString( "editor_paint_front" ) : "";
+		const idMaterial* material = front[0] != '\0' ? declManager->FindMaterial( front, false ) : NULL;
+		if( material == NULL || !material->HasGui() )
+		{
+			continue;
+		}
+		for( int p = 0; p < ent->GetNumPrimitives(); p++ )
+		{
+			if( ent->GetPrimitive( p )->GetType() != idMapPrimitive::TYPE_BRUSH )
+			{
+				continue;
+			}
+			idMapBrush* brush = static_cast<idMapBrush*>( ent->GetPrimitive( p ) );
+			for( int s = 0; s < brush->GetNumSides(); s++ )
+			{
+				if( idStr::Icmp( brush->GetSide( s )->GetMaterial(), front ) == 0 )
+				{
+					FitTexture( brush, s, 1.0f, 1.0f );
+				}
+			}
+		}
+	}
+}
+
 static void PieceAfterChange( Document& doc )
 {
+	FitScreens( doc );
 	if( doc.Map() == NULL )
 	{
 		return;
@@ -11084,6 +11248,12 @@ static void DrawLogicTiles()
 		const char* label = ThingLabel( def );
 		if( UI::ToolTile( def->GetName(), ThingIcon( def ), label, false, va( "Add a %s in the middle of the view.\n%s", label, def->dict.GetString( "editor_usage" ) ), document.IsOpen(), dockTile ) )
 		{
+			if( idStr::Icmp( def->GetName(), "daedalus_camera" ) == 0 )
+			{
+				Cutscene::NewCamera();		// it sees what you see now
+				Status( "Added a camera where you are. A Screen can show what it sees (its Screen card)." );
+				continue;
+			}
 			PlaceThing( def->GetName() );
 			Status( va( "Added a %s.", label ) );
 			if( idStr::Icmp( def->GetName(), Cutscene::CLASS_NAME ) == 0 )
@@ -16172,6 +16342,7 @@ static void RegisterProblemCommands()
 	cmdSystem->AddCommand( "editorScriptEvents", EditorScriptEvents_f, CMD_FL_SYSTEM, "lists the game's script events: editorScriptEvents [start of a name]" );
 	cmdSystem->AddCommand( "editorLink", EditorLink_f, CMD_FL_SYSTEM, "links one thing to another as the Links card's Link to... does: editorLink <from name> <to name>" );
 	cmdSystem->AddCommand( "editorPlace", EditorPlace_f, CMD_FL_SYSTEM, "adds a thing: editorPlace <classname> <x> <y> <z> [key value]..." );
+	cmdSystem->AddCommand( "editorScreenShows", EditorScreenShows_f, CMD_FL_SYSTEM, "what the selected screen shows: editorScreenShows <camera's name> | new | gui" );
 	cmdSystem->AddCommand( "editorSetKey", EditorSetKey_f, CMD_FL_SYSTEM, "changes a setting of the selected thing" );
 	cmdSystem->AddCommand( "editorLiveChanges", EditorLiveChanges_f, CMD_FL_SYSTEM, "lists what the changes made while paused did to the running game (show: open the list over the view)" );
 	cmdSystem->AddCommand( "editorWhenPlaying", EditorWhenPlaying_f, CMD_FL_SYSTEM, "runs a command once the game is up and the player is in" );
