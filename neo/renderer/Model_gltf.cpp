@@ -1799,6 +1799,22 @@ void idRenderModelGLTF::PurgeModel()
 
 void idRenderModelGLTF::LoadModel()
 {
+	if( data == nullptr )
+	{
+		// Daedalus: it was purged, and what was read of its file with it. InitFromFile comes back here
+		const idStr file = name;
+		const idImportOptions* options = NULL;
+#if !defined( DMAP )
+		if( !declModelDefName.IsEmpty() )
+		{
+			const idDeclModelDef* def = static_cast<const idDeclModelDef*>( declManager->FindType( DECL_MODELDEF, declModelDefName, false ) );
+			options = def != NULL ? def->GetImportOptions() : NULL;
+		}
+#endif
+		InitFromFile( file, options );
+		return;
+	}
+
 	int			num;
 	auto& accessors = data->AccessorList();
 	auto& nodes = data->NodeList();
@@ -2168,6 +2184,13 @@ idRenderModel* idRenderModelGLTF::InstantiateDynamicModel( const struct renderEn
 	if( purged )
 	{
 		common->DWarning( "model %s instantiated while purged", Name() );
+		if( data == nullptr )
+		{
+			// Daedalus: its file has to be read again, and not in the middle of drawing (it crashed here).
+			// Whoever asks the model manager for it next gets it back
+			delete cachedModel;
+			return NULL;
+		}
 		LoadModel();
 	}
 

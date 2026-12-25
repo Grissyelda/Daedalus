@@ -71,6 +71,7 @@ struct model_t
 	int			meshes = 0;
 	bool		skinned = false;
 	bool		addOrigin = false;	// a skinned glTF without an "origin" joint: the engine adds one (set on import)
+	int			skeleton = 0;	// how its skeleton was written: older ones are brought in again (SKELETON_VERSION)
 	idStrList	animations;		// a skinned glTF's, by the names they're played by (not the pose Daedalus adds)
 	idStrList	warnings;		// things the import couldn't do, shown in Problems
 	idStr		id;				// its identity (decision record 0007)
@@ -83,6 +84,10 @@ struct model_t
 	int			pendingLength = -1;
 	int			pendingSince = 0;	// ...this many ms ago; it's imported once it stops changing
 	bool		sourceMissing = false;
+
+	// written again, with a skeleton: the game's copy follows (see CharacterChanged)
+	bool		reloading = false;
+	bool		waitsForStop = false;	// its bones changed while the game runs: once that stops
 };
 
 // bring a model in. A file already brought in (the same source) is updated instead.
@@ -111,6 +116,7 @@ const model_t*	FindByModel( const char* modelPath );
 // ragdoll (af/imported_<name>.af and def/imported_<name>.def, with a thing called
 // RagdollClass( name ) to place) and loads it; it's written again when the model updates.
 bool			MakeRagdoll( const char* name, idStr& message );
+void			CharacterChanged( const char* name );	// its model has reloaded: its animations and definitions follow
 bool			HasRagdoll( const char* name );
 idStr			RagdollName( const char* name );	// the articulated figure and model def: imported_<name>
 idStr			RagdollClass( const char* name );	// the thing: ragdoll_<name>

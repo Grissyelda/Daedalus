@@ -125,6 +125,9 @@ public:
 	// called only by renderer::EndLevelLoad
 	virtual void			EndLevelLoad() = 0;
 
+	// Daedalus: how many times a level was loaded, which takes every model from a file out of all worlds
+	virtual int				NumLevelLoads() const = 0;
+
 	// called only by renderer::Preload
 	virtual void			Preload( const idPreloadManifest& manifest ) = 0;
 

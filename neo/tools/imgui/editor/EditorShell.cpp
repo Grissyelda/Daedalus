@@ -293,6 +293,7 @@ static void DrawImportDialog();
 static void ModelsUpdate();
 static void EditorImport_f( const idCmdArgs& args );
 static void EditorPracticeFigure_f( const idCmdArgs& args );
+static void EditorCharacterChanged_f( const idCmdArgs& args );
 static void EditorImportSound_f( const idCmdArgs& args );
 static void EditorMakeThing_f( const idCmdArgs& args );
 static bool DrawNeedsKey( idMapEntity* ent, const char* label, const char* tip );
@@ -2192,6 +2193,7 @@ static void RegisterCommands()
 	cmdSystem->AddCommand( "editorImportSize", EditorImportSize_f, CMD_FL_SYSTEM, "what a model was made in: editorImportSize <model> <meters|centimeters|units|scale>" );
 	cmdSystem->AddCommand( "editorImportTurn", EditorImportTurn_f, CMD_FL_SYSTEM, "turns a model itself: editorImportTurn <model> <degrees>" );
 	cmdSystem->AddCommand( "editorReimport", EditorReimport_f, CMD_FL_SYSTEM, "brings a model in again from its file: editorReimport <model>" );
+	cmdSystem->AddCommand( "editorCharacterChanged", EditorCharacterChanged_f, CMD_FL_SYSTEM, "after a model with a skeleton reloads: reads its animations and definitions again" );
 	cmdSystem->AddCommand( "editorPracticeFigure", EditorPracticeFigure_f, CMD_FL_SYSTEM, "brings in the practice figure, which has animations to try, and adds it to the level" );
 	cmdSystem->AddCommand( "editorPlaceModel", EditorPlaceModel_f, CMD_FL_SYSTEM, "adds a model to the level: editorPlaceModel <model> [x y z]" );
 	cmdSystem->AddCommand( "editorListImports", EditorListImports_f, CMD_FL_SYSTEM, "lists the models brought in" );
@@ -9962,6 +9964,12 @@ static void PracticeFigure()
 	ImportModel( path, true, false );
 }
 
+static void EditorCharacterChanged_f( const idCmdArgs& args )
+{
+	Import::CharacterChanged( args.Argv( 1 ) );
+	modelViewRebuild = 3;
+}
+
 static void EditorPracticeFigure_f( const idCmdArgs& args )
 {
 	PracticeFigure();
@@ -12536,12 +12544,87 @@ bool IsPlayPaused()
 // a script error the game stopped on: Problems and the Script panel show it at the next frame
 static bool scriptErrorShown = true;
 
+// any other error the game stopped on: a window says so at the next frame
+static idStr gameStoppedOn;
+
 void NoteGameError( const char* message )
 {
-	if( IsEditorMode() && message != NULL && Script::NoteGameError( message ) )
+	if( !IsEditorMode() || message == NULL )
+	{
+		return;
+	}
+	if( Script::NoteGameError( message ) )
 	{
 		scriptErrorShown = false;
 	}
+	else if( IsPlaying() )
+	{
+		gameStoppedOn = message;
+		gameStoppedOn.StripTrailingWhitespace();
+	}
+}
+
+// the thing in the level an error names between quotes, 0 for none
+static int ThingNamedIn( const idStr& text )
+{
+	for( int e = 1; document.Map() != NULL && e < document.Map()->GetNumEntities(); e++ )
+	{
+		const char* name = document.Map()->GetEntity( e )->epairs.GetString( "name" );
+		if( name[0] != '\0' && ( text.Find( va( "'%s'", name ) ) >= 0 || text.Find( va( "\"%s\"", name ) ) >= 0 ) )
+		{
+			return e;
+		}
+	}
+	return 0;
+}
+
+static void DrawGameStopped()
+{
+	static idStr words;
+	static bool open = false;
+	if( gameStoppedOn.Length() > 0 && !IsPlaying() )
+	{
+		words = gameStoppedOn;
+		gameStoppedOn.Clear();
+		open = true;
+		common->Printf( "Editor: the game stopped: %s\n", words.c_str() );
+		ImGui::OpenPopup( "The game stopped" );
+	}
+	if( !open )
+	{
+		return;
+	}
+	ImGui::SetNextWindowSize( ImVec2( 480.0f * UI::Scale(), 0.0f ) );
+	if( !ImGui::BeginPopupModal( "The game stopped", NULL, ImGuiWindowFlags_NoResize ) )
+	{
+		open = false;
+		return;
+	}
+	ImGui::PushTextWrapPos( 0.0f );
+	ImGui::TextUnformatted( "It met something it couldn't go on with. Your level is as you left it. The game's own words:" );
+	ImGui::Spacing();
+	ImGui::TextColored( UI::Warn(), "%s", words.c_str() );
+	ImGui::PopTextWrapPos();
+	ImGui::Spacing();
+	const int e = ThingNamedIn( words );
+	if( e > 0 )
+	{
+		if( ImGui::Button( va( "Show %s", document.Map()->GetEntity( e )->epairs.GetString( "name" ) ) ) )
+		{
+			document.selection.Set( Selection( e ) );
+			FocusSelection();
+			open = false;
+			ImGui::CloseCurrentPopup();
+		}
+		UI::Tip( "Selects the thing it names, to change it or take it away" );
+		ImGui::SameLine();
+	}
+	if( ImGui::Button( "Close" ) || ImGui::IsKeyPressed( ImGuiKey_Escape ) )
+	{
+		open = false;
+		ImGui::CloseCurrentPopup();
+	}
+	ImGui::EndPopup();
 }
 
 /*
@@ -17597,6 +17680,7 @@ void Draw( unsigned int mainDockSpaceId )
 	DrawNewProjectDialog();
 	DrawMakePieceDialog();
 	DrawImportDialog();
+	DrawGameStopped();
 	DrawNewMaterialDialog();
 	DrawPlayErrorsDialog();
 	DrawUpgradeDialog();

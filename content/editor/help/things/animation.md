@@ -37,6 +37,8 @@ Programs write skeletons in many ways, and the game reads one. Daedalus makes it
 - Each point of the model follows at most four bones.
 - It's turned to look the way the thing's arrow points. If yours looks another way, use **Turn** on its Model card.
 
+Save the file again and all of it follows, as with any model. If its bones have changed while you're playing, that waits until you stop.
+
 What can't be brought along is a note in [Problems](panels/problems): shape keys (faces that change shape), and bones that grow or shrink.
 
 > At **Control**, `def/animated_<name>.def` in your project is what the game reads: a model definition, as DOOM 3's characters have, and a thing that uses it. Bringing the model in again keeps the events you put on its frames. A script can play one with `sys.trigger` on a thing whose **When set off** has it.

@@ -55,6 +55,7 @@ idMD5Anim::idMD5Anim
 */
 idMD5Anim::idMD5Anim()
 {
+	changed		= false;
 	ref_count	= 0;
 	numFrames	= 0;
 	numJoints	= 0;
@@ -1241,6 +1242,17 @@ idMD5Anim* idAnimManager::GetAnim( const char* name, const idImportOptions* opti
 	if( animations.Get( name, &animptrptr ) )
 	{
 		anim = *animptrptr;
+		if( anim != NULL && anim->changed )
+		{
+			// in place, for what points at it
+			anim->Free();
+			anim->changed = !anim->LoadAnim( name, options );
+			if( anim->changed )
+			{
+				common->Warning( "Couldn't load anim: '%s'", name );
+				return NULL;
+			}
+		}
 	}
 	else
 	{
@@ -1314,6 +1326,38 @@ void idAnimManager::ReloadAnims()
 		{
 			( *animptr )->Reload();
 		}
+	}
+}
+
+/*
+================
+idAnimManager::FilesChanged
+================
+*/
+void idAnimManager::FilesChanged( const char* start )
+{
+	const int length = idStr::Length( start );
+	idStrList missing;
+	for( int i = 0; i < animations.Num(); i++ )
+	{
+		const char* key = animations.GetIndexKey( i );
+		if( key == NULL || idStr::Icmpn( key, start, length ) != 0 )
+		{
+			continue;
+		}
+		idMD5Anim** anim = animations.GetIndex( i );
+		if( anim != NULL && *anim != NULL )
+		{
+			( *anim )->changed = true;
+		}
+		else
+		{
+			missing.Append( key );	// it wasn't there; it may be now
+		}
+	}
+	for( int i = 0; i < missing.Num(); i++ )
+	{
+		animations.Remove( missing[i] );
 	}
 }
 

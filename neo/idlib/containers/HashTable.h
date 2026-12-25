@@ -628,6 +628,7 @@ public:
 	// exact index for a given element may change when new elements are added
 	int				Num() const;
 	Type* 			GetIndex( int index ) const;
+	const char*		GetIndexKey( int index ) const;		// Daedalus: NULL past the end
 
 	int				GetSpread() const;
 
@@ -831,6 +832,23 @@ the entire contents can be itterated over, but note that the
 exact index for a given element may change when new elements are added
 ================
 */
+template< class Type >
+ID_INLINE const char* idHashTable<Type>::GetIndexKey( int index ) const
+{
+	int count = 0;
+	for( int i = 0; index >= 0 && index < numentries && i < tablesize; i++ )
+	{
+		for( const hashnode_s* node = heads[ i ]; node != NULL; node = node->next )
+		{
+			if( count++ == index )
+			{
+				return node->key.c_str();
+			}
+		}
+	}
+	return NULL;
+}
+
 template< class Type >
 ID_INLINE Type* idHashTable<Type>::GetIndex( int index ) const
 {

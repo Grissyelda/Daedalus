@@ -17,6 +17,7 @@ Start with [Problems](panels/problems) at the bottom of the window. It checks th
 ## When I play
 
 - **It says the level leaks.** There's a gap to the empty space outside. Press **Show** in Problems and follow the red line to the gap. Close it and build again. See [Building](play/building).
+- **It says the game stopped.** Something in the level is more than the game can go on with. If the window has a **Show** button, that's the thing: change it, or take it away and play again. **Undo** what you did last if there's none.
 - **It's too dark.** Add a [light](things/lights), or raise the **Fill light** in the level's settings.
 - **I fall out of the level.** The player start is outside the walls or inside a brush, or the floor has a gap. Move it a little above the floor.
 - **I'm stuck in a doorway.** The player needs a gap at least 32 wide and 74 high; 96 by 112 is comfortable.

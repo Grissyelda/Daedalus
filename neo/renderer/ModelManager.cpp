@@ -71,6 +71,10 @@ public:
 	virtual void			WritePrecacheCommands( idFile* file );
 	virtual void			BeginLevelLoad();
 	virtual void			EndLevelLoad();
+	virtual int				NumLevelLoads() const
+	{
+		return numLevelLoads;
+	}
 	virtual void			Preload( const idPreloadManifest& manifest );
 
 	virtual	void			PrintMemInfo( MemInfo_t* mi );
@@ -82,6 +86,7 @@ private:
 	idRenderModel* 						beamModel;
 	idRenderModel* 						spriteModel;
 	bool								insideLevelLoad;		// don't actually load now
+	int									numLevelLoads = 0;
 	nvrhi::CommandListHandle			commandList;
 
 	idRenderModel* 			GetModel( const char* modelName, bool createIfNotFound, const idImportOptions* options );
@@ -981,6 +986,7 @@ void idRenderModelManagerLocal::EndLevelLoad()
 	int start = Sys_Milliseconds();
 
 	insideLevelLoad = false;
+	numLevelLoads++;
 	int	purgeCount = 0;
 	int	keepCount = 0;
 	int	loadCount = 0;

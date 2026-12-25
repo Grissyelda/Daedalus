@@ -36,6 +36,7 @@ namespace Import
 
 static const char*	IMPORTED_DIR = "models/imported";
 static const char*	IMPORT_FOLDER = "import";
+static const int	SKELETON_VERSION = 1;		// goes up when characters are written another way: 1, one plain skeleton with its animations (3.12)
 static const float	INCHES_PER_METER = 39.3700787f;
 static const int	POLL_MS = 500;
 static const int	SETTLE_MS = 700;		// a source must stop changing for this long before it's read
@@ -2569,6 +2570,10 @@ static bool WriteSettings( const model_t& m, const idStrList& cache )
 	text += va( "textures %d\n", m.textures );
 	text += va( "meshes %d\n", m.meshes );
 	text += va( "skinned %d\n", m.skinned ? 1 : 0 );
+	if( m.skinned )
+	{
+		text += va( "skeleton %d\n", m.skeleton );
+	}
 	for( int i = 0; i < m.animations.Num(); i++ )
 	{
 		text += va( "animation %s\n", m.animations[i].c_str() );
@@ -2651,6 +2656,10 @@ static bool ReadSettings( const char* name, model_t& m, idStrList* cache )
 		{
 			m.skinned = src.ParseInt() != 0;
 		}
+		else if( token == "skeleton" )
+		{
+			m.skeleton = src.ParseInt();
+		}
 		else if( token == "animation" && src.ReadToken( &value ) )
 		{
 			m.animations.Append( value );
@@ -2721,6 +2730,58 @@ static idStr UniqueName( const char* base )
 // load a newly written file, or one that changed, so the editor and a paused game see it now
 static idCVar editor_importReload( "editor_importReload", "7", CVAR_INTEGER, "what reloads after a model is brought in again: 1 materials, 2 pictures, 4 the model" );
 
+/*
+	A model with a skeleton is read by the game in three parts: the model, its animations, and the
+	definitions that put them together, which are thrown away when the parts don't fit each other.
+	So the model reloads first, at the start of a frame, and the rest right after it.
+*/
+static idStr RagdollDefFile( const char* name );
+static idStr RagdollAFFile( const char* name );
+
+static bool GameRuns()
+{
+	return session != NULL && ( session->GetState() == idSession::LOADING || session->GetState() == idSession::INGAME );
+}
+
+static void ReloadCharacter( const model_t& m )
+{
+	cmdSystem->BufferCommandText( CMD_EXEC_INSERT, va( "reloadModels \"%s\"\neditorCharacterChanged \"%s\"\n", m.model.c_str(), m.name.c_str() ) );
+}
+
+void CharacterChanged( const char* name )
+{
+	model_t* m = FindEditable( name );
+	if( m == NULL )
+	{
+		return;
+	}
+	m->reloading = false;
+	idStr start = m->model;
+	start.StripFileExtension();
+	gameEdit->ANIM_FilesChanged( start + "." );
+	const idStr files[] = { AnimatedDefFile( name ), RagdollDefFile( name ), RagdollAFFile( name ) };
+	for( int i = 0; i < 3; i++ )
+	{
+		if( fileSystem->ReadFile( files[i], NULL ) > 0 )
+		{
+			declManager->ReloadFile( files[i], true );
+		}
+	}
+}
+
+// the names of a model file's bones, in their order
+static void BoneNames( const char* model, idStrList& names )
+{
+	gltfSource_t src;
+	idStr error;
+	skeleton_t skel;
+	names.Clear();
+	if( fileSystem->ReadFile( model, NULL ) > 0 && ReadGltf( fileSystem->RelativePathToOSPath( model, "fs_basepath" ), src, error ) && ReadSkeleton( src.doc, skel, error ) )
+	{
+		names = skel.names;
+	}
+}
+
 static void ReloadInEngine( const model_t& m, bool materialsChanged, const idStrList& images, bool modelChanged )
 {
 	const int what = editor_importReload.GetInteger();
@@ -2740,7 +2801,14 @@ static void ReloadInEngine( const model_t& m, bool materialsChanged, const idStr
 	if( modelChanged && ( what & 4 ) )
 	{
 		// by name: rewritten within the second it was last loaded in, its timestamp looks unchanged
-		cmdSystem->BufferCommandText( CMD_EXEC_INSERT, va( "reloadModels \"%s\"\n", m.model.c_str() ) );
+		if( !m.reloading )
+		{
+			cmdSystem->BufferCommandText( CMD_EXEC_INSERT, va( "reloadModels \"%s\"\n", m.model.c_str() ) );
+		}
+		else if( !m.waitsForStop )
+		{
+			ReloadCharacter( m );
+		}
 	}
 }
 
@@ -2755,7 +2823,7 @@ static bool DoImport( model_t& m, idStr& message, bool isNew, bool reload = fals
 {
 	const idStr osPath = SourceOSPath( m );
 	idStr error;
-	idStrList warnings;
+	idStrList warnings, bones;
 	idList<material_t> mats;
 	idStrList cacheIn, cacheOut;
 	model_t previous;
@@ -2821,11 +2889,17 @@ static bool DoImport( model_t& m, idStr& message, bool isNew, bool reload = fals
 			TidySkeleton( src, warnings );
 			m.addOrigin = PrepareSkeleton( src, warnings );
 			DropUnused( src );
+			skeleton_t skel;
+			if( ReadSkeleton( src.doc, skel, error ) )
+			{
+				bones = skel.names;
+			}
 		}
 		GltfMaterials( src, mats, warnings );
 		WriteGlb( src, modelBytes );
 	}
 
+	m.skeleton = SKELETON_VERSION;
 	m.materials = mats.Num();
 	m.textures = 0;
 	for( int i = 0; i < mats.Num(); i++ )
@@ -2861,6 +2935,22 @@ static bool DoImport( model_t& m, idStr& message, bool isNew, bool reload = fals
 		{
 			fileSystem->FreeFile( old );
 		}
+	}
+	if( !isNew && modelChanged && m.skinned && m.sourceType != "fbx" && ( editor_importReload.GetInteger() & 4 ) )
+	{
+		idStrList before;
+		if( GameRuns() )
+		{
+			BoneNames( m.model, before );
+		}
+		m.reloading = true;
+		bool same = before.Num() == 0 || before.Num() == bones.Num();
+		for( int i = 0; i < before.Num() && same; i++ )
+		{
+			same = before[i].Icmp( bones[i] ) == 0;
+		}
+		// things in the running game have a place in memory for each bone they started with
+		m.waitsForStop = m.waitsForStop || !same;
 	}
 	if( modelChanged && fileSystem->WriteFile( m.model, modelBytes.Ptr(), modelBytes.Num(), "fs_basepath" ) != modelBytes.Num() )
 	{
@@ -2899,6 +2989,10 @@ static bool DoImport( model_t& m, idStr& message, bool isNew, bool reload = fals
 		notes = va( ", %d note%s in Problems", m.warnings.Num(), m.warnings.Num() == 1 ? "" : "s" );
 	}
 	message = va( "%s %s (%d material%s%s)", isNew ? "Brought in" : "Updated", m.name.c_str(), m.materials, m.materials == 1 ? "" : "s", notes.c_str() );
+	if( m.waitsForStop )
+	{
+		message += ". Its bones changed, so it shows once you stop playing";
+	}
 	Activity( message );
 	return true;
 }
@@ -3212,7 +3306,8 @@ static void TidySkeleton( gltfSource_t& src, idStrList& warnings )
 	rapidjson::Value& nodes = src.doc["nodes"];
 	const int numNodes = ( int )nodes.Size();
 
-	// the file's nodes, parents before children
+	// the file's nodes, each followed by everything below it: the game finds a bone's limb that way
+	// (idDeclModelDef::GetJointList, for ragdolls and for the legs and torso of characters)
 	idList<int> parent, order;
 	idList<nodeTRS_t> rest;
 	parent.SetNum( numNodes );
@@ -3236,22 +3331,24 @@ static void TidySkeleton( gltfSource_t& src, idStrList& warnings )
 			}
 		}
 	}
-	idList<bool> placed;
-	placed.SetNum( numNodes );
-	for( int i = 0; i < numNodes; i++ )
+	idList<int> waiting;
+	for( int i = numNodes - 1; i >= 0; i-- )
 	{
-		placed[i] = false;
-	}
-	for( bool more = true; more; )
-	{
-		more = false;
-		for( int i = 0; i < numNodes; i++ )
+		if( parent[i] < 0 )
 		{
-			if( !placed[i] && ( parent[i] < 0 || placed[parent[i]] ) )
+			waiting.Append( i );
+		}
+	}
+	while( waiting.Num() > 0 )
+	{
+		const int n = waiting[waiting.Num() - 1];
+		waiting.SetNum( waiting.Num() - 1 );
+		order.Append( n );
+		for( int i = numNodes - 1; i >= 0; i-- )
+		{
+			if( parent[i] == n )
 			{
-				placed[i] = true;
-				order.Append( i );
-				more = true;
+				waiting.Append( i );
 			}
 		}
 	}
@@ -3932,7 +4029,10 @@ static bool WriteAnimated( const model_t& m )
 			return false;
 		}
 	}
-	declManager->ReloadFile( path, true );
+	if( !m.reloading || before.IsEmpty() )
+	{
+		declManager->ReloadFile( path, true );	// else CharacterChanged does
+	}
 	return true;
 }
 
@@ -4280,6 +4380,7 @@ static bool WriteRagdoll( const model_t& m, idStr& message )
 		message = va( "Couldn't make a ragdoll of %s: %s", m.name.c_str(), error.c_str() );
 		return false;
 	}
+	const bool isNew = !HasRagdollFiles( m.name );
 	idStr afText, defText;
 	int numBodies = 0;
 	if( !BuildRagdoll( m, skel, afText, defText, numBodies, error ) )
@@ -4292,8 +4393,11 @@ static bool WriteRagdoll( const model_t& m, idStr& message )
 		message = va( "Couldn't write the ragdoll files for %s.", m.name.c_str() );
 		return false;
 	}
-	declManager->ReloadFile( RagdollAFFile( m.name ), true );
-	declManager->ReloadFile( RagdollDefFile( m.name ), true );
+	if( !m.reloading || isNew )
+	{
+		declManager->ReloadFile( RagdollAFFile( m.name ), true );	// else CharacterChanged does
+		declManager->ReloadFile( RagdollDefFile( m.name ), true );
+	}
 	message = va( "Made a ragdoll of %s: %d bodies from %d bones", m.name.c_str(), numBodies, skel.names.Num() );
 	return true;
 }
@@ -4311,7 +4415,13 @@ bool MakeRagdoll( const char* name, idStr& message )
 	{
 		void* buffer = NULL;
 		const int length = fileSystem->ReadFile( m->model, &buffer );
-		const bool hasPose = buffer != NULL && idStr( ( const char* )buffer, 0, Min( length, 1 << 20 ) ).Find( "\"" RAGDOLL_POSE "\"" ) >= 0;
+		bool hasPose = false;
+		const char* const pose = "\"" RAGDOLL_POSE "\"";
+		const int poseLength = idStr::Length( pose );
+		for( int i = 0; buffer != NULL && i + poseLength <= length && !hasPose; i++ )
+		{
+			hasPose = memcmp( ( const char* )buffer + i, pose, poseLength ) == 0;
+		}
 		if( buffer != NULL )
 		{
 			fileSystem->FreeFile( buffer );
@@ -4462,6 +4572,7 @@ bool FilesRestored( const idStrList& paths )
 				{
 					// the file it came from has gone: the settings are back, and a glTF reads them itself
 					Activity( message );
+					m.reloading = m.skinned && m.sourceType != "fbx";
 					ReloadInEngine( m, false, idStrList(), true );
 				}
 				any = true;
@@ -4600,6 +4711,15 @@ static bool WatchImportFolder( idStr& message )
 
 bool Poll()
 {
+	for( int i = 0; i < models.Num() && !GameRuns(); i++ )
+	{
+		if( models[i].waitsForStop )
+		{
+			models[i].waitsForStop = false;
+			ReloadCharacter( models[i] );
+			return true;
+		}
+	}
 	const int now = Sys_Milliseconds();
 	if( now - lastPoll < POLL_MS )
 	{
@@ -4620,6 +4740,16 @@ bool Poll()
 			continue;
 		}
 		m.sourceMissing = false;
+		if( m.skinned && m.sourceType != "fbx" && m.skeleton < SKELETON_VERSION && !GameRuns() )
+		{
+			// brought in by an older Daedalus: its bones are put in order, and its animations come too
+			if( !DoImport( m, message, false ) )
+			{
+				m.skeleton = SKELETON_VERSION;		// not over and over
+				Activity( message );
+			}
+			return true;
+		}
 		if( time == m.sourceTime && length == m.sourceLength )
 		{
 			m.pendingLength = -1;

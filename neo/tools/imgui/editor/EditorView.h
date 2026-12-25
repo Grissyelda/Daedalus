@@ -179,6 +179,11 @@ private:
 		float			lightReach = 0.0f;
 	};
 
+	// loading a level (the main menu after Play is one too) takes every model that comes from a
+	// file out of all views: put them back
+	void			ModelsBack();
+	int				seenLevelLoads = 0;
+
 	// lights whose reach is further than editor_lightDistance from the camera are left out
 	void			CullLights( const idVec3& eye );
 

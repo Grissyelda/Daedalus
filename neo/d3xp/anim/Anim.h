@@ -221,6 +221,8 @@ private:
 	idImportOptions			importOptions;
 
 public:
+	bool					changed;		// Daedalus: its file was written again: loaded again when next asked for
+
 	idMD5Anim();
 	~idMD5Anim();
 
@@ -614,6 +616,7 @@ public:
 	idMD5Anim* 					GetAnim( const char* name, const idImportOptions* options ); // RB: added import options
 	void						Preload( const idPreloadManifest& manifest );
 	void						ReloadAnims();
+	void						FilesChanged( const char* start );	// Daedalus: those whose name starts with this load again when next asked for
 	void						ListAnims() const;
 	int							JointIndex( const char* name );
 	const char* 				JointName( int index ) const;

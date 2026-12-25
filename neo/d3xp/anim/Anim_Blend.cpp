@@ -6154,6 +6154,16 @@ const idMD5Anim* idGameEdit::ANIM_GetAnim( const char* fileName )
 
 /*
 =====================
+idGameEdit::ANIM_FilesChanged
+=====================
+*/
+void idGameEdit::ANIM_FilesChanged( const char* start )
+{
+	animationLib.FilesChanged( start );
+}
+
+/*
+=====================
 idGameEdit::ANIM_GetLength
 =====================
 */

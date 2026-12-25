@@ -589,8 +589,40 @@ void View::LoadSome( const Document& doc )
 	}
 }
 
+void View::ModelsBack()
+{
+	int back = 0;
+	for( int i = 0; i < built.Num() && world != NULL; i++ )
+	{
+		Built& b = built[i];
+		const renderEntity_t* shown = b.entityDef >= 0 ? world->GetRenderEntity( b.entityDef ) : NULL;
+		if( shown == NULL || shown->hModel == NULL || !shown->hModel->IsReloadable() )
+		{
+			continue;
+		}
+		if( !shown->hModel->IsLoaded() )
+		{
+			// a character's definition keeps its model and never asks for it again, so ask here
+			renderModelManager->FindModel( shown->hModel->Name() );
+		}
+		const renderEntity_t re = *shown;
+		world->FreeEntityDef( b.entityDef );
+		b.entityDef = world->AddEntityDef( &re );
+		back += re.hModel->IsLoaded() ? 1 : 0;
+	}
+	if( back > 0 )
+	{
+		common->Printf( "Editor: %d models from files are back in the view\n", back );
+	}
+}
+
 void View::Sync( const Document& doc )
 {
+	if( seenLevelLoads != renderModelManager->NumLevelLoads() )
+	{
+		seenLevelLoads = renderModelManager->NumLevelLoads();
+		ModelsBack();
+	}
 	if( world == NULL )
 	{
 		world = renderSystem->AllocRenderWorld();

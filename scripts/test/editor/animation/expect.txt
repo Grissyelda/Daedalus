@@ -13,6 +13,17 @@ bone L_Hand at 0 13 36
 bone R_Toe at 24 -4 8
 bone L_Toe at -14 4 2
 it takes up -21 -19 -1 to 26 19 71
+Made a ragdoll of awkward: 13 bodies from 19 bones
+!is already contained by body
+# saved again with other bones: everything of it follows, and while the game runs it waits
+changing_0 has 3 animations, in animated_changing
+changing_0 has 1 animations, in animated_changing
+Updated changing (1 material). Its bones changed, so it shows once you stop playing
+# a game that can't go on says why
+Editor: the game stopped: 
+models from files are back in the view
+!doesn't fit model
+!Couldn't load af file
 # names people can type, one for the animation without a name, and 24 frames a second
 walker has 3 animations: pick what it does in its Animation card
 walker_0 has 3 animations, in animated_walker
