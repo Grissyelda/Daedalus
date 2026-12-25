@@ -1,0 +1,56 @@
+# Daedalus' own figure, for who has no character yet: it stands idling, and looks along its arrow
+Editor: practice_figure has 4 animations: pick what it does in its Animation card
+practice_figure_0 has 4 animations, in animated_practice_figure
+from import/practice_figure.glb, Meters, turn 90
+# a figure as other programs write one: a small armature on its side, bones backwards, two skins, keys
+# left out. It stands and walks as the plain one does (the places are the plain one's)
+awkward_0 has 1 animations, in animated_awkward
+animation walk_cycle: 25 frames, 1.00 s, 0 events, from animated_awkward
+bone root at 0 0 39
+bone Head at 0 0 66
+bone R_Hand at 0 -13 36
+bone L_Hand at 0 13 36
+bone R_Toe at 24 -4 8
+bone L_Toe at -14 4 2
+it takes up -21 -19 -1 to 26 19 71
+# names people can type, one for the animation without a name, and 24 frames a second
+walker has 3 animations: pick what it does in its Animation card
+walker_0 has 3 animations, in animated_walker
+animation wave: 20 frames, 0.79 s, 0 events, from animated_walker
+animation anim_3: 13 frames, 0.50 s, 0 events, from animated_walker
+walker_0 is at frame 13 of walk_cycle
+# events: added in their order, changed, taken away, undone; what the game can't read changes nothing
+editorAnim: The game can't read that, so nothing changed.
+animation walk_cycle: 25 frames, 1.00 s, 2 events, from animated_walker
+event walk_cycle 1: frame 1 Play a sound none
+event walk_cycle 2: frame 13 Footstep
+event walk_cycle 1: frame 25 Footstep
+Editor: undo put def/animated_walker.def back
+Editor: redo put def/animated_walker.def back
+# the thing itself
+walker_0 is a animated_walker: start 'walk_cycle', set off ''
+ok: problems: 0 errors, 0 warnings, 0 notes
+missing: problem: error animation_missing [walker_0] walker_0 plays the animation nosuch, and its model has none called that.
+heir has 3 animations, in test_heir
+# rules
+rule say_wave: Play animation of walker_0: wave [rule1] builds into target_daedalus_animate say_wave_rule1
+rule say_nod: Play animation of walker_0: anim_3, over and over [rule1] builds into target_daedalus_animate say_nod_rule1
+rules walker_0: When its animation ends
+before_playing: problems: 0 errors, 0 warnings, 0 notes
+# in play
+'walker_0' puts a foot down
+'walker_0' plays 'wave'
+'walker_0' goes back to 'walk_cycle'
+walker_0: Set off at_the_end
+'walker_0' plays 'anim_3', over and over
+'walker_0' has no animation called 'dance'
+# changed while paused, with things using it, one of them through another definition
+event walk_cycle 1: frame 5 Left footstep
+'walker_0' plays 'walk_cycle', over and over
+'heir' puts a foot down
+loading the saved game
+!NULL joints
+!Could not find action
+!Couldn't load anim
+!signal caught
+!Sys_Error

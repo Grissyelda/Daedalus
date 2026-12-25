@@ -515,6 +515,16 @@ private:
 	void				Event_Activate( idEntity* activator );
 };
 
+// Daedalus: plays an animation of its targets (a rule's "Play animation"): "anim", and "loop"
+class idTarget_Animate : public idTarget
+{
+public:
+	CLASS_PROTOTYPE( idTarget_Animate );
+
+private:
+	void				Event_Activate( idEntity* activator );
+};
+
 // Daedalus: shows words on screen (a rule's "Show words on screen"), drawn with the subtitles
 class idTarget_Message : public idTarget
 {

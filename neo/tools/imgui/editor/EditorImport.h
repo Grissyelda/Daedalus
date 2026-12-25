@@ -71,6 +71,7 @@ struct model_t
 	int			meshes = 0;
 	bool		skinned = false;
 	bool		addOrigin = false;	// a skinned glTF without an "origin" joint: the engine adds one (set on import)
+	idStrList	animations;		// a skinned glTF's, by the names they're played by (not the pose Daedalus adds)
 	idStrList	warnings;		// things the import couldn't do, shown in Problems
 	idStr		id;				// its identity (decision record 0007)
 	ID_TIME_T	importedTime = 0;	// the source's time when it was last brought in (0: not known)
@@ -114,6 +115,12 @@ bool			HasRagdoll( const char* name );
 idStr			RagdollName( const char* name );	// the articulated figure and model def: imported_<name>
 idStr			RagdollClass( const char* name );	// the thing: ragdoll_<name>
 const model_t*	FindByRagdollClass( const char* classname );
+
+// a skinned glTF model's animations: a thing that plays them, written when the model comes in
+// (def/animated_<name>.def, holding a model definition and a thing of the same name)
+idStr			AnimatedDefFile( const char* name );
+idStr			AnimatedClass( const char* name );	// both: animated_<name>
+const model_t*	FindByAnimatedClass( const char* classname );
 
 // is this the path of a model the game can load?
 bool			IsModelFile( const char* path );

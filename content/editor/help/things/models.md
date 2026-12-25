@@ -24,8 +24,12 @@ glTF files are made in meters, and the editor turns them into game units. FBX fi
 
 Each model gets a folder, `models/imported/<name>`, with its model file, a `textures` folder and a `.import` file holding its settings, plus a material file, `materials/imported_<name>.mtr`. These are written again whenever the model is brought in again, so make changes in the model's own file, not here.
 
+## Characters that move
+
+A .glb or .gltf file with animations brings them along, each under its own name. The model stands the way its idle animation does, if it has one, and its **Animation** card picks what it does. See [Characters that move](things/animation).
+
 ## Ragdolls
 
-A model with a skeleton (a character, a creature) comes in standing still. Tick **Falls like a ragdoll** on its Model card and it goes limp when you play: it falls, folds at its joints and gets knocked about. Daedalus builds the ragdoll from the skeleton for you, so there's nothing to set up. Bones need their own names, without spaces.
+Tick **Falls like a ragdoll** on the Model card of a model with a skeleton (a character, a creature) and it goes limp when you play: it falls, folds at its joints and gets knocked about. Daedalus builds the ragdoll from the skeleton for you, so there's nothing to set up. Bones need their own names, without spaces.
 
-> Characters come in standing still for now; animation comes with the gameplay tools. A character made in an .fbx file comes in without its skeleton, so export it as glTF (.glb) to make a ragdoll.
+> A character made in an .fbx file comes in without its skeleton and its animations. Export it as glTF (.glb) instead: Blender opens .fbx files and saves .glb ones.

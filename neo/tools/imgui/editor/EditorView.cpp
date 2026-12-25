@@ -29,6 +29,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #if defined( DAEDALUS_EDITOR )
 
 #include "EditorView.h"
+#include "EditorAnim.h"
 #include "EditorProblems.h"
 #include "EditorCutscene.h"
 
@@ -120,6 +121,7 @@ void View::Shutdown()
 void View::FreeAll()
 {
 	previewed.Clear();
+	animated = -1;
 	for( int i = 0; i < built.Num(); i++ )
 	{
 		if( world != NULL && built[i].entityDef >= 0 )
@@ -650,6 +652,85 @@ void View::Sync( const Document& doc )
 	chunkPrims.Clear();
 }
 
+// how a model with joints is shown: the way it starts when it has an animation from the start, the way a
+// character stands, or as it was modelled
+static idBounds StandingPose( const idDict& args, const idRenderModel* model, idJointMat* joints )
+{
+	idBounds bounds;
+	const char* def = args.GetString( "model" );
+	const bool plays = idStr::Icmp( args.GetString( "spawnclass" ), "idAnimated" ) == 0;
+	const char* const names[] = { args.GetString( "start_anim" ), plays ? args.GetString( "anim" ) : "idle", plays ? "" : "stand", plays ? "" : "initial" };
+	for( int i = 0; i < 4; i++ )
+	{
+		if( names[i][0] != '\0' && Anims::Pose( def, names[i], 0, model, joints, bounds ) )
+		{
+			return bounds;
+		}
+	}
+	// a pose is kept from each joint to the one above it, so they're put together as the game's animator does
+	const int numJoints = model->NumJoints();
+	const idMD5Joint* modelJoints = model->GetJoints();
+	SIMDProcessor->ConvertJointQuatsToJointMats( joints, model->GetDefaultPose(), numJoints );
+	for( int j = 1; j < numJoints && modelJoints != NULL; j++ )
+	{
+		const int above = modelJoints[j].parent != NULL ? ( int )( modelJoints[j].parent - modelJoints ) : -1;
+		if( above >= 0 && above < j )
+		{
+			joints[j] *= joints[above];
+		}
+	}
+	return model->Bounds( NULL );	// an md5 model takes the entity's, when it's asked with one
+}
+
+void View::Animate( int entity, const char* modelDef, const char* anim, int ms )
+{
+	if( animated != entity )
+	{
+		StopAnimating();
+	}
+	if( world == NULL || entity <= 0 || entity >= built.Num() || built[entity].entityDef < 0 || built[entity].joints == NULL )
+	{
+		return;
+	}
+	Built& b = built[entity];
+	renderEntity_t re = *world->GetRenderEntity( b.entityDef );
+	if( re.hModel == NULL || !Anims::Pose( modelDef, anim, ms, re.hModel, b.joints, re.bounds ) )
+	{
+		return;
+	}
+	re.joints = b.joints;
+	re.forceUpdate = 1;
+	world->UpdateEntityDef( b.entityDef, &re );
+	animated = entity;
+}
+
+void View::StopAnimating()
+{
+	const int entity = animated;
+	animated = -1;
+	if( world == NULL || entity <= 0 || entity >= built.Num() || built[entity].entityDef < 0 || built[entity].joints == NULL )
+	{
+		return;
+	}
+	Built& b = built[entity];
+	renderEntity_t re = *world->GetRenderEntity( b.entityDef );
+	idDict args;
+	if( re.hModel == NULL || document.Map() == NULL || entity >= document.Map()->GetNumEntities() )
+	{
+		return;
+	}
+	args = document.Map()->GetEntity( entity )->epairs;
+	const idDecl* def = declManager->FindType( DECL_ENTITYDEF, args.GetString( "classname" ), false );
+	if( def != NULL )
+	{
+		args.SetDefaults( &static_cast<const idDeclEntityDef*>( def )->dict );
+	}
+	re.bounds = StandingPose( args, re.hModel, b.joints );
+	re.joints = b.joints;
+	re.forceUpdate = 1;
+	world->UpdateEntityDef( b.entityDef, &re );
+}
+
 void View::Preview( int entity, const idVec3& pivot, const idVec3& moved, const idMat3& turn, const idVec3* color )
 {
 	if( world == NULL || entity <= 0 || entity >= built.Num() )
@@ -811,31 +892,9 @@ void View::BuildEntity( const idMapFile* map, int i )
 			// and the renderer warned about it every frame: show the pose it was modelled in
 			const int numJoints = re.hModel->NumJoints();
 			b.joints = ( idJointMat* )Mem_Alloc16( SIMD_ROUND_JOINTS( numJoints ) * sizeof( idJointMat ), TAG_JOINTMAT );
-			SIMDProcessor->ConvertJointQuatsToJointMats( b.joints, re.hModel->GetDefaultPose(), numJoints );
-			// a glTF model keeps each joint's pose relative to its parent (an md5 model's are
-			// already in the model's space), so put them together as the game's animator does
-			idStr ext;
-			idStr( re.hModel->Name() ).ExtractFileExtension( ext );
-			if( ( ext.Icmp( "glb" ) == 0 || ext.Icmp( "gltf" ) == 0 ) && re.hModel->GetJoints() != NULL )
-			{
-				const idMD5Joint* modelJoints = re.hModel->GetJoints();
-				idList<int> parents;
-				parents.SetNum( numJoints );
-				for( int j = 0; j < numJoints; j++ )
-				{
-					parents[j] = modelJoints[j].parent != NULL ? ( int )( modelJoints[j].parent - modelJoints ) : -1;
-				}
-				for( int j = 1; j < numJoints; j++ )
-				{
-					if( parents[j] >= 0 && parents[j] < j )
-					{
-						b.joints[j] *= b.joints[parents[j]];
-					}
-				}
-			}
+			re.bounds = StandingPose( args, re.hModel, b.joints );
 			re.numJoints = numJoints;
 			re.joints = b.joints;
-			re.bounds = re.hModel->Bounds( &re );
 		}
 		if( re.hModel != NULL )
 		{

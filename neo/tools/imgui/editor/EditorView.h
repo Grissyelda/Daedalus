@@ -132,6 +132,10 @@ public:
 	void			Preview( int entity, const idVec3& pivot, const idVec3& moved, const idMat3& turn, const idVec3* color );
 	void			ClearPreview();
 
+	// shows a thing in an animation, at a time in it (the Animation panel), until it's put back
+	void			Animate( int entity, const char* modelDef, const char* anim, int ms );
+	void			StopAnimating();
+
 	idList<idVec3>	leakPath;				// the last build's leak, from inside out to the void (drawn in red)
 
 	// the last build's areas and the portals between them (from <level>.proc)
@@ -241,6 +245,7 @@ private:
 		renderLight_t	light;
 	};
 	idList<previewed_t>	previewed;
+	int				animated = -1;			// the thing in an animation, -1 for none
 	int				builtRevision;
 	const idMapFile* builtMap;
 	idStr			builtFocus;

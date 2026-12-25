@@ -10,6 +10,7 @@ cp -r "$HERE/content" "$WORK/content"
 cp "$HERE/scripts/content/help_pictures.cfg" "$WORK/content/"
 cp "$WORK/content/maps/testmaps/test_room.map" "$WORK/content/maps/testmaps/help_film.map"
 cp "$WORK/content/maps/testmaps/test_room.map" "$WORK/content/maps/testmaps/help_monitors.map"
+cp "$WORK/content/maps/testmaps/test_room.map" "$WORK/content/maps/testmaps/help_figure.map"
 native() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
 timeout 100 "$EXE" +set fs_basepath "$(native "$WORK")" +set fs_savepath "$(native "$WORK")/save" +set r_fullscreen 0 \
 	+set com_skipIntroVideos 1 +set win_allowMultipleInstances 1 +set win_startX ${X:-0} +set win_startY 0 +set win_background 1 \
@@ -28,5 +29,6 @@ door 1:1:0:0
 cutscene 1:1:0:0
 cutscene_things 1:1:0:0
 monitors 1:1:0:0
+animation 1:1:0:0
 LIST
 rm -rf "$WORK"

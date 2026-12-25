@@ -1895,6 +1895,57 @@ void idTarget_EnableLevelWeapons::Event_Activate( idEntity* activator )
 /*
 ===============================================================================
 
+Daedalus: idTarget_Animate
+
+===============================================================================
+*/
+
+CLASS_DECLARATION( idTarget, idTarget_Animate )
+EVENT( EV_Activate,				idTarget_Animate::Event_Activate )
+END_CLASS
+
+/*
+================
+idTarget_Animate::Event_Activate
+================
+*/
+void idTarget_Animate::Event_Activate( idEntity* activator )
+{
+	const char* anim = spawnArgs.GetString( "anim" );
+	const bool loop = spawnArgs.GetBool( "loop" );
+	for( int i = 0; i < targets.Num(); i++ )
+	{
+		idEntity* ent = targets[ i ].GetEntity();
+		if( ent == NULL )
+		{
+			continue;
+		}
+		if( ent->IsType( idAnimated::Type ) )
+		{
+			static_cast<idAnimated*>( ent )->PlayNow( anim, loop, activator );
+		}
+		else if( ent->IsType( idActor::Type ) )
+		{
+			// its script takes over again when the animation ends, or when it has something else to do
+			idActor* actor = static_cast<idActor*>( ent );
+			if( !actor->GetAnimator()->HasAnim( anim ) )
+			{
+				gameLocal.Warning( "'%s' has no animation called '%s'", ent->GetName(), anim );
+				continue;
+			}
+			ent->ProcessEvent( loop ? &AI_PlayCycle : &AI_PlayAnim, ( int )ANIMCHANNEL_LEGS, anim );
+			ent->ProcessEvent( loop ? &AI_PlayCycle : &AI_PlayAnim, ( int )ANIMCHANNEL_TORSO, anim );
+		}
+		else
+		{
+			gameLocal.Warning( "'%s' can't play animations", ent->GetName() );
+		}
+	}
+}
+
+/*
+===============================================================================
+
 idTarget_Tip
 
 ===============================================================================

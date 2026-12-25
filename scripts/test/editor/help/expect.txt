@@ -1,8 +1,9 @@
 # every link and picture is there, every step ticks itself off, and the lessons follow each other
-help: 79 pages, 10 lessons, 0 problems
+help: 82 pages, 11 lessons, 0 problems
 help lesson lessons/first-rules: then lessons/locked-door
 help lesson lessons/first-cutscene: then lessons/cutscene-things
-help lesson lessons/cutscene-things: then nothing
+help lesson lessons/cutscene-things: then lessons/first-animation
+help lesson lessons/first-animation: then nothing
 # whole questions
 help search 1: things/doors
 help search 1: lessons/locked-door

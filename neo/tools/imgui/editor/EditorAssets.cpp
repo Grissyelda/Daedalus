@@ -87,6 +87,7 @@ idStr IdOnLine( const char* text, const char* mark )
 
 #include "EditorAssets.h"
 #include "EditorImport.h"
+#include "EditorAnim.h"
 #include "EditorSounds.h"
 #include "EditorMaterials.h"
 #include "EditorPrefabs.h"
@@ -293,7 +294,19 @@ static void MapUses( const idMapFile* map, idStrList& uses )
 		{
 			AddUse( uses, ASSET_MODEL, ragdoll->model );
 		}
+		const Import::model_t* animated = Import::FindByAnimatedClass( classname );
+		if( animated != NULL )
+		{
+			AddUse( uses, ASSET_MODEL, animated->model );
+		}
 		AddUse( uses, ASSET_SOUND, ent->epairs.GetString( "s_shader" ) );
+		AddUse( uses, ASSET_SOUND, ent->epairs.GetString( "snd_footstep" ) );
+		idStrList played;		// on its animations' frames
+		Anims::SoundsOf( ent, played );
+		for( int i = 0; i < played.Num(); i++ )
+		{
+			AddUse( uses, ASSET_SOUND, played[i] );
+		}
 
 		if( e == 0 )
 		{

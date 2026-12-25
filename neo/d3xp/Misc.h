@@ -274,6 +274,10 @@ class idAnimated : public idAFEntity_Gibbable
 public:
 	CLASS_PROTOTYPE( idAnimated );
 
+	// Daedalus: plays an animation now, whatever it was doing (a rule's Play animation). One that doesn't
+	// loop sets off its targets at the end, and a thing with "back_to_start" then carries on with its start_anim
+	void					PlayNow( const char* animName, bool loop, idEntity* activator );
+
 	idAnimated();
 	~idAnimated();
 

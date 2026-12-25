@@ -40,6 +40,7 @@ along with Daedalus.  If not, see <http://www.gnu.org/licenses/>.
 #include "EditorLevels.h"
 #include "EditorPdas.h"
 #include "EditorCutscene.h"
+#include "EditorAnim.h"
 #include "EditorGraph.h"
 #include "EditorGraphView.h"
 #include "EditorScript.h"
@@ -262,6 +263,7 @@ static const char* WINDOW_GRAPH			= ICON_MODE_LOGIC "  Graph###Graph";
 static const char* WINDOW_SCRIPT		= ICON_ADVANCED "  Script###Script";
 static const char* WINDOW_GUI			= ICON_GRID "  GUI###GUI";
 static const char* WINDOW_CUTSCENE		= ICON_EYE "  Cutscene###Cutscene";
+static const char* WINDOW_ANIMATION		= ICON_PLAY "  Animation###Animation";
 
 static void OpenGraph( const char* owner );
 
@@ -290,6 +292,7 @@ static int CountModelTiles();
 static void DrawImportDialog();
 static void ModelsUpdate();
 static void EditorImport_f( const idCmdArgs& args );
+static void EditorPracticeFigure_f( const idCmdArgs& args );
 static void EditorImportSound_f( const idCmdArgs& args );
 static void EditorMakeThing_f( const idCmdArgs& args );
 static bool DrawNeedsKey( idMapEntity* ent, const char* label, const char* tip );
@@ -698,6 +701,7 @@ static bool		showGraph = false;
 static bool		showScriptPanel = false;
 static bool		showGuiPanel = false;
 static bool		showCutscene = false;
+static bool		showAnimation = false;
 static void		OpenScriptPanel( const char* path, int line );
 static void		EditorGuiPanel_f( const idCmdArgs& args );
 static bool		focusPerformance = false;
@@ -1498,6 +1502,7 @@ static void OpenMap( const char* mapName )
 	{
 		Problems::ForgetFiles();	// look for the level's pictures and models afresh
 		Cutscene::Leave();
+		Anims::Stop();
 		view.leakPath.Clear();
 		const idMapFile* map = document.Map();
 		for( int i = 0; i < map->GetNumEntities(); i++ )
@@ -2187,6 +2192,7 @@ static void RegisterCommands()
 	cmdSystem->AddCommand( "editorImportSize", EditorImportSize_f, CMD_FL_SYSTEM, "what a model was made in: editorImportSize <model> <meters|centimeters|units|scale>" );
 	cmdSystem->AddCommand( "editorImportTurn", EditorImportTurn_f, CMD_FL_SYSTEM, "turns a model itself: editorImportTurn <model> <degrees>" );
 	cmdSystem->AddCommand( "editorReimport", EditorReimport_f, CMD_FL_SYSTEM, "brings a model in again from its file: editorReimport <model>" );
+	cmdSystem->AddCommand( "editorPracticeFigure", EditorPracticeFigure_f, CMD_FL_SYSTEM, "brings in the practice figure, which has animations to try, and adds it to the level" );
 	cmdSystem->AddCommand( "editorPlaceModel", EditorPlaceModel_f, CMD_FL_SYSTEM, "adds a model to the level: editorPlaceModel <model> [x y z]" );
 	cmdSystem->AddCommand( "editorListImports", EditorListImports_f, CMD_FL_SYSTEM, "lists the models brought in" );
 	cmdSystem->AddCommand( "editorMakeThing", EditorMakeThing_f, CMD_FL_SYSTEM, "adds a brush thing (trigger zone, mover, button) of its first size: editorMakeThing <classname> <x> <y> <z> [<nx> <ny> <nz>]" );
@@ -4933,6 +4939,35 @@ static bool DrawDoValue( Rules::do_t& d, int line )
 			}
 			break;
 		}
+		case Rules::ARG_ANIM:
+		{
+			// the thing's own, with whether it goes on for good
+			idStr name;
+			bool loop = Rules::AnimArg( d.arg, name );
+			const idMapEntity* actor = NULL;
+			for( int i = 1; document.Map() != NULL && i < document.Map()->GetNumEntities(); i++ )
+			{
+				if( d.thing.Length() > 0 && d.thing.Icmp( document.Map()->GetEntity( i )->epairs.GetString( "name" ) ) == 0 )
+				{
+					actor = document.Map()->GetEntity( i );
+				}
+			}
+			if( actor != NULL && Anims::DefOf( actor ).IsEmpty() )
+			{
+				ImGui::TextColored( UI::Warn(), "It has no animations." );
+				UI::Tip( "Characters have some, and so do models brought in from a .glb file made with animations" );
+				break;
+			}
+			bool set = Anims::Pick( "##anim", actor, "Pick an animation...", name );
+			set |= ImGui::Checkbox( "Over and over", &loop );
+			UI::Tip( "It goes on until another rule has it play something else" );
+			if( set )
+			{
+				d.arg = name.Length() > 0 && loop ? name + ";loop" : name;
+				changed = true;
+			}
+			break;
+		}
 		case Rules::ARG_CAMERA:
 		{
 			idStr name = d.arg.Icmp( "off" ) == 0 ? "" : d.arg.c_str();
@@ -5871,6 +5906,11 @@ static void DrawEntityInspector( idMapEntity* ent )
 	{
 		showCutscene = true;
 		ImGui::SetWindowFocus( WINDOW_CUTSCENE );
+	}
+	if( !isWorld && Anims::DrawCard( ent ) )
+	{
+		showAnimation = true;
+		ImGui::SetWindowFocus( WINDOW_ANIMATION );
 	}
 	if( !isWorld )
 	{
@@ -9207,6 +9247,7 @@ static void PieceFilesRestored()
 	{
 		Pdas::FilesRestored();
 	}
+	Anims::FilesRestored( document.restoredFiles );
 	if( Import::FilesRestored( document.restoredFiles ) )
 	{
 		modelViewRebuild = 3;
@@ -9845,7 +9886,25 @@ static void PlaceModel( const char* name, const idVec3& point )
 	keys.Set( "model", m->model );
 	keys.Set( "name", document.Map()->GetUniqueEntityName( m->name ) );
 	document.BeginChange( va( "Add %s", m->name.c_str() ) );
-	document.AddEntity( "func_static", origin, &keys );
+	// one that came with animations can play them, and stands the way it idles when it has one for that
+	idMapEntity made;
+	made.epairs = keys;
+	made.epairs.Set( "classname", "func_static" );
+	if( m->animations.Num() > 0 )
+	{
+		const idStr idle = Anims::IdleOf( m->animations );
+		if( idle.Length() > 0 )
+		{
+			made.epairs.Set( "start_anim", idle );
+		}
+		Anims::MakePlayable( &made );
+	}
+	const idStr classname = made.epairs.GetString( "classname" );
+	document.AddEntity( classname, origin, &made.epairs );
+	if( m->animations.Num() > 0 )
+	{
+		Status( va( "%s has %d animation%s: pick what it does in its Animation card", m->name.c_str(), m->animations.Num(), m->animations.Num() == 1 ? "" : "s" ) );
+	}
 	Help::Event( "model.placed" );
 }
 
@@ -9869,6 +9928,43 @@ static bool ImportModel( const char* osPath, bool place, bool atMouse )
 		PlaceModel( name, atMouse ? PlacementPointAt( io.MousePos.x, io.MousePos.y ) : PlacementPoint() );
 	}
 	return true;
+}
+
+// Daedalus' own jointed figure, for trying animations with. It's copied into the project's import
+// folder, so it's the project's own from then on, like any model saved there
+static void PracticeFigure()
+{
+	const char* const name = "practice_figure";
+	const Import::model_t* m = Import::FindByName( name );
+	if( m != NULL )
+	{
+		if( document.IsOpen() )
+		{
+			PlaceModel( name, PlacementPoint() );
+		}
+		return;
+	}
+	void* data = NULL;
+	const int length = fileSystem->ReadFile( "editor/samples/figure.glb", &data );
+	if( data == NULL || length <= 0 )
+	{
+		Status( "The practice figure is missing from this copy of Daedalus (editor/samples/figure.glb)." );
+		return;
+	}
+	const idStr path = Import::ImportFolder() + "/" + name + ".glb";
+	const bool written = fileSystem->WriteFile( va( "import/%s.glb", name ), data, length, "fs_basepath" ) == length;
+	fileSystem->FreeFile( data );
+	if( !written )
+	{
+		Status( "Couldn't write the practice figure into the import folder." );
+		return;
+	}
+	ImportModel( path, true, false );
+}
+
+static void EditorPracticeFigure_f( const idCmdArgs& args )
+{
+	PracticeFigure();
 }
 
 // a file dropped on the window: pictures become materials, models come in as models
@@ -9995,6 +10091,14 @@ static void DrawImportDialog()
 		Import::ShowFolder( Import::ImportFolder() );
 	}
 	UI::Tip( Import::ImportFolder().c_str() );
+	ImGui::SameLine();
+	if( ImGui::Button( ICON_PLUS "  Practice figure" ) )
+	{
+		PracticeFigure();
+		ImGui::CloseCurrentPopup();
+	}
+	UI::Mark( "practice_figure" );
+	UI::Tip( "No character of your own yet? A wooden figure that stands, walks, waves and nods, to try things with" );
 
 	ImGui::Spacing();
 	idStr path = modelImportPath;
@@ -10250,12 +10354,26 @@ static bool SetRagdoll( idMapEntity* ent, const Import::model_t* m, bool on )
 	{
 		ent->epairs.Set( "classname", Import::RagdollClass( m->name ) );
 		ent->epairs.Set( "model", Import::RagdollName( m->name ) );
+		const char* const stands[] = { "start_anim", "anim", "mins", "maxs" };
+		for( int i = 0; i < 4; i++ )
+		{
+			ent->epairs.Delete( stands[i] );
+		}
 	}
 	else
 	{
 		ent->epairs.Set( "classname", "func_static" );
 		ent->epairs.Set( "model", m->model );
 		ent->epairs.Delete( "nodrop" );
+		if( m->animations.Num() > 0 )
+		{
+			const idStr idle = Anims::IdleOf( m->animations );
+			if( idle.Length() > 0 )
+			{
+				ent->epairs.Set( "start_anim", idle );
+			}
+			Anims::MakePlayable( ent );
+		}
 	}
 	document.EndChange();
 	Status( on ? message.c_str() : va( "%s is a plain model again", ent->epairs.GetString( "name" ) ) );
@@ -13597,6 +13715,7 @@ static void RefreshProblems( bool force )
 		Pdas::AddProblems( map, problems );
 	}
 	Cutscene::AddProblems( map, problems );
+	Anims::AddProblems( map, problems );
 	Cutscene::AddDoomProblems( map, problems );
 	// the GUIs it uses: the HUD and its Screens (decision record 0010, 3.9f2)
 	GuiCheck::AddLevelProblems( map, problems );
@@ -14804,6 +14923,24 @@ static void DrawCutscenePanel()
 		}
 	}
 	Cutscene::Draw( WINDOW_CUTSCENE, &showCutscene );
+}
+
+// the Animation panel, likewise
+static void DrawAnimationPanel()
+{
+	if( ImGui::FindWindowByName( WINDOW_ANIMATION ) == NULL )
+	{
+		ImGuiWindow* content = ImGui::FindWindowByName( WINDOW_CONTENT_BROWSER );
+		if( content != NULL && content->DockId != 0 )
+		{
+			ImGui::SetNextWindowDockID( content->DockId, ImGuiCond_FirstUseEver );
+		}
+		else
+		{
+			ImGui::SetNextWindowSize( ImVec2( 900.0f, 320.0f ), ImGuiCond_FirstUseEver );
+		}
+	}
+	Anims::Draw( WINDOW_ANIMATION, &showAnimation );
 }
 
 // editorGuiPanel: shows the GUI panel (for tests; editorGui opens a file in it)
@@ -16330,6 +16467,9 @@ static void RegisterProblemCommands()
 	Levels::RegisterCommands();
 	Pdas::RegisterCommands();
 	Cutscene::RegisterCommands();
+	Anims::RegisterCommands();
+	Anims::previewSound = PreviewSound;
+	Anims::practiceFigure = PracticeFigure;
 	cmdSystem->AddCommand( "editorDoomCamera", Cutscene::EditorDoomCamera_f, CMD_FL_SYSTEM, "a DOOM 3 camera in the level: editorDoomCamera <name|all> [at <ms>|cutscene]" );
 	cmdSystem->AddCommand( "editorRecover", EditorRecover_f, CMD_FL_SYSTEM, "brings back a file's unsaved work: editorRecover maps/<level>.map" );
 	cmdSystem->AddCommand( "editorScriptStep", EditorScriptStep_f, CMD_FL_SYSTEM, "lets a stopped script go: run, into, over or out" );
@@ -16443,6 +16583,7 @@ static const findCommand_t findCommands[] =
 	{ "Panel", ICON_ADVANCED, "Script", "code program debugger breakpoint", "", "", []( const char* ) { ShowPanel( WINDOW_SCRIPT, showScriptPanel ); }, false },
 	{ "Panel", ICON_GRID, "GUI", "hud menu screen interface ui button health bar", "", "", []( const char* ) { ShowGuiPanel(); }, false },
 	{ "Panel", ICON_EYE, "Cutscene", "camera film movie cinematic timeline sequencer record", "", "", []( const char* ) { ShowPanel( WINDOW_CUTSCENE, showCutscene ); }, false },
+	{ "Panel", ICON_PLAY, "Animation", "walk move character skeleton frame event footstep", "", "", []( const char* ) { ShowPanel( WINDOW_ANIMATION, showAnimation ); }, false },
 	{ "Panel", ICON_MATERIAL, "Material", "texture shiny rough colour surface look", "", "", []( const char* ) { ShowPanel( WINDOW_MATERIAL, showMaterialPanel ); }, false },
 	{ "Panel", ICON_PLAY, "Your games", "doom 3 quake prey steam gog bfg mod library", "", "", []( const char* ) { OpenGames(); }, false },
 
@@ -16919,6 +17060,7 @@ void DrawMainMenuBar()
 		ImGui::MenuItem( WINDOW_SCRIPT, NULL, &showScriptPanel );
 		ImGui::MenuItem( WINDOW_GUI, NULL, &showGuiPanel );
 		ImGui::MenuItem( WINDOW_CUTSCENE, NULL, &showCutscene );
+		ImGui::MenuItem( WINDOW_ANIMATION, NULL, &showAnimation );
 		ImGui::MenuItem( WINDOW_MATERIAL, NULL, &showMaterialPanel );
 		ImGui::MenuItem( WINDOW_GAMES, NULL, &showGames );
 		{
@@ -17425,6 +17567,11 @@ void Draw( unsigned int mainDockSpaceId )
 	{
 		DrawCutscenePanel();
 	}
+	if( showAnimation )
+	{
+		DrawAnimationPanel();
+	}
+	Anims::Update();
 	if( showMaterialPanel )
 	{
 		DrawMaterialPanel();

@@ -37,6 +37,8 @@ Common things to want, and the page that says how. You can also type a question 
 ## How it looks and sounds
 
 - Light a room, or make a light flicker: [Lights](things/lights)
+- Make a character walk or wave: [Characters that move](things/animation), or the lesson [A figure that waves](lessons/first-animation)
+- Put footsteps on a walk: [The Animation panel](panels/animation)
 - Put a mirror on a wall: [Mirrors](things/mirrors)
 - Use my own picture on a wall: [Paint](tools/paint) and the [Material panel](panels/material)
 - Bring in a model from Blender: [Models](things/models)

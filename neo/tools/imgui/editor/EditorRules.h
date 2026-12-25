@@ -74,6 +74,7 @@ enum doKind_t
 	DO_SET_OFF,			// target (native)
 	DO_HIDE,			// target_remove
 	DO_SHOW,			// target_show
+	DO_ANIMATE,			// target_daedalus_animate
 	DO_LOCK,			// target_lockdoor, locked 1
 	DO_UNLOCK,			// target_lockdoor, locked 0
 	DO_SOUND,			// a speaker waiting to be set off
@@ -111,7 +112,8 @@ enum argKind_t
 	ARG_MAIL,			// a message (an email in a .pda file)
 	ARG_OBJECTIVE,		// title;what to do
 	ARG_DONE,			// an objective's title
-	ARG_CAMERA			// a camera's name, or "off"
+	ARG_CAMERA,			// a camera's name, or "off"
+	ARG_ANIM			// an animation's name, with ";loop" after it to go on for good
 };
 
 struct do_t
@@ -147,6 +149,8 @@ idStr			Format( const do_t& d );
 bool			Parse( const char* text, do_t& d );
 
 // "Hide crate1 after 2 s"
+// an ARG_ANIM: the animation, and whether it loops
+bool			AnimArg( const char* arg, idStr& anim );
 idStr			Sentence( const do_t& d );
 
 // what saving makes of it, for Control: "target_remove zone_a_rule1, after trigger_relay zone_a_rule1_after"

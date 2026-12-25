@@ -49,7 +49,7 @@ idCVar gltf_modelSceneName( "gltf_modelSceneName", "Scene", CVAR_SYSTEM | CVAR_N
 idCVar gltf_animSampleRate( "gltf_animSampleRate", "24", CVAR_SYSTEM | CVAR_INTEGER | CVAR_NEW, "The frame rate of the converted md5anim" );
 
 
-static const byte GLMB_VERSION = 106;
+static const byte GLMB_VERSION = 107;
 static const unsigned int GLMB_MAGIC = ( 'M' << 24 ) | ( 'L' << 16 ) | ( 'G' << 8 ) | GLMB_VERSION;
 static const char* GLTF_SnapshotName = "_GLTF_Snapshot_";
 static const idMat4 blenderToDoomTransform( idAngles( 0.0f, 0.0f, 90 ).ToMat3(), vec3_origin );
@@ -786,9 +786,11 @@ void idRenderModelGLTF::InitFromFile( const char* fileName, const idImportOption
 	}
 #endif
 
-	if( options )
+	if( localOptions != nullptr && currentSkin != nullptr )
 	{
-		if( options->addOrigin )
+		// Daedalus: whoever asked for the origin bone, the model definition or the .import beside the model.
+		// Only the definition's was looked at, and each part of the mesh followed the bone before its own
+		if( localOptions->addOrigin )
 		{
 			// patch bone indices;
 			// offset with one because an origin bone is inserted after root.
@@ -2169,13 +2171,26 @@ idRenderModel* idRenderModelGLTF::InstantiateDynamicModel( const struct renderEn
 		LoadModel();
 	}
 
-	if( !ent->joints )
+	// Daedalus: a figure that nothing poses (a func_static showing a character) stands as it was modelled.
+	// It drew nothing, and said so every frame
+	const idJointMat* entJoints = ent->joints;
+	if( entJoints == NULL && md5joints.Num() > 0 )
 	{
-		common->Printf( "idRenderModelGLTF::InstantiateDynamicModel: NULL joints on renderEntity for '%s'\n", Name() );
+		idJointMat* rest = ( idJointMat* )_alloca16( SIMD_ROUND_JOINTS( md5joints.Num() ) * sizeof( idJointMat ) );
+		for( int i = 0; i < md5joints.Num(); i++ )
+		{
+			rest[i] = invertedDefaultPose[i];
+			rest[i].Invert();
+		}
+		SIMD_INIT_LAST_JOINT( rest, md5joints.Num() );
+		entJoints = rest;
+	}
+	if( entJoints == NULL )
+	{
 		delete cachedModel;
 		return NULL;
 	}
-	else if( ent->numJoints != md5joints.Num() )
+	else if( ent->joints != NULL && ent->numJoints != md5joints.Num() )
 	{
 		common->Printf( "idRenderModelGLTF::InstantiateDynamicModel: renderEntity has different number of joints than model for '%s'\n", Name() );
 		delete cachedModel;
@@ -2204,7 +2219,10 @@ idRenderModel* idRenderModelGLTF::InstantiateDynamicModel( const struct renderEn
 		if( ( view != NULL ) && ( !r_skipSuppress.GetBool() || !ent->suppressSurfaceInViewID || ( ent->suppressSurfaceInViewID != view->renderView.viewID ) ) )
 		{
 			// only draw the skeleton
-			DrawJoints( ent, view );
+			if( ent->joints != NULL )
+			{
+				DrawJoints( ent, view );
+			}
 		}
 
 		if( r_showSkel.GetInteger() > 1 )
@@ -2229,7 +2247,7 @@ idRenderModel* idRenderModelGLTF::InstantiateDynamicModel( const struct renderEn
 		assert( staticModel->numInvertedJoints == numInvertedJoints );
 	}
 
-	TransformJointsFast( staticModel->jointsInverted, md5joints.Num(), ent->joints, invertedDefaultPose.Ptr() );
+	TransformJointsFast( staticModel->jointsInverted, md5joints.Num(), entJoints, invertedDefaultPose.Ptr() );
 
 	if( !staticModel->surfaces.Num() )
 	{
@@ -2254,7 +2272,7 @@ idRenderModel* idRenderModelGLTF::InstantiateDynamicModel( const struct renderEn
 			continue;
 		}
 
-		UpdateSurface( ent, ent->joints, staticModel->jointsInverted, &surf, surfaces[surfIdx++] );
+		UpdateSurface( ent, entJoints, staticModel->jointsInverted, &surf, surfaces[surfIdx++] );
 		assert( surf.geometry != NULL );
 		surf.geometry->staticModelWithJoints = staticModel;
 		staticModel->bounds.AddBounds( surf.geometry->bounds );

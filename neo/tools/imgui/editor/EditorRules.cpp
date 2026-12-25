@@ -56,6 +56,7 @@ static const doInfo_t doInfo[DO_NUM] =
 	{ "setoff",		"Set off",				"Sets it off: a mover moves, a door opens or closes, a light switches, a speaker plays, a timer starts or stops, a counter counts",	NULL,						0, true,	ARG_NONE,		"" },
 	{ "hide",		"Hide",					"Hides it: out of sight, and nothing bumps into it. Show brings it back",																	"target_daedalus_hide",	0, true,	ARG_NONE,		"" },
 	{ "show",		"Show",					"Brings back something hidden by a Hide, or hidden from the start (its Placement card)",								"target_daedalus_show",	0, true,	ARG_NONE,		"" },
+	{ "animate",	"Play animation of",	"Plays one of its animations, once or over and over",											"target_daedalus_animate",	0, true,	ARG_ANIM,		"" },
 	{ "lock",		"Lock",					"Locks a door",																					"target_lockdoor",			0, true,	ARG_NONE,		"" },
 	{ "unlock",		"Unlock",				"Unlocks a door",																				"target_lockdoor",			0, true,	ARG_NONE,		"" },
 	{ "sound",		"Play a sound",			"Plays a sound where this thing is",															"speaker",					0, false,	ARG_SOUND,		"" },
@@ -189,6 +190,10 @@ idStr WhenWords( const idDict& args )
 	if( idStr::Icmp( spawnclass, "idDoor" ) == 0 )
 	{
 		return "When it opens";
+	}
+	if( idStr::Icmp( spawnclass, "idAnimated" ) == 0 )
+	{
+		return "When its animation ends";
 	}
 	if( StartsWith( spawnclass, "idAI" ) )
 	{
@@ -471,6 +476,18 @@ static const char* AmountName( const char* arg )
 	return amountWords[0][0];
 }
 
+bool AnimArg( const char* arg, idStr& anim )
+{
+	anim = arg;
+	const int mark = anim.Find( ';' );
+	const bool loop = mark >= 0 && idStr::Icmp( anim.c_str() + mark + 1, "loop" ) == 0;
+	if( mark >= 0 )
+	{
+		anim.CapLength( mark );
+	}
+	return loop;
+}
+
 idStr Sentence( const do_t& d )
 {
 	idStr text = doInfo[d.kind].word;
@@ -538,6 +555,14 @@ idStr Sentence( const do_t& d )
 	{
 		text += " ";
 		text += d.thing;
+	}
+	if( doInfo[d.kind].arg == ARG_ANIM && d.arg.Length() > 0 )
+	{
+		idStr anim;
+		const bool loop = AnimArg( d.arg, anim );
+		text += ": ";
+		text += anim;
+		text += loop ? ", over and over" : "";
 	}
 	if( doInfo[d.kind].arg == ARG_CAMERA )
 	{
@@ -773,6 +798,18 @@ idMapEntity* MakeDo( idMapFile* map, const idMapEntity* owner, const char* base,
 				action->epairs.Set( "give_inv_name", d.arg );
 			}
 			break;
+		case DO_ANIMATE:
+		{
+			idStr anim;
+			const bool loop = AnimArg( d.arg, anim );
+			action->epairs.Set( "target", d.thing );
+			action->epairs.Set( "anim", anim );
+			if( loop )
+			{
+				action->epairs.Set( "loop", "1" );
+			}
+			break;
+		}
 		case DO_CAMERA:
 			action->epairs.Set( "target", d.thing );
 			action->epairs.Set( "keyval", va( "cameraTarget;%s", d.arg.Icmp( "off" ) == 0 ? "" : d.arg.c_str() ) );

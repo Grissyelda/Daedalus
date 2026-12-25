@@ -17,6 +17,7 @@ Things that notice something have a **When / Do** card. The When is what they no
 | Door | it opens |
 | [Pickups](things/pickups) | it's picked up |
 | [Cutscene](panels/cutscene) | it starts |
+| Things with [animations](things/animation) | its animation ends |
 | Monsters, breakables (DOOM 3's) | it dies, is destroyed |
 
 ## Adding a line
@@ -25,6 +26,7 @@ Click **Do...** and pick what to do. If it's done to a thing, click that thing i
 
 - **Set off**: a mover moves, a door opens or closes, a light switches, a speaker plays, a timer starts or stops, a counter counts.
 - **Hide** takes a thing out of sight, and nothing bumps into it. **Show** brings it back, as often as you like: a wall that opens and closes, a light that comes and goes. For something that only appears later, the Show line offers **Hide it at the start**.
+- **Play animation of** a thing whose model [has some](things/animation): it waves once and goes back to what it did, or keeps on, **over and over**.
 - **Lock**, **Unlock** a door.
 - **Play a sound** you brought in, where this thing is.
 - **Show words** at the bottom of the screen.

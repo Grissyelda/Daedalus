@@ -2,7 +2,7 @@
 """Writes small test models for the editor tests: the same 2 x 1 x 0.5 m box
 (Blender axes, meters) as a .glb, as a .gltf with its .bin and pictures
 beside it, as an .obj with an .mtl, and as an ASCII .fbx in centimeters. usage: make_test_models.py <folder> [length]"""
-import json, struct, base64, zlib, os, sys
+import json, struct, base64, zlib, os, sys, math
 out = sys.argv[1]
 os.makedirs(os.path.join(out, "sub"), exist_ok=True)
 # Blender-space box: 2 m along X, 1 m along Y, 0.5 m tall; glTF stands Y up: (x, z, -y)
@@ -213,4 +213,88 @@ fd = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "node
       "bufferViews": fviews, "buffers": [{"byteLength": len(fbin)}]}
 fjs = json.dumps(fd).encode(); fjs += b' ' * ((4 - len(fjs) % 4) % 4)
 open(os.path.join(out, 'Figure.glb'), 'wb').write(struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(fjs) + 8 + len(fbin)) + struct.pack('<II', len(fjs), 0x4E4F534A) + fjs + struct.pack('<II', len(fbin), 0x004E4942) + fbin)
+
+# The same figure with animations, named the ways exporters do: a walk that swings its legs
+# and arms (1 s), a wave of its right arm (0.8 s), and one without a name (nodding, 0.5 s)
+def quat(axis, degrees):
+    s = math.sin(math.radians(degrees) / 2); q = [0, 0, 0, math.cos(math.radians(degrees) / 2)]
+    q[axis] = s
+    return tuple(q)
+ad = json.loads(json.dumps(fd)); abin = fbin; ad["animations"] = []
+def add_accessor(rows, kind, width):
+    global abin
+    ad["bufferViews"].append({"buffer": 0, "byteOffset": len(abin), "byteLength": len(rows) * 4 * width})
+    abin += b''.join(struct.pack('<%df' % width, *r) for r in rows)
+    acc = {"bufferView": len(ad["bufferViews"]) - 1, "componentType": 5126, "count": len(rows), "type": kind}
+    if width == 1: acc["min"] = [min(r[0] for r in rows)]; acc["max"] = [max(r[0] for r in rows)]
+    ad["accessors"].append(acc)
+    return len(ad["accessors"]) - 1
+def add_animation(name, seconds, turns):  # turns: bone -> (axis, degrees at evenly spaced times)
+    anim = {"channels": [], "samplers": []}
+    if name: anim["name"] = name
+    for bone, (axis, degrees) in turns.items():
+        times = add_accessor([(seconds * i / (len(degrees) - 1),) for i in range(len(degrees))], "SCALAR", 1)
+        values = add_accessor([quat(axis, d) for d in degrees], "VEC4", 4)
+        anim["samplers"].append({"input": times, "output": values, "interpolation": "LINEAR"})
+        anim["channels"].append({"sampler": len(anim["samplers"]) - 1, "target": {"node": 1 + names.index(bone), "path": "rotation"}})
+    ad["animations"].append(anim)
+add_animation("Armature|Walk Cycle", 1.0, {"L_Thigh": (0, [0, 30, 0, -30, 0]), "R_Thigh": (0, [0, -30, 0, 30, 0]),
+                                            "L_Arm": (2, [-75] * 5), "R_Arm": (2, [75] * 5)})
+add_animation("Wave", 0.8, {"R_Arm": (2, [0, -60, -40, -60, 0]), "L_Arm": (2, [-75] * 5)})
+add_animation(None, 0.5, {"Head": (0, [0, 25, 0])})
+ad["buffers"][0]["byteLength"] = len(abin)
+ajs = json.dumps(ad).encode(); ajs += b' ' * ((4 - len(ajs) % 4) % 4)
+open(os.path.join(out, 'Walker.glb'), 'wb').write(struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(ajs) + 8 + len(abin)) + struct.pack('<II', len(ajs), 0x4E4F534A) + ajs + struct.pack('<II', len(abin), 0x004E4942) + abin)
+
+# The same walker the way other programs write one, which must come out the same: hung from an
+# armature on its side and a hundredth the size, its top bone called "origin", its bones listed
+# from the last to the first, half its mesh in a second skin, a hat hanging from the head, the
+# walk starting at 2 s and its keys leaving out what doesn't change
+def qmul(a, b):
+    return (a[3]*b[0] + a[0]*b[3] + a[1]*b[2] - a[2]*b[1], a[3]*b[1] - a[0]*b[2] + a[1]*b[3] + a[2]*b[0],
+            a[3]*b[2] + a[0]*b[1] - a[1]*b[0] + a[2]*b[3], a[3]*b[3] - a[0]*b[0] - a[1]*b[1] - a[2]*b[2])
+side = quat(0, -90); back = quat(0, 90)
+def aside(v, by=100.0):  # a place in the world, as the armature has it
+    return (v[0] * by, -v[2] * by, v[1] * by)
+order = list(reversed(names)); at = {n: i for i, n in enumerate(order)}
+onodes = [{"name": "Armature", "children": [1 + at["Hips"], 20, 21], "rotation": list(side), "scale": [0.01] * 3}]
+for n in order:
+    parent = [b[1] for b in bones if b[0] == n][0]
+    node = {"name": "origin" if n == "Hips" else n, "translation": list(aside([gpos[n][i] - (gpos[parent][i] if parent else 0.0) for i in range(3)]))}
+    kids = [1 + at[b[0]] for b in bones if b[1] == n]
+    if n == "Head": kids.append(22)
+    if kids: node["children"] = kids
+    onodes.append(node)
+onodes += [{"name": "Body1", "mesh": 0, "skin": 0}, {"name": "Body2", "mesh": 1, "skin": 1}, {"name": "Hat", "mesh": 2, "translation": [0, 0, 10]}]
+obin = b''; oviews = []; oacc = []
+def put(data, ctype, count, kind, **more):
+    global obin
+    oviews.append({"buffer": 0, "byteOffset": len(obin), "byteLength": len(data)}); obin += pad(data)
+    oacc.append(dict({"bufferView": len(oviews) - 1, "componentType": ctype, "count": count, "type": kind}, **more))
+    return len(oacc) - 1
+def points(rows): return put(b''.join(struct.pack('<3f', *r) for r in rows), 5126, len(rows), "VEC3", min=[min(r[i] for r in rows) for i in range(3)], max=[max(r[i] for r in rows) for i in range(3)])
+corners = [aside(v) for v in fpos]
+osets = [names[:10], names[10:]]; oskins = []; omeshes = []
+for which, some in enumerate(osets):
+    picked = [i for i in range(len(fpos)) if names[fj[i][0]] in some]
+    listed = [n for n in order if n in some]
+    mats = b''.join(struct.pack('<16f', 1,0,0,0, 0,1,0,0, 0,0,1,0, *([-x for x in aside(gpos[n])] + [1])) for n in listed)
+    oskins.append({"name": "Skin%d" % which, "joints": [1 + at[n] for n in listed], "inverseBindMatrices": put(mats, 5126, len(listed), "MAT4")})
+    attributes = {"POSITION": points([corners[i] for i in picked]),
+                  "JOINTS_0": put(bytes(b for i in picked for b in (listed.index(names[fj[i][0]]), 0, 0, 0)), 5121, len(picked), "VEC4"),
+                  "WEIGHTS_0": put(bytes(b for i in picked for b in (255, 0, 0, 0)), 5121, len(picked), "VEC4", normalized=True)}
+    omeshes.append({"primitives": [{"attributes": attributes, "material": 0, "indices": put(b''.join(struct.pack('<H', f * 4 + k) for f in range(len(picked) // 4) for k in (0, 1, 2, 0, 2, 3)), 5123, len(picked) // 4 * 6, "SCALAR")}]})
+brim = [(x * 12.0, y * 12.0, z * 2.0) for f in faces for x, y, z in (((-1, 1)[c & 1], (-1, 1)[(c >> 1) & 1], (-1, 1)[(c >> 2) & 1]) for c in f)]
+omeshes.append({"primitives": [{"attributes": {"POSITION": points(brim)}, "material": 0, "indices": put(b''.join(struct.pack('<H', f * 4 + k) for f in range(6) for k in (0, 1, 2, 0, 2, 3)), 5123, 36, "SCALAR")}]})
+owalk = {"name": "Armature|Walk Cycle", "channels": [], "samplers": []}
+for bone, (axis, degrees) in {"L_Thigh": (0, [0, 30, 0, -30, 0]), "R_Thigh": (0, [0, -30, 0, 30, 0]), "L_Arm": (2, [-75]), "R_Arm": (2, [75])}.items():
+    turns = [qmul(back, qmul(quat(axis, d), side)) for d in degrees]
+    when = [2.0 + i / 4.0 for i in range(len(turns))]
+    owalk["samplers"].append({"input": put(struct.pack('<%df' % len(when), *when), 5126, len(when), "SCALAR", min=[when[0]], max=[when[-1]]),
+                              "output": put(b''.join(struct.pack('<4f', *t) for t in turns), 5126, len(turns), "VEC4")})
+    owalk["channels"].append({"sampler": len(owalk["samplers"]) - 1, "target": {"node": 1 + at[bone], "path": "rotation"}})
+od = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": onodes, "meshes": omeshes, "materials": fd["materials"], "skins": oskins,
+      "animations": [owalk], "accessors": oacc, "bufferViews": oviews, "buffers": [{"byteLength": len(obin)}]}
+ojs = json.dumps(od).encode(); ojs += b' ' * ((4 - len(ojs) % 4) % 4)
+open(os.path.join(out, 'Awkward.glb'), 'wb').write(struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(ojs) + 8 + len(obin)) + struct.pack('<II', len(ojs), 0x4E4F534A) + ojs + struct.pack('<II', len(obin), 0x004E4942) + obin)
 print("ok")

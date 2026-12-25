@@ -355,6 +355,15 @@ entityDef target_daedalus_hide
 	"show"					"0"
 }
 
+// a rule's Play animation
+entityDef target_daedalus_animate
+{
+	"editor_color"			"0.8 0.4 1"
+	"editor_mins"			"-8 -8 -8"
+	"editor_maxs"			"8 8 8"
+	"spawnclass"			"idTarget_Animate"
+}
+
 entityDef target_daedalus_show
 {
 	"editor_color"			"0.8 0.4 1"

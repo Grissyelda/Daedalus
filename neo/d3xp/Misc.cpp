@@ -1365,6 +1365,20 @@ void idAnimated::Event_AnimDone( int animindex )
 		Hide();
 		PostEventMS( &EV_Remove, 0 );
 	}
+	else if( !num_anims && spawnArgs.GetBool( "back_to_start" ) && spawnArgs.GetString( "start_anim" )[0] != '\0' )
+	{
+		// Daedalus: what it did before it was set off
+		const int back = animator.GetAnim( spawnArgs.GetString( "start_anim" ) );
+		if( back )
+		{
+			if( g_debugTriggers.GetBool() )
+			{
+				gameLocal.Printf( "'%s' goes back to '%s'\n", name.c_str(), spawnArgs.GetString( "start_anim" ) );
+			}
+			animator.CycleAnim( ANIMCHANNEL_ALL, back, gameLocal.time, FRAME2MS( spawnArgs.GetInt( "blend_in", "4" ) ) );
+		}
+		activated = false;
+	}
 	else if( spawnArgs.GetBool( "auto_advance" ) )
 	{
 		PlayNextAnim();
@@ -1475,6 +1489,10 @@ idAnimated::Event_Footstep
 */
 void idAnimated::Event_Footstep()
 {
+	if( g_debugTriggers.GetBool() )
+	{
+		gameLocal.Printf( "'%s' puts a foot down\n", name.c_str() );
+	}
 	StartSound( "snd_footstep", SND_CHANNEL_BODY, 0, false, NULL );
 }
 
@@ -1565,6 +1583,45 @@ void idAnimated::Event_LaunchMissiles( const char* projectilename, const char* s
 
 	CancelEvents( &EV_LaunchMissilesUpdate );
 	ProcessEvent( &EV_LaunchMissilesUpdate, launch, target, numshots - 1, framedelay );
+}
+
+/*
+=====================
+Daedalus: idAnimated::PlayNow
+=====================
+*/
+void idAnimated::PlayNow( const char* animName, bool loop, idEntity* _activator )
+{
+	const int now = animator.GetAnim( animName );
+	if( !now )
+	{
+		gameLocal.Warning( "'%s' has no animation called '%s'", name.c_str(), animName );
+		return;
+	}
+	if( g_debugTriggers.GetBool() )
+	{
+		gameLocal.Printf( "'%s' plays '%s'%s\n", name.c_str(), animName, loop ? ", over and over" : "" );
+	}
+	const int blend = FRAME2MS( spawnArgs.GetInt( "blend_in", "4" ) );
+	CancelEvents( &EV_AnimDone );
+	Show();
+	activator = _activator;
+	if( loop )
+	{
+		spawnArgs.Set( "start_anim", animName );	// so it's what it goes back to, and a saved game knows
+		animator.CycleAnim( ANIMCHANNEL_ALL, now, gameLocal.time, blend );
+		activated = false;
+	}
+	else
+	{
+		animator.PlayAnim( ANIMCHANNEL_ALL, now, gameLocal.time, blend );
+		activated = true;
+		PostEventMS( &EV_AnimDone, animator.CurrentAnim( ANIMCHANNEL_ALL )->PlayLength(), 1 );
+	}
+	animator.ForceUpdate();
+	UpdateAnimation();
+	UpdateVisuals();
+	Present();
 }
 
 /*

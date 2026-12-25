@@ -1002,6 +1002,45 @@ static float JsonFloat( const rapidjson::Value& v, int i, float fallback )
 	return ( v.IsArray() && ( int )v.Size() > i && v[i].IsNumber() ) ? ( float )v[i].GetDouble() : fallback;
 }
 
+// a rotation, as its three columns, to a quaternion (x y z w)
+static void MatrixQuat( const float c[3][3], float q[4] )
+{
+	const float r00 = c[0][0], r11 = c[1][1], r22 = c[2][2];
+	const float trace = r00 + r11 + r22;
+	if( trace > 0.0f )
+	{
+		const float k = 0.5f / idMath::Sqrt( trace + 1.0f );
+		q[3] = 0.25f / k;
+		q[0] = ( c[1][2] - c[2][1] ) * k;
+		q[1] = ( c[2][0] - c[0][2] ) * k;
+		q[2] = ( c[0][1] - c[1][0] ) * k;
+	}
+	else if( r00 > r11 && r00 > r22 )
+	{
+		const float k = 2.0f * idMath::Sqrt( 1.0f + r00 - r11 - r22 );
+		q[3] = ( c[1][2] - c[2][1] ) / k;
+		q[0] = 0.25f * k;
+		q[1] = ( c[1][0] + c[0][1] ) / k;
+		q[2] = ( c[2][0] + c[0][2] ) / k;
+	}
+	else if( r11 > r22 )
+	{
+		const float k = 2.0f * idMath::Sqrt( 1.0f + r11 - r00 - r22 );
+		q[3] = ( c[2][0] - c[0][2] ) / k;
+		q[0] = ( c[1][0] + c[0][1] ) / k;
+		q[1] = 0.25f * k;
+		q[2] = ( c[2][1] + c[1][2] ) / k;
+	}
+	else
+	{
+		const float k = 2.0f * idMath::Sqrt( 1.0f + r22 - r00 - r11 );
+		q[3] = ( c[0][1] - c[1][0] ) / k;
+		q[0] = ( c[2][0] + c[0][2] ) / k;
+		q[1] = ( c[2][1] + c[1][2] ) / k;
+		q[2] = 0.25f * k;
+	}
+}
+
 // a node's local translation, rotation (x y z w) and scale
 static void NodeTRS( const rapidjson::Value& node, float t[3], float q[4], float s[3] )
 {
@@ -1028,41 +1067,7 @@ static void NodeTRS( const rapidjson::Value& node, float t[3], float q[4], float
 			}
 			t[col] = JsonFloat( a, 12 + col, 0.0f );
 		}
-		// rotation matrix r[row][col] = c[col][row] to a quaternion
-		const float r00 = c[0][0], r11 = c[1][1], r22 = c[2][2];
-		const float trace = r00 + r11 + r22;
-		if( trace > 0.0f )
-		{
-			const float k = 0.5f / idMath::Sqrt( trace + 1.0f );
-			q[3] = 0.25f / k;
-			q[0] = ( c[1][2] - c[2][1] ) * k;
-			q[1] = ( c[2][0] - c[0][2] ) * k;
-			q[2] = ( c[0][1] - c[1][0] ) * k;
-		}
-		else if( r00 > r11 && r00 > r22 )
-		{
-			const float k = 2.0f * idMath::Sqrt( 1.0f + r00 - r11 - r22 );
-			q[3] = ( c[1][2] - c[2][1] ) / k;
-			q[0] = 0.25f * k;
-			q[1] = ( c[1][0] + c[0][1] ) / k;
-			q[2] = ( c[2][0] + c[0][2] ) / k;
-		}
-		else if( r11 > r22 )
-		{
-			const float k = 2.0f * idMath::Sqrt( 1.0f + r11 - r00 - r22 );
-			q[3] = ( c[2][0] - c[0][2] ) / k;
-			q[0] = ( c[1][0] + c[0][1] ) / k;
-			q[1] = 0.25f * k;
-			q[2] = ( c[2][1] + c[1][2] ) / k;
-		}
-		else
-		{
-			const float k = 2.0f * idMath::Sqrt( 1.0f + r22 - r00 - r11 );
-			q[3] = ( c[0][1] - c[1][0] ) / k;
-			q[0] = ( c[2][0] + c[0][2] ) / k;
-			q[1] = ( c[2][1] + c[1][2] ) / k;
-			q[2] = 0.25f * k;
-		}
+		MatrixQuat( c, q );
 		return;
 	}
 	if( node.HasMember( "translation" ) )
@@ -1088,10 +1093,8 @@ static void NodeTRS( const rapidjson::Value& node, float t[3], float q[4], float
 	}
 }
 
-static void NodeXform( const rapidjson::Value& node, gltfXform_t& x )
+static void MakeXform( const float t[3], const float q[4], const float s[3], gltfXform_t& x )
 {
-	float t[3], q[4], s[3];
-	NodeTRS( node, t, q, s );
 	const float X = q[0], Y = q[1], Z = q[2], W = q[3];
 	const float r[3][3] =
 	{
@@ -1107,6 +1110,13 @@ static void NodeXform( const rapidjson::Value& node, gltfXform_t& x )
 		}
 		x.t[i] = t[i];
 	}
+}
+
+static void NodeXform( const rapidjson::Value& node, gltfXform_t& x )
+{
+	float t[3], q[4], s[3];
+	NodeTRS( node, t, q, s );
+	MakeXform( t, q, s, x );
 }
 
 // the skin's joints with their names, parents (among the joints) and positions in the model, in glTF units
@@ -1192,7 +1202,7 @@ static bool ReadSkeleton( const rapidjson::Document& doc, skeleton_t& skel, idSt
 	return true;
 }
 
-static int AppendAccessor( gltfSource_t& src, const void* data, int bytes, int count, const char* type, const float* minValue = NULL, const float* maxValue = NULL )
+static int AppendAccessor( gltfSource_t& src, const void* data, int bytes, int count, const char* type, const float* minValue = NULL, const float* maxValue = NULL, int componentType = 5126 )
 {
 	rapidjson::Document::AllocatorType& alloc = src.doc.GetAllocator();
 	Align4( src.bin, 0 );
@@ -1211,7 +1221,7 @@ static int AppendAccessor( gltfSource_t& src, const void* data, int bytes, int c
 
 	rapidjson::Value acc( rapidjson::kObjectType );
 	acc.AddMember( "bufferView", ( int )src.doc["bufferViews"].Size() - 1, alloc );
-	acc.AddMember( "componentType", 5126, alloc );
+	acc.AddMember( "componentType", componentType, alloc );
 	acc.AddMember( "count", count, alloc );
 	rapidjson::Value typeValue( type, alloc );
 	acc.AddMember( "type", typeValue, alloc );
@@ -2559,6 +2569,10 @@ static bool WriteSettings( const model_t& m, const idStrList& cache )
 	text += va( "textures %d\n", m.textures );
 	text += va( "meshes %d\n", m.meshes );
 	text += va( "skinned %d\n", m.skinned ? 1 : 0 );
+	for( int i = 0; i < m.animations.Num(); i++ )
+	{
+		text += va( "animation %s\n", m.animations[i].c_str() );
+	}
 	if( m.sourceType != "obj" && m.sourceType != "fbx" )
 	{
 		// read by the engine when it loads the model (see Model_gltf.cpp)
@@ -2636,6 +2650,10 @@ static bool ReadSettings( const char* name, model_t& m, idStrList* cache )
 		else if( token == "skinned" )
 		{
 			m.skinned = src.ParseInt() != 0;
+		}
+		else if( token == "animation" && src.ReadToken( &value ) )
+		{
+			m.animations.Append( value );
 		}
 		else if( token == "cache" )
 		{
@@ -2728,6 +2746,10 @@ static void ReloadInEngine( const model_t& m, bool materialsChanged, const idStr
 
 static bool HasRagdollFiles( const char* name );
 static bool WriteRagdoll( const model_t& m, idStr& message );
+static void NameAnimations( gltfSource_t& src, idStrList& names );
+static void TidySkeleton( gltfSource_t& src, idStrList& warnings );
+static void DropUnused( gltfSource_t& src );
+static bool WriteAnimated( const model_t& m );
 
 static bool DoImport( model_t& m, idStr& message, bool isNew, bool reload = false )
 {
@@ -2766,6 +2788,7 @@ static bool DoImport( model_t& m, idStr& message, bool isNew, bool reload = fals
 	{
 		idStr obj;
 		int meshes = 0;
+		m.animations.Clear();
 		if( !ConvertObj( osPath, m, MadeInScale( m.madeIn, m.customScale ), obj, mats, meshes, warnings, error ) )
 		{
 			message = va( "Couldn't bring in %s: %s", m.name.c_str(), error.c_str() );
@@ -2786,10 +2809,18 @@ static bool DoImport( model_t& m, idStr& message, bool isNew, bool reload = fals
 		}
 		m.meshes = ( int )src.doc["meshes"].Size();
 		m.skinned = src.doc.HasMember( "skins" ) && src.doc["skins"].IsArray() && src.doc["skins"].Size() > 0;
+		m.animations.Clear();
 		if( m.skinned )
 		{
+			NameAnimations( src, m.animations );
+			if( isNew && !hadSettings && m.animations.Num() > 0 )
+			{
+				m.turn = 90.0f;		// glTF's front looks along its +Z: turned to look the way the thing's arrow points
+			}
 			BakeSkinnedScale( src, MadeInScale( m.madeIn, m.customScale ) );
+			TidySkeleton( src, warnings );
 			m.addOrigin = PrepareSkeleton( src, warnings );
+			DropUnused( src );
 		}
 		GltfMaterials( src, mats, warnings );
 		WriteGlb( src, modelBytes );
@@ -2848,6 +2879,11 @@ static bool DoImport( model_t& m, idStr& message, bool isNew, bool reload = fals
 	{
 		declManager->ReloadFile( MaterialFile( m.name ), true );
 	}
+	// what plays its animations; the events put on their frames stay
+	if( ( m.animations.Num() > 0 || fileSystem->ReadFile( AnimatedDefFile( m.name ), NULL ) > 0 ) && !WriteAnimated( m ) )
+	{
+		Activity( va( "Couldn't write %s.", AnimatedDefFile( m.name ).c_str() ) );
+	}
 	// a ragdoll follows its model's skeleton
 	if( !isNew && m.skinned && HasRagdollFiles( m.name ) )
 	{
@@ -2864,6 +2900,1039 @@ static bool DoImport( model_t& m, idStr& message, bool isNew, bool reload = fals
 	}
 	message = va( "%s %s (%d material%s%s)", isNew ? "Brought in" : "Updated", m.name.c_str(), m.materials, m.materials == 1 ? "" : "s", notes.c_str() );
 	Activity( message );
+	return true;
+}
+
+/*
+-------------------------------------------------------------------------------
+	animations: a skinned glTF model's own, each under a clean name, in a model
+	definition the game's animator reads (and DOOM 3's would). The events on their
+	frames are kept in that definition too (EditorAnim.cpp puts them there), so
+	they're read back before it's written again.
+-------------------------------------------------------------------------------
+*/
+
+idStr AnimatedDefFile( const char* name )
+{
+	return va( "def/animated_%s.def", name );	// decl folders aren't searched below their top level
+}
+
+idStr AnimatedClass( const char* name )
+{
+	return va( "animated_%s", name );
+}
+
+const model_t* FindByAnimatedClass( const char* classname )
+{
+	return idStr::Icmpn( classname, "animated_", 9 ) == 0 ? FindByName( classname + 9 ) : NULL;
+}
+
+// "Armature|Walk Cycle.001" is walk_cycle_001: the game reads the name from a path, and people type it
+static void NameAnimations( gltfSource_t& src, idStrList& names )
+{
+	if( !src.doc.HasMember( "animations" ) || !src.doc["animations"].IsArray() )
+	{
+		return;
+	}
+	rapidjson::Document::AllocatorType& alloc = src.doc.GetAllocator();
+	rapidjson::Value& anims = src.doc["animations"];
+	for( rapidjson::SizeType i = 0; i < anims.Size(); i++ )
+	{
+		if( !anims[i].IsObject() )
+		{
+			continue;
+		}
+		idStr was = anims[i].HasMember( "name" ) && anims[i]["name"].IsString() ? anims[i]["name"].GetString() : "";
+		if( was == RAGDOLL_POSE )
+		{
+			continue;
+		}
+		const int bar = was.Last( '|' );
+		if( bar >= 0 )
+		{
+			was = was.Right( was.Length() - bar - 1 );
+		}
+		idStr clean;
+		for( int c = 0; c < was.Length(); c++ )
+		{
+			const char ch = idStr::ToLower( was[c] );
+			const bool keep = ( ch >= 'a' && ch <= 'z' ) || ( ch >= '0' && ch <= '9' );
+			if( keep )
+			{
+				clean += ch;
+			}
+			else if( clean.Length() > 0 && clean[clean.Length() - 1] != '_' )
+			{
+				clean += '_';
+			}
+		}
+		clean.StripTrailing( '_' );
+		// the game reads a number at the end as one of several to pick from, and a name can't be only that
+		if( clean.IsEmpty() || ( clean[0] >= '0' && clean[0] <= '9' ) )
+		{
+			clean = clean.IsEmpty() ? idStr( va( "anim_%d", ( int )i + 1 ) ) : idStr( "anim_" ) + clean;
+		}
+		const idStr base = clean;
+		for( int n = 2; names.FindIndex( clean ) >= 0; n++ )
+		{
+			clean = va( "%s_%c", base.c_str(), n <= 26 ? 'a' + n - 1 : 'z' );
+			if( n > 26 )
+			{
+				clean += va( "_%d_x", n );
+			}
+		}
+		names.Append( clean );
+		rapidjson::Value text( clean.c_str(), alloc );
+		if( anims[i].HasMember( "name" ) )
+		{
+			anims[i]["name"] = text;
+		}
+		else
+		{
+			anims[i].AddMember( "name", text, alloc );
+		}
+	}
+}
+
+// an accessor's numbers, whole numbers made fractions as glTF says (unless they're asked for whole); empty when it can't be read
+static void ReadNumbers( gltfSource_t& src, int accessor, int width, idList<float>& out, bool whole = false )
+{
+	out.Clear();
+	if( !src.doc.HasMember( "accessors" ) || accessor < 0 || accessor >= ( int )src.doc["accessors"].Size() )
+	{
+		return;
+	}
+	const rapidjson::Value& acc = src.doc["accessors"][accessor];
+	if( !acc.HasMember( "bufferView" ) || !acc["bufferView"].IsInt() || !acc.HasMember( "componentType" ) || !acc.HasMember( "count" ) )
+	{
+		return;
+	}
+	const rapidjson::Value& view = src.doc["bufferViews"][acc["bufferView"].GetInt()];
+	const int type = acc["componentType"].GetInt();
+	const int size = ( type == 5126 || type == 5125 ) ? 4 : ( type == 5122 || type == 5123 ) ? 2 : 1;
+	const int stride = view.HasMember( "byteStride" ) && view["byteStride"].IsInt() ? view["byteStride"].GetInt() : width * size;
+	const int start = ( view.HasMember( "byteOffset" ) ? view["byteOffset"].GetInt() : 0 ) + ( acc.HasMember( "byteOffset" ) ? acc["byteOffset"].GetInt() : 0 );
+	const int count = acc["count"].GetInt();
+	if( count <= 0 || start < 0 || start + ( count - 1 ) * stride + width * size > src.bin.Num() )
+	{
+		return;
+	}
+	out.SetNum( count * width );
+	for( int i = 0; i < count; i++ )
+	{
+		for( int c = 0; c < width; c++ )
+		{
+			const byte* at = src.bin.Ptr() + start + i * stride + c * size;
+			float& v = out[i * width + c];
+			short s;
+			unsigned short us;
+			switch( type )
+			{
+				case 5126:
+					memcpy( &v, at, 4 );
+					break;
+				case 5122:
+					memcpy( &s, at, 2 );
+					v = Max( s / 32767.0f, -1.0f );
+					break;
+				case 5123:
+					memcpy( &us, at, 2 );
+					v = whole ? us : us / 65535.0f;
+					break;
+				case 5120:
+					v = Max( ( signed char )*at / 127.0f, -1.0f );
+					break;
+				default:
+					v = whole ? *at : *at / 255.0f;
+					break;
+			}
+		}
+	}
+}
+
+// a channel's value at a time, between its keys the way its sampler says
+static void SampleKeys( const idList<float>& times, const idList<float>& values, int width, const char* how, float time, float* out )
+{
+	const bool cubic = idStr::Icmp( how, "CUBICSPLINE" ) == 0;
+	const int each = cubic ? width * 3 : width;		// a spline's keys have a slope before and after
+	const int keys = Min( times.Num(), values.Num() / each );
+	const int mid = cubic ? width : 0;
+	int k = 0;
+	while( k < keys - 1 && times[k + 1] <= time )
+	{
+		k++;
+	}
+	const float* a = &values[k * each];
+	if( k >= keys - 1 || time <= times[k] || idStr::Icmp( how, "STEP" ) == 0 )
+	{
+		memcpy( out, a + mid, width * sizeof( float ) );
+	}
+	else
+	{
+		const float* b = &values[( k + 1 ) * each];
+		const float span = times[k + 1] - times[k];
+		const float t = ( time - times[k] ) / span;
+		if( cubic )
+		{
+			const float t2 = t * t;
+			const float t3 = t2 * t;
+			for( int c = 0; c < width; c++ )
+			{
+				out[c] = ( 2.0f * t3 - 3.0f * t2 + 1.0f ) * a[width + c] + ( t3 - 2.0f * t2 + t ) * span * a[2 * width + c]
+						 + ( -2.0f * t3 + 3.0f * t2 ) * b[width + c] + ( t3 - t2 ) * span * b[c];
+			}
+		}
+		else if( width == 4 )
+		{
+			idQuat q;
+			q.Slerp( idQuat( a[0], a[1], a[2], a[3] ), idQuat( b[0], b[1], b[2], b[3] ), t );
+			memcpy( out, q.ToFloatPtr(), 4 * sizeof( float ) );
+		}
+		else
+		{
+			for( int c = 0; c < width; c++ )
+			{
+				out[c] = a[c] + ( b[c] - a[c] ) * t;
+			}
+		}
+	}
+	if( width == 4 )
+	{
+		// the engine keeps three of the four numbers, and takes the fourth to be positive
+		const float length = idMath::Sqrt( out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3] );
+		const float by = length < 1e-6f ? 0.0f : ( out[3] < 0.0f ? -1.0f : 1.0f ) / length;
+		for( int c = 0; c < 4; c++ )
+		{
+			out[c] *= by;
+		}
+		if( by == 0.0f )
+		{
+			out[3] = 1.0f;
+		}
+	}
+}
+
+struct nodeTRS_t
+{
+	float	t[3];
+	float	q[4];
+	float	s[3];
+};
+
+// a transform without its size: its directions made square to each other again
+static void WithoutSize( const gltfXform_t& in, gltfXform_t& out )
+{
+	idVec3 x( in.m[0][0], in.m[1][0], in.m[2][0] );
+	idVec3 y( in.m[0][1], in.m[1][1], in.m[2][1] );
+	if( x.Normalize() < 1e-8f )
+	{
+		x.Set( 1.0f, 0.0f, 0.0f );
+	}
+	y -= x * ( x * y );
+	if( y.Normalize() < 1e-8f )
+	{
+		idVec3 other;
+		x.NormalVectors( y, other );
+	}
+	const idVec3 z = x.Cross( y );
+	for( int r = 0; r < 3; r++ )
+	{
+		out.m[r][0] = x[r];
+		out.m[r][1] = y[r];
+		out.m[r][2] = z[r];
+		out.t[r] = in.t[r];
+	}
+}
+
+// b as seen from a, both without size
+static void XformFrom( const gltfXform_t& a, const gltfXform_t& b, gltfXform_t& out )
+{
+	gltfXform_t back;
+	for( int r = 0; r < 3; r++ )
+	{
+		for( int c = 0; c < 3; c++ )
+		{
+			back.m[r][c] = a.m[c][r];
+		}
+		back.t[r] = -( a.m[0][r] * a.t[0] + a.m[1][r] * a.t[1] + a.m[2][r] * a.t[2] );
+	}
+	XformMul( back, b, out );
+}
+
+static void XformQuat( const gltfXform_t& x, float q[4] )
+{
+	float c[3][3];
+	for( int col = 0; col < 3; col++ )
+	{
+		for( int row = 0; row < 3; row++ )
+		{
+			c[col][row] = x.m[row][col];
+		}
+	}
+	MatrixQuat( c, q );
+	// the engine keeps three of the four numbers, and takes the fourth to be positive
+	const float length = idMath::Sqrt( q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3] );
+	const float by = ( q[3] < 0.0f ? -1.0f : 1.0f ) / Max( length, 1e-6f );
+	for( int i = 0; i < 4; i++ )
+	{
+		q[i] *= by;
+	}
+}
+
+static rapidjson::Value Numbers( const float* v, int num, rapidjson::Document::AllocatorType& alloc )
+{
+	rapidjson::Value list( rapidjson::kArrayType );
+	for( int i = 0; i < num; i++ )
+	{
+		list.PushBack( v[i], alloc );
+	}
+	return list;
+}
+
+// Every program writes skeletons its own way, and the engine reads one way. So a skinned model is
+// written again the way it reads:
+//	- one skeleton, whatever number of skins the file has, its bones in order from the top, each
+//	  hanging from the nearest bone above, with names of their own
+//	- bones without a size, and nothing turned or sized above them (Mixamo's hang from an armature
+//	  a hundredth the size, on its side): that goes into the mesh and the bones themselves
+//	- the mesh as it stands in the file's own pose, and what hangs from a bone (a hat) bound to it
+//	- animations with a key for every bone 24 times a second: the engine takes the keys as its frames,
+//	  whatever their times, and exporters leave out the bones that don't move
+static void TidySkeleton( gltfSource_t& src, idStrList& warnings )
+{
+	const float RATE = 24.0f;			// gltf_animSampleRate
+	const int MAX_FRAMES = 24 * 300;
+	skeleton_t check;
+	idStr error;
+	if( !ReadSkeleton( src.doc, check, error ) || !src.doc.HasMember( "meshes" ) || !src.doc["meshes"].IsArray() )
+	{
+		return;
+	}
+	rapidjson::Document::AllocatorType& alloc = src.doc.GetAllocator();
+	rapidjson::Value& nodes = src.doc["nodes"];
+	const int numNodes = ( int )nodes.Size();
+
+	// the file's nodes, parents before children
+	idList<int> parent, order;
+	idList<nodeTRS_t> rest;
+	parent.SetNum( numNodes );
+	rest.SetNum( numNodes );
+	for( int i = 0; i < numNodes; i++ )
+	{
+		parent[i] = -1;
+		NodeTRS( nodes[i], rest[i].t, rest[i].q, rest[i].s );
+	}
+	for( int i = 0; i < numNodes; i++ )
+	{
+		if( nodes[i].HasMember( "children" ) && nodes[i]["children"].IsArray() )
+		{
+			for( rapidjson::SizeType k = 0; k < nodes[i]["children"].Size(); k++ )
+			{
+				const int kid = nodes[i]["children"][k].IsInt() ? nodes[i]["children"][k].GetInt() : -1;
+				if( kid >= 0 && kid < numNodes && kid != i )
+				{
+					parent[kid] = i;
+				}
+			}
+		}
+	}
+	idList<bool> placed;
+	placed.SetNum( numNodes );
+	for( int i = 0; i < numNodes; i++ )
+	{
+		placed[i] = false;
+	}
+	for( bool more = true; more; )
+	{
+		more = false;
+		for( int i = 0; i < numNodes; i++ )
+		{
+			if( !placed[i] && ( parent[i] < 0 || placed[parent[i]] ) )
+			{
+				placed[i] = true;
+				order.Append( i );
+				more = true;
+			}
+		}
+	}
+
+	auto Worlds = [&]( const idList<nodeTRS_t>& local, idList<gltfXform_t>& world )
+	{
+		world.SetNum( numNodes );
+		for( int o = 0; o < order.Num(); o++ )
+		{
+			const int n = order[o];
+			gltfXform_t x;
+			MakeXform( local[n].t, local[n].q, local[n].s, x );
+			if( parent[n] >= 0 )
+			{
+				XformMul( world[parent[n]], x, world[n] );
+			}
+			else
+			{
+				world[n] = x;
+			}
+		}
+	};
+	idList<gltfXform_t> world;
+	Worlds( rest, world );
+
+	// the bones, of all the skins
+	idList<int> jointOf, joints, jointParent;	// a node's bone or -1; a bone's node; a bone's parent bone
+	jointOf.SetNum( numNodes );
+	for( int i = 0; i < numNodes; i++ )
+	{
+		jointOf[i] = -1;
+	}
+	for( rapidjson::SizeType s = 0; s < src.doc["skins"].Size(); s++ )
+	{
+		const rapidjson::Value& skin = src.doc["skins"][s];
+		for( rapidjson::SizeType j = 0; skin.HasMember( "joints" ) && j < skin["joints"].Size(); j++ )
+		{
+			const int n = skin["joints"][j].IsInt() ? skin["joints"][j].GetInt() : -1;
+			if( n >= 0 && n < numNodes )
+			{
+				jointOf[n] = 0;
+			}
+		}
+	}
+	idStrList names;
+	idList<gltfXform_t> bind;
+	for( int o = 0; o < order.Num(); o++ )
+	{
+		const int n = order[o];
+		if( jointOf[n] < 0 )
+		{
+			continue;
+		}
+		jointOf[n] = joints.Append( n );
+		int up = parent[n];
+		while( up >= 0 && jointOf[up] < 0 )
+		{
+			up = parent[up];
+		}
+		jointParent.Append( up >= 0 ? jointOf[up] : -1 );
+		idStr name = nodes[n].HasMember( "name" ) && nodes[n]["name"].IsString() ? nodes[n]["name"].GetString() : "";
+		if( name.IsEmpty() )
+		{
+			name = va( "bone_%d", joints.Num() );
+		}
+		if( name.Icmp( "origin" ) == 0 )
+		{
+			name = "root";		// the engine adds one with that name, for the figure to stand on
+		}
+		const idStr base = name;
+		for( int k = 2; names.FindIndex( name ) >= 0 || name.Icmp( "Armature" ) == 0; k++ )
+		{
+			name = va( "%s_%d", base.c_str(), k );
+		}
+		names.Append( name );
+		WithoutSize( world[n], bind.Alloc() );
+	}
+	if( joints.Num() > 250 )
+	{
+		warnings.Append( va( "It has %d bones, and the game reads up to 250. Some of it will be out of place.", joints.Num() ) );
+	}
+
+	// the animations first: they're read by the old nodes
+	bool sizes = false;
+	const int numAnims = src.doc.HasMember( "animations" ) && src.doc["animations"].IsArray() ? ( int )src.doc["animations"].Size() : 0;
+	for( int i = 0; i < numAnims; i++ )
+	{
+		struct keys_t
+		{
+			int				node;
+			int				what;		// 0 where, 1 turned, 2 size
+			idStr			how;
+			idList<float>	times, values;
+		};
+		idList<keys_t> channels;
+		float first = idMath::INFINITUM;
+		float last = 0.0f;
+		if( src.doc["animations"][i].IsObject() && src.doc["animations"][i].HasMember( "channels" ) && src.doc["animations"][i].HasMember( "samplers" ) )
+		{
+			const rapidjson::Value& anim = src.doc["animations"][i];
+			for( rapidjson::SizeType c = 0; c < anim["channels"].Size(); c++ )
+			{
+				const rapidjson::Value& channel = anim["channels"][c];
+				if( !channel.HasMember( "target" ) || !channel["target"].HasMember( "node" ) || !channel["target"].HasMember( "path" ) || !channel.HasMember( "sampler" ) )
+				{
+					continue;
+				}
+				const idStr path = channel["target"]["path"].GetString();
+				const int sampler = channel["sampler"].GetInt();
+				const int node = channel["target"]["node"].GetInt();
+				const int what = path == "translation" ? 0 : path == "rotation" ? 1 : path == "scale" ? 2 : -1;
+				if( what < 0 || node < 0 || node >= numNodes || sampler < 0 || sampler >= ( int )anim["samplers"].Size() )
+				{
+					continue;
+				}
+				const rapidjson::Value& s = anim["samplers"][sampler];
+				keys_t& k = channels.Alloc();
+				k.node = node;
+				k.what = what;
+				k.how = s.HasMember( "interpolation" ) && s["interpolation"].IsString() ? s["interpolation"].GetString() : "LINEAR";
+				ReadNumbers( src, s["input"].GetInt(), 1, k.times );
+				ReadNumbers( src, s["output"].GetInt(), what == 1 ? 4 : 3, k.values );
+				if( k.times.Num() == 0 || k.values.Num() < ( what == 1 ? 4 : 3 ) * ( k.how == "CUBICSPLINE" ? 3 : 1 ) )
+				{
+					channels.RemoveIndex( channels.Num() - 1 );
+					continue;
+				}
+				first = Min( first, k.times[0] );
+				last = Max( last, k.times[k.times.Num() - 1] );
+				for( int v = 3; what == 2 && k.how != "CUBICSPLINE" && v < k.values.Num(); v++ )
+				{
+					sizes |= idMath::Fabs( k.values[v] - k.values[v - 3] ) > 0.02f * idMath::Fabs( k.values[v] );
+				}
+			}
+		}
+		const int frames = channels.Num() == 0 ? 2 : idMath::ClampInt( 2, MAX_FRAMES, idMath::Ftoi( ( last - first ) * RATE + 0.5f ) + 1 );
+		idList<float> times;
+		idList<idList<float>> where, turned;
+		where.SetNum( joints.Num() );
+		turned.SetNum( joints.Num() );
+		for( int f = 0; f < frames; f++ )
+		{
+			times.Append( f / RATE );
+			idList<nodeTRS_t> now = rest;
+			for( int c = 0; c < channels.Num(); c++ )
+			{
+				nodeTRS_t& n = now[channels[c].node];
+				SampleKeys( channels[c].times, channels[c].values, channels[c].what == 1 ? 4 : 3, channels[c].how, first + times[f], channels[c].what == 0 ? n.t : channels[c].what == 1 ? n.q : n.s );
+			}
+			idList<gltfXform_t> moved, plain;
+			Worlds( now, moved );
+			plain.SetNum( joints.Num() );
+			for( int j = 0; j < joints.Num(); j++ )
+			{
+				WithoutSize( moved[joints[j]], plain[j] );
+				gltfXform_t local = plain[j];
+				if( jointParent[j] >= 0 )
+				{
+					XformFrom( plain[jointParent[j]], plain[j], local );
+				}
+				float q[4];
+				XformQuat( local, q );
+				for( int k = 0; k < 3; k++ )
+				{
+					where[j].Append( local.t[k] );
+				}
+				for( int k = 0; k < 4; k++ )
+				{
+					turned[j].Append( q[k] );
+				}
+			}
+		}
+		const int input = AppendAccessor( src, times.Ptr(), frames * sizeof( float ), frames, "SCALAR", &times[0], &times[frames - 1] );
+		rapidjson::Value made( rapidjson::kObjectType );
+		if( src.doc["animations"][i].IsObject() && src.doc["animations"][i].HasMember( "name" ) )
+		{
+			rapidjson::Value name( src.doc["animations"][i]["name"], alloc );
+			made.AddMember( "name", name, alloc );
+		}
+		made.AddMember( "samplers", rapidjson::Value( rapidjson::kArrayType ), alloc );
+		made.AddMember( "channels", rapidjson::Value( rapidjson::kArrayType ), alloc );
+		for( int j = 0; j < joints.Num(); j++ )
+		{
+			AddSampler( made, alloc, input, AppendAccessor( src, where[j].Ptr(), where[j].Num() * sizeof( float ), frames, "VEC3" ), 1 + j, "translation" );
+			AddSampler( made, alloc, input, AppendAccessor( src, turned[j].Ptr(), turned[j].Num() * sizeof( float ), frames, "VEC4" ), 1 + j, "rotation" );
+		}
+		src.doc["animations"][i] = made;
+	}
+	if( sizes )
+	{
+		warnings.Append( "Some of its animations change the size of its bones, which the game can't do: they stay the size they are." );
+	}
+
+	// the meshes, each by itself, as they stand
+	rapidjson::Value newMeshes( rapidjson::kArrayType ), newMeshNodes( rapidjson::kArrayType );
+	bool shapes = false;
+	int leftOut = 0;
+	for( int n = 0; n < numNodes; n++ )
+	{
+		if( !nodes[n].HasMember( "mesh" ) || !nodes[n]["mesh"].IsInt() || nodes[n]["mesh"].GetInt() < 0 || nodes[n]["mesh"].GetInt() >= ( int )src.doc["meshes"].Size() )
+		{
+			continue;
+		}
+		const int skinIndex = nodes[n].HasMember( "skin" ) && nodes[n]["skin"].IsInt() ? nodes[n]["skin"].GetInt() : -1;
+		const bool skinned = skinIndex >= 0 && skinIndex < ( int )src.doc["skins"].Size();
+		int holder = n;
+		while( holder >= 0 && jointOf[holder] < 0 )
+		{
+			holder = parent[holder];
+		}
+		if( !skinned && holder < 0 )
+		{
+			leftOut++;
+			continue;
+		}
+		// where each of its skin's bones has taken the mesh, from where it was bound
+		idList<gltfXform_t> moves;
+		idList<int> bones;
+		if( skinned )
+		{
+			idList<float> inverse;
+			const rapidjson::Value& skin = src.doc["skins"][skinIndex];
+			const int accessor = skin.HasMember( "inverseBindMatrices" ) && skin["inverseBindMatrices"].IsInt() ? skin["inverseBindMatrices"].GetInt() : -1;
+			ReadNumbers( src, accessor, 16, inverse );
+			for( rapidjson::SizeType j = 0; j < skin["joints"].Size(); j++ )
+			{
+				const int node = skin["joints"][j].GetInt();
+				gltfXform_t back;
+				XformIdentity( back );
+				if( ( int )( j + 1 ) * 16 <= inverse.Num() )
+				{
+					for( int r = 0; r < 3; r++ )
+					{
+						for( int c = 0; c < 3; c++ )
+						{
+							back.m[r][c] = inverse[j * 16 + c * 4 + r];
+						}
+						back.t[r] = inverse[j * 16 + 12 + r];
+					}
+				}
+				XformMul( world[node], back, moves.Alloc() );
+				bones.Append( jointOf[node] );
+			}
+		}
+		rapidjson::Value mesh( src.doc["meshes"][nodes[n]["mesh"].GetInt()], alloc );
+		rapidjson::Value kept( rapidjson::kArrayType );
+		for( rapidjson::SizeType p = 0; mesh.HasMember( "primitives" ) && p < mesh["primitives"].Size(); p++ )
+		{
+			rapidjson::Value& prim = mesh["primitives"][p];
+			if( !prim.HasMember( "attributes" ) || !prim["attributes"].HasMember( "POSITION" ) )
+			{
+				continue;
+			}
+			rapidjson::Value& attribs = prim["attributes"];
+			auto Read = [&]( const char* name, int width, idList<float>& to, bool whole )
+			{
+				ReadNumbers( src, attribs.HasMember( name ) && attribs[name].IsInt() ? attribs[name].GetInt() : -1, width, to, whole );
+			};
+			idList<float> position, normal, tangent, ids[2], weights[2];
+			Read( "POSITION", 3, position, false );
+			Read( "NORMAL", 3, normal, false );
+			Read( "TANGENT", 4, tangent, false );
+			Read( "JOINTS_0", 4, ids[0], true );
+			Read( "JOINTS_1", 4, ids[1], true );
+			Read( "WEIGHTS_0", 4, weights[0], false );
+			Read( "WEIGHTS_1", 4, weights[1], false );
+			const int verts = position.Num() / 3;
+			if( verts == 0 )
+			{
+				continue;
+			}
+			idList<unsigned short> newIds;
+			idList<float> newWeights;
+			float mins[3] = { idMath::INFINITUM, idMath::INFINITUM, idMath::INFINITUM };
+			float maxs[3] = { -idMath::INFINITUM, -idMath::INFINITUM, -idMath::INFINITUM };
+			for( int v = 0; v < verts; v++ )
+			{
+				// the four bones that pull it most
+				int best[4] = { 0, 0, 0, 0 };
+				float pull[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+				for( int set = 0; skinned && set < 2; set++ )
+				{
+					for( int k = 0; k < 4 && v * 4 + k < Min( ids[set].Num(), weights[set].Num() ); k++ )
+					{
+						const int bone = idMath::Ftoi( ids[set][v * 4 + k] );
+						const float w = weights[set][v * 4 + k];
+						if( bone < 0 || bone >= moves.Num() || w <= 0.0f )
+						{
+							continue;
+						}
+						for( int at = 0; at < 4; at++ )
+						{
+							if( w > pull[at] )
+							{
+								for( int m = 3; m > at; m-- )
+								{
+									best[m] = best[m - 1];
+									pull[m] = pull[m - 1];
+								}
+								best[at] = bone;
+								pull[at] = w;
+								break;
+							}
+						}
+					}
+				}
+				const float all = pull[0] + pull[1] + pull[2] + pull[3];
+				gltfXform_t move;
+				if( all > 0.0f )
+				{
+					memset( &move, 0, sizeof( move ) );
+					for( int k = 0; k < 4; k++ )
+					{
+						pull[k] /= all;
+						for( int r = 0; r < 3 && pull[k] > 0.0f; r++ )
+						{
+							for( int c = 0; c < 3; c++ )
+							{
+								move.m[r][c] += moves[best[k]].m[r][c] * pull[k];
+							}
+							move.t[r] += moves[best[k]].t[r] * pull[k];
+						}
+						newIds.Append( pull[k] > 0.0f ? bones[best[k]] : 0 );
+						newWeights.Append( pull[k] );
+					}
+				}
+				else
+				{
+					// nothing pulls it: with what it hangs from, or the top bone
+					move = world[n];
+					for( int k = 0; k < 4; k++ )
+					{
+						newIds.Append( k == 0 && holder >= 0 ? jointOf[holder] : 0 );
+						newWeights.Append( k == 0 ? 1.0f : 0.0f );
+					}
+				}
+				auto Turn = [&move]( float* at, float add )
+				{
+					const float was[3] = { at[0], at[1], at[2] };
+					for( int r = 0; r < 3; r++ )
+					{
+						at[r] = move.m[r][0] * was[0] + move.m[r][1] * was[1] + move.m[r][2] * was[2] + move.t[r] * add;
+					}
+				};
+				Turn( &position[v * 3], 1.0f );
+				for( int k = 0; k < 3; k++ )
+				{
+					mins[k] = Min( mins[k], position[v * 3 + k] );
+					maxs[k] = Max( maxs[k], position[v * 3 + k] );
+				}
+				if( v * 3 + 2 < normal.Num() )
+				{
+					Turn( &normal[v * 3], 0.0f );
+					reinterpret_cast<idVec3*>( &normal[v * 3] )->Normalize();
+				}
+				if( v * 4 + 3 < tangent.Num() )
+				{
+					Turn( &tangent[v * 4], 0.0f );
+					reinterpret_cast<idVec3*>( &tangent[v * 4] )->Normalize();
+				}
+			}
+			rapidjson::Value fresh( rapidjson::kObjectType );
+			const int at = AppendAccessor( src, position.Ptr(), position.Num() * sizeof( float ), verts, "VEC3" );
+			src.doc["accessors"][at].AddMember( "min", Numbers( mins, 3, alloc ), alloc );
+			src.doc["accessors"][at].AddMember( "max", Numbers( maxs, 3, alloc ), alloc );
+			fresh.AddMember( "POSITION", at, alloc );
+			if( normal.Num() == verts * 3 )
+			{
+				fresh.AddMember( "NORMAL", AppendAccessor( src, normal.Ptr(), normal.Num() * sizeof( float ), verts, "VEC3" ), alloc );
+			}
+			if( tangent.Num() == verts * 4 )
+			{
+				fresh.AddMember( "TANGENT", AppendAccessor( src, tangent.Ptr(), tangent.Num() * sizeof( float ), verts, "VEC4" ), alloc );
+			}
+			fresh.AddMember( "JOINTS_0", AppendAccessor( src, newIds.Ptr(), newIds.Num() * sizeof( unsigned short ), verts, "VEC4", NULL, NULL, 5123 ), alloc );
+			fresh.AddMember( "WEIGHTS_0", AppendAccessor( src, newWeights.Ptr(), newWeights.Num() * sizeof( float ), verts, "VEC4" ), alloc );
+			for( rapidjson::Value::MemberIterator m = attribs.MemberBegin(); m != attribs.MemberEnd(); ++m )
+			{
+				const idStr name = m->name.GetString();
+				if( name.IcmpPrefix( "TEXCOORD" ) == 0 || name.IcmpPrefix( "COLOR" ) == 0 )
+				{
+					rapidjson::Value key( m->name, alloc ), value( m->value, alloc );
+					fresh.AddMember( key, value, alloc );
+				}
+			}
+			shapes |= prim.HasMember( "targets" );
+			prim.RemoveMember( "targets" );
+			prim["attributes"] = fresh;
+			rapidjson::Value copy( prim, alloc );
+			kept.PushBack( copy, alloc );
+		}
+		if( kept.Size() == 0 )
+		{
+			continue;
+		}
+		mesh.RemoveMember( "weights" );
+		mesh["primitives"] = kept;
+		rapidjson::Value node( rapidjson::kObjectType );
+		rapidjson::Value name( va( "mesh_%d", ( int )newMeshes.Size() ), alloc );
+		node.AddMember( "name", name, alloc );
+		node.AddMember( "mesh", ( int )newMeshes.Size(), alloc );
+		node.AddMember( "skin", 0, alloc );
+		newMeshNodes.PushBack( node, alloc );
+		newMeshes.PushBack( mesh, alloc );
+	}
+	if( shapes )
+	{
+		warnings.Append( "It has shapes to change into (shape keys), which the game can't use: only its bones move it." );
+	}
+	if( leftOut > 0 )
+	{
+		warnings.Append( va( "%d of its meshes %s left out: %s tied to its skeleton.", leftOut, leftOut == 1 ? "is" : "are", leftOut == 1 ? "it isn't" : "they aren't" ) );
+	}
+
+	// and the nodes: what holds it all, the bones, the meshes
+	rapidjson::Value newNodes( rapidjson::kArrayType ), top( rapidjson::kArrayType ), bones( rapidjson::kArrayType );
+	idList<float> inverse;
+	{
+		rapidjson::Value armature( rapidjson::kObjectType );
+		armature.AddMember( "name", "Armature", alloc );
+		for( int j = 0; j < joints.Num(); j++ )
+		{
+			if( jointParent[j] < 0 )
+			{
+				top.PushBack( 1 + j, alloc );
+			}
+		}
+		for( rapidjson::SizeType m = 0; m < newMeshNodes.Size(); m++ )
+		{
+			top.PushBack( 1 + joints.Num() + ( int )m, alloc );
+		}
+		armature.AddMember( "children", top, alloc );
+		newNodes.PushBack( armature, alloc );
+	}
+	for( int j = 0; j < joints.Num(); j++ )
+	{
+		gltfXform_t local = bind[j];
+		if( jointParent[j] >= 0 )
+		{
+			XformFrom( bind[jointParent[j]], bind[j], local );
+		}
+		float q[4];
+		XformQuat( local, q );
+		rapidjson::Value node( rapidjson::kObjectType ), kids( rapidjson::kArrayType );
+		rapidjson::Value name( names[j].c_str(), alloc );
+		node.AddMember( "name", name, alloc );
+		node.AddMember( "translation", Numbers( local.t, 3, alloc ), alloc );
+		node.AddMember( "rotation", Numbers( q, 4, alloc ), alloc );
+		for( int k = j + 1; k < joints.Num(); k++ )
+		{
+			if( jointParent[k] == j )
+			{
+				kids.PushBack( 1 + k, alloc );
+			}
+		}
+		if( kids.Size() > 0 )
+		{
+			node.AddMember( "children", kids, alloc );
+		}
+		newNodes.PushBack( node, alloc );
+		bones.PushBack( 1 + j, alloc );
+		gltfXform_t none, back;
+		XformIdentity( none );
+		XformFrom( bind[j], none, back );
+		for( int c = 0; c < 4; c++ )
+		{
+			for( int r = 0; r < 4; r++ )
+			{
+				inverse.Append( r == 3 ? ( c == 3 ? 1.0f : 0.0f ) : c == 3 ? back.t[r] : back.m[r][c] );
+			}
+		}
+	}
+	for( rapidjson::SizeType m = 0; m < newMeshNodes.Size(); m++ )
+	{
+		rapidjson::Value node( newMeshNodes[m], alloc );
+		newNodes.PushBack( node, alloc );
+	}
+	rapidjson::Value skin( rapidjson::kObjectType ), skins( rapidjson::kArrayType );
+	skin.AddMember( "name", "Skin", alloc );
+	skin.AddMember( "joints", bones, alloc );
+	skin.AddMember( "skeleton", 0, alloc );
+	skin.AddMember( "inverseBindMatrices", AppendAccessor( src, inverse.Ptr(), inverse.Num() * sizeof( float ), joints.Num(), "MAT4" ), alloc );
+	skins.PushBack( skin, alloc );
+	rapidjson::Value scene( rapidjson::kObjectType ), scenes( rapidjson::kArrayType ), first( rapidjson::kArrayType );
+	first.PushBack( 0, alloc );
+	scene.AddMember( "nodes", first, alloc );
+	scenes.PushBack( scene, alloc );
+	src.doc["nodes"] = newNodes;
+	src.doc["skins"] = skins;
+	src.doc["meshes"] = newMeshes;
+	src.doc.RemoveMember( "scenes" );
+	src.doc.RemoveMember( "scene" );
+	src.doc.AddMember( "scenes", scenes, alloc );
+	src.doc.AddMember( "scene", 0, alloc );
+	Align4( src.bin, 0 );
+	src.doc["buffers"][0]["byteLength"].SetInt( src.bin.Num() );
+}
+
+// takes the numbers nothing uses any more out of the file. What was there keeps its place in the
+// lists, so everything that points into them stays right
+static void DropUnused( gltfSource_t& src )
+{
+	if( !src.doc.HasMember( "accessors" ) || !src.doc.HasMember( "bufferViews" ) )
+	{
+		return;
+	}
+	idList<bool> used, usedViews;
+	used.SetNum( ( int )src.doc["accessors"].Size() );
+	usedViews.SetNum( ( int )src.doc["bufferViews"].Size() );
+	memset( used.Ptr(), 0, used.Num() * sizeof( bool ) );
+	memset( usedViews.Ptr(), 0, usedViews.Num() * sizeof( bool ) );
+	auto Use = [&]( const rapidjson::Value & v )
+	{
+		if( v.IsInt() && v.GetInt() >= 0 && v.GetInt() < used.Num() )
+		{
+			used[v.GetInt()] = true;
+		}
+	};
+	for( rapidjson::SizeType m = 0; m < src.doc["meshes"].Size(); m++ )
+	{
+		const rapidjson::Value& prims = src.doc["meshes"][m]["primitives"];
+		for( rapidjson::SizeType p = 0; p < prims.Size(); p++ )
+		{
+			for( rapidjson::Value::ConstMemberIterator a = prims[p]["attributes"].MemberBegin(); a != prims[p]["attributes"].MemberEnd(); ++a )
+			{
+				Use( a->value );
+			}
+			if( prims[p].HasMember( "indices" ) )
+			{
+				Use( prims[p]["indices"] );
+			}
+		}
+	}
+	for( rapidjson::SizeType s = 0; s < src.doc["skins"].Size(); s++ )
+	{
+		if( src.doc["skins"][s].HasMember( "inverseBindMatrices" ) )
+		{
+			Use( src.doc["skins"][s]["inverseBindMatrices"] );
+		}
+	}
+	for( rapidjson::SizeType i = 0; src.doc.HasMember( "animations" ) && i < src.doc["animations"].Size(); i++ )
+	{
+		const rapidjson::Value& samplers = src.doc["animations"][i]["samplers"];
+		for( rapidjson::SizeType s = 0; s < samplers.Size(); s++ )
+		{
+			Use( samplers[s]["input"] );
+			Use( samplers[s]["output"] );
+		}
+	}
+	for( int i = 0; i < used.Num(); i++ )
+	{
+		rapidjson::Value& acc = src.doc["accessors"][i];
+		if( !used[i] )
+		{
+			acc["count"].SetInt( 1 );
+		}
+		else if( acc.HasMember( "sparse" ) )
+		{
+			return;		// it points at more of them
+		}
+		else if( acc.HasMember( "bufferView" ) && acc["bufferView"].IsInt() && acc["bufferView"].GetInt() >= 0 && acc["bufferView"].GetInt() < usedViews.Num() )
+		{
+			usedViews[acc["bufferView"].GetInt()] = true;
+		}
+	}
+	for( rapidjson::SizeType i = 0; src.doc.HasMember( "images" ) && i < src.doc["images"].Size(); i++ )
+	{
+		const rapidjson::Value& image = src.doc["images"][i];
+		if( image.HasMember( "bufferView" ) && image["bufferView"].IsInt() && image["bufferView"].GetInt() >= 0 && image["bufferView"].GetInt() < usedViews.Num() )
+		{
+			usedViews[image["bufferView"].GetInt()] = true;
+		}
+	}
+	rapidjson::Document::AllocatorType& alloc = src.doc.GetAllocator();
+	idList<byte> bin;
+	bin.SetNum( 64 );		// as much as one of anything takes, for the ones left in the lists
+	memset( bin.Ptr(), 0, 64 );
+	for( int i = 0; i < usedViews.Num(); i++ )
+	{
+		rapidjson::Value& view = src.doc["bufferViews"][i];
+		const int offset = view.HasMember( "byteOffset" ) ? view["byteOffset"].GetInt() : 0;
+		const int length = view["byteLength"].GetInt();
+		int to = 0;
+		if( usedViews[i] && offset >= 0 && offset + length <= src.bin.Num() )
+		{
+			Align4( bin, 0 );
+			to = bin.Num();
+			bin.SetNum( to + length );
+			memcpy( bin.Ptr() + to, src.bin.Ptr() + offset, length );
+		}
+		view["byteLength"].SetInt( to > 0 ? length : 64 );
+		view.RemoveMember( "byteOffset" );
+		view.AddMember( "byteOffset", to, alloc );
+	}
+	for( int i = 0; i < used.Num(); i++ )
+	{
+		rapidjson::Value& acc = src.doc["accessors"][i];
+		if( !used[i] && acc.HasMember( "byteOffset" ) )
+		{
+			acc["byteOffset"].SetInt( 0 );
+		}
+	}
+	Align4( bin, 0 );
+	src.bin = bin;
+	src.doc["buffers"][0]["byteLength"].SetInt( src.bin.Num() );
+}
+
+// the braces after an animation in the definition as it is now, with the events in them; "" when it has none
+static idStr AnimationBlock( const idStr& def, const char* anim )
+{
+	idLexer src( def.c_str(), def.Length(), "animated", LEXFL_NOSTRINGCONCAT | LEXFL_ALLOWPATHNAMES | LEXFL_NOFATALERRORS | LEXFL_NOSTRINGESCAPECHARS | LEXFL_NOERRORS | LEXFL_NOWARNINGS );
+	idToken token;
+	while( src.ReadToken( &token ) )
+	{
+		if( token != "anim" || !src.ReadToken( &token ) || token.Icmp( anim ) != 0 || !src.ReadToken( &token ) )
+		{
+			continue;
+		}
+		if( !src.CheckTokenString( "{" ) )
+		{
+			return "";
+		}
+		const int start = src.GetFileOffset();
+		while( src.ReadToken( &token ) )
+		{
+			if( token == "}" )
+			{
+				return def.Mid( start, src.GetFileOffset() - 1 - start );
+			}
+		}
+	}
+	return "";
+}
+
+static bool WriteAnimated( const model_t& m )
+{
+	const idStr path = AnimatedDefFile( m.name );
+	idStr before;
+	char* old = NULL;
+	if( fileSystem->ReadFile( path, ( void** )&old ) > 0 && old != NULL )
+	{
+		before = old;
+		fileSystem->FreeFile( old );
+	}
+	const idStr thing = AnimatedClass( m.name );
+	idStr stem = m.model;
+	stem.StripFileExtension();
+	idStr text = "// Written by Daedalus from the model's animations. Daedalus writes it again when the model is updated, and keeps the events on their frames.\n\n";
+	text += va( "model %s {\n", thing.c_str() );
+	text += va( "\toptions - scale %g - rotate %g%s\n", LoadScale( m ), m.turn, m.addOrigin ? " - addorigin" : "" );	// as the .import says
+	text += va( "\tmesh %s\n", m.model.c_str() );
+	for( int i = 0; i < m.animations.Num(); i++ )
+	{
+		text += va( "\tanim %s %s.%s.glb", m.animations[i].c_str(), stem.c_str(), m.animations[i].c_str() );
+		const idStr block = AnimationBlock( before, m.animations[i] );
+		if( block.Length() > 0 )
+		{
+			text += " {";
+			text += block;
+			text += "}";
+		}
+		text += "\n";
+	}
+	text += va( "\tanim %s %s.%s.glb\n", RAGDOLL_POSE, stem.c_str(), RAGDOLL_POSE );
+	text += "}\n\n";
+	text += va( "entityDef %s {\n", thing.c_str() );
+	text += va( "\t\"editor_usage\" \"%s, playing its animations. Made by Daedalus from the model.\"\n", m.name.c_str() );
+	text += "\t\"editor_color\" \"0.6 0.8 1\"\n";
+	text += "\t\"spawnclass\" \"idAnimated\"\n";
+	text += va( "\t\"model\" \"%s\"\n", thing.c_str() );
+	text += "\t\"blend_in\" \"6\"\n";
+	text += "\t\"back_to_start\" \"1\"\n";
+	text += "}\n";
+	if( text.Cmp( before ) != 0 )
+	{
+		if( fileSystem->WriteFile( path, text.c_str(), text.Length(), "fs_basepath" ) != text.Length() )
+		{
+			return false;
+		}
+	}
+	declManager->ReloadFile( path, true );
 	return true;
 }
 
@@ -3368,6 +4437,7 @@ void SettingsFiles( const char* name, idStrList& paths )
 	paths.Append( SettingsPath( name ) );
 	paths.Append( RagdollAFFile( name ) );
 	paths.Append( RagdollDefFile( name ) );
+	paths.Append( AnimatedDefFile( name ) );
 }
 
 bool FilesRestored( const idStrList& paths )
@@ -3452,7 +4522,7 @@ const model_t* FindByModel( const char* modelPath )
 	path.BackSlashesToSlashes();
 	for( int i = 0; i < models.Num(); i++ )
 	{
-		if( models[i].model.Icmp( path ) == 0 || RagdollName( models[i].name ).Icmp( path ) == 0 )
+		if( models[i].model.Icmp( path ) == 0 || RagdollName( models[i].name ).Icmp( path ) == 0 || AnimatedClass( models[i].name ).Icmp( path ) == 0 )
 		{
 			return &models[i];
 		}
